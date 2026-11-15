@@ -1,0 +1,71 @@
+# DD-093: Remote connections and trusted application composition
+
+**Status:** Accepted
+
+## Context
+
+Local tooling can rely on the user's filesystem access and configured default
+profile. A remote service must explicitly authenticate even a reader. Network
+membership and a trusted TLS certificate establish different facts from Brain
+permissions. Merely hiding CLI-only commands from an MCP tool list cannot
+prevent a crafted request from asking for them.
+
+Local composition already owns capability preparation, consent, receipt
+ownership and private result sessions. Copying that machinery into a remote
+adapter would give security and output semantics two implementations.
+
+## Decision
+
+Keep one endpoint-bound connection implementation for remote CLI and stdio MCP
+callers. Public immutable profiles bind a service resource UUID, fixed HTTPS
+origin/path, method and trust. Pair a generated per-Brain CA in a private client
+context, or use system trust for operator/Tailscale HTTPS. Never adopt arbitrary
+first-contact trust, modify global CA stores, follow redirects with credentials,
+inherit ambient proxy/CA overrides, or replay interrupted mutations. A complete
+profile fingerprint supports explicit trusted import. Private credentials are
+stored separately using the existing private-file owner.
+
+Remote credentials have 32 random secret bytes and a server-issued entry-surface
+ceiling. Private verifier records map them to existing registered Brain operator
+bindings; they do not create another principal or grant model. Require a current
+explicit profile, including for reads. Derive effective permissions and initial
+authority from current grants, catalogue projection and supported locality.
+Apply that same restriction to nested consent targets before their preparation
+resolves paths or reads content. A CLI credential deliberately has a broader
+surface than an MCP credential; software names, URLs and request fields cannot
+attest which client holds it.
+
+Extract the existing trusted invocation composition behind the local and strict
+remote wrappers. Preserve local defaults in the local wrapper. The remote wrapper
+accepts one verified service-owned authority and private consent owner, admits
+the command before providers/output allocation, and offers no caller-local
+workspace or maintenance escalation knobs. Reuse the canonical application,
+consent, receipt, capability and result owners throughout.
+
+Bind a logical owner once. Its retained authority refreshes current credentials
+and grants at ordinary admission, effects and disclosure. Positive identity
+revocation ends it; temporarily unavailable authority refuses safely. Replacing
+only a composer/channel retains that bound owner, while a new client owner or
+full service restart gets fresh exceptional approvals. Serialise authority
+resolution with process-cache publication so older calls cannot replace the
+current provider generation. Closing a composer releases its private channel;
+the service separately owns logical-owner shutdown.
+
+## Alternatives
+
+Using local keyless composition remotely would inherit privileges that were
+intended for local filesystem users. A second dispatcher or copied result and
+consent implementation would make local/remote semantics drift. Global CA
+environment changes would broaden unrelated clients' trust. Recreating an
+unbound refresh callback for each request would forget terminal owner rejection.
+
+## Consequences
+
+The connection and composition foundations can be tested before exposing a
+remote command or listener. Current local selection and registration remain
+local-only until integrated explicitly. These foundations do not certify hosted
+HTTP ownership, durable interrupted-outcome recovery, CLI/MCP selection/setup,
+certificate provisioning, or Ubuntu deployment; each retains its acceptance gate.
+
+See [the security model](../security.md#remote-connection-and-composition-foundations)
+and [the typed application boundary](dd-061-typed-command-application-boundary.md).
