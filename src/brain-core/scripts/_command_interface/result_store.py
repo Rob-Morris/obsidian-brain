@@ -131,6 +131,10 @@ class FileResultStore:
         self._principal = _digest(principal)
         self._brain = _digest(brain_id)
         self._authenticated: set[str] = set()
+        # At most two exact paths from this instance's own failed issuance or
+        # rollback of its latest unused issuance. Never caller-selected paths.
+        self._pending_session_cleanup: tuple[Path, ...] = ()
+        self._last_issued_session: str | None = None
         self._lock = RLock()
         self._initialising = True
         try:
@@ -287,22 +291,63 @@ class FileResultStore:
         proof on this instance. Callers keep the one-time returned value private
         for resumption; presenting the public digest cannot authenticate it.
         """
-        with self._locked():
-            credential = secrets.token_hex(32)
-            digest = _digest(credential)
-            owner_id = digest
-            owner = self._owner_path(owner_id)
-            self._mkdir(owner)
+        with self._lock:
+            if self._pending_session_cleanup:
+                raise ResultStoreError('storage_error', 'Unpublished result session cleanup is required.')
+            owner_id = None
+            allocated = False
             try:
-                self._atomic(owner / 'owner.json', {'credential_hash': digest,
-                             'principal': self._principal, 'binding': self._binding},
-                             self.limits.max_metadata_bytes)
-                self._atomic(owner / 'slots.json', {'slots': {}}, self.limits.max_metadata_bytes)
+                with self._locked():
+                    credential = secrets.token_hex(32)
+                    owner_id = _digest(credential)
+                    owner = self._owner_path(owner_id)
+                    if owner.exists() or owner.is_symlink():
+                        raise ResultStoreError('invalid_input', 'New result session identity is unavailable.')
+                    # Establish exact custody before mkdir: allocation and the
+                    # surrounding accounting transaction can fail after writing.
+                    self._pending_session_cleanup = (owner,)
+                    allocated = True
+                    self._mkdir(owner)
+                    self._atomic(owner / 'owner.json', {'credential_hash': owner_id,
+                                 'principal': self._principal, 'binding': self._binding},
+                                 self.limits.max_metadata_bytes)
+                    self._atomic(owner / 'slots.json', {'slots': {}}, self.limits.max_metadata_bytes)
+                    self._authenticated.add(owner_id)
             except BaseException:
-                self._remove(owner)
+                if allocated:
+                    self._authenticated.discard(owner_id)
+                try:
+                    self.cleanup_pending_session()
+                except Exception:
+                    raise ResultStoreError('storage_error', 'Unpublished result session cleanup is required.') from None
                 raise
-            self._authenticated.add(owner_id)
+            # Clear only AFTER the lock/accounting context has exited cleanly.
+            self._pending_session_cleanup = ()
+            self._last_issued_session = owner_id
             return credential
+
+    @property
+    def has_pending_session_cleanup(self) -> bool:
+        with self._lock:
+            return bool(self._pending_session_cleanup)
+
+    def cleanup_pending_session(self) -> None:
+        """Retry only exact internally created session paths held in custody.
+
+        No path or owner selector is accepted. Failed cleanup retains custody
+        and charged bytes; callers must not report completed cleanup or free
+        their lifecycle quota. This is not a namespace inventory/deletion API.
+        """
+        with self._lock:
+            paths = self._pending_session_cleanup
+            if not paths:
+                return
+            with self._locked():
+                for path in paths:
+                    self._remove(path)
+            if self._last_issued_session == paths[0].name:
+                self._last_issued_session = None
+            self._pending_session_cleanup = ()
 
     def authenticate(self, credential: str) -> str:
         """Check one digest-keyed owner record without scanning other sessions.
@@ -701,10 +746,41 @@ class FileResultStore:
         on every operation and therefore cannot reuse their earlier proof.
         Source permissions, consent and outcome receipts are outside this store.
         """
-        with self._locked():
-            owner = self._owner(owner_id)
-            tombstone = self._directory / ('.revoked-' + secrets.token_hex(16))
-            self._accounting.replace(owner, tombstone, enforce=False)
-            self._sync(self._directory)
-            self._authenticated.discard(owner_id)
-            self._remove(tombstone)
+        with self._lock:
+            with self._locked():
+                owner = self._owner(owner_id)
+                tombstone = self._directory / ('.revoked-' + secrets.token_hex(16))
+                self._retire_session(owner_id, owner, tombstone)
+            if owner_id == self._last_issued_session:
+                self._last_issued_session = None
+
+    def _retire_session(self, owner_id, owner, tombstone):
+        self._accounting.replace(owner, tombstone, enforce=False)
+        self._sync(self._directory)
+        self._authenticated.discard(owner_id)
+        self._remove(tombstone)
+
+    def rollback_issued_session(self) -> None:
+        """Discard only this instance's latest issued, still-empty namespace.
+
+        No holder/path selector is accepted. Ordinary revoke keeps its existing
+        contract; rollback custody is limited to setup before any source ticket.
+        """
+        with self._lock:
+            if self._pending_session_cleanup:
+                self.cleanup_pending_session()
+                return
+            owner_id = self._last_issued_session
+            if owner_id is None:
+                return
+            with self._locked():
+                owner = self._owner(owner_id)
+                if self._slots(owner).get('slots') != {}:
+                    raise ResultStoreError('invalid_input', 'A used result session cannot be rolled back as setup.')
+                tombstone = self._directory / ('.revoked-' + secrets.token_hex(16))
+                # A failed rename/sync/removal can leave either endpoint. Both
+                # are this setup's internally created unpublished namespace.
+                self._pending_session_cleanup = (owner, tombstone)
+                self._retire_session(owner_id, owner, tombstone)
+            self._last_issued_session = None
+            self._pending_session_cleanup = ()

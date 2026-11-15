@@ -372,35 +372,22 @@ class _TrustedContextComposer:
             if result_session == "new" and command_id != "session.start":
                 raise InvalidResultSession("A result session can only be opened by session.start.")
             job_context = self._context_kind == "cli-job" and self._owner_store is not None
-            inherited = None
-            if job_context:
-                key = "result-session/" + hashlib.sha256(identity.principal.encode()).hexdigest()
-                snapshot = self._owner_store.snapshot((key,))
-                inherited = snapshot.values.get(key)
-            if navigation and result_session is None and inherited is None:
+            if navigation and result_session is None and not job_context:
                 raise InvalidResultSession("Select an existing result session for navigation or cleanup; initialise the job with session.start first.")
-            store = FileResultStore(self._root, self._brain_id(), identity.principal)
-            issued = result_session is None or result_session == "new"
             if job_context:
-                if inherited is not None:
-                    if result_session not in (None, inherited["credential"]):
-                        raise InvalidResultSession("The explicit result session conflicts with this job's inherited context.")
-                    credential, issued = inherited["credential"], False
-                else:
-                    credential = store.issue() if issued else result_session
-                    store.authenticate(credential)
-                    if not self._owner_store.compare_exchange(snapshot.versions, {key: {"credential": credential}}):
-                        winner = self._owner_store.snapshot((key,)).values.get(key)
-                        if winner is None:
-                            raise DirectContextError("Concurrent result-session initialisation; retry before executing the command.")
-                        if issued:
-                            store.revoke(store.authenticate(credential))
-                        if result_session is not None and winner["credential"] != credential:
-                            raise InvalidResultSession("The selected result session conflicts with the job's concurrent initialisation.")
-                        credential, issued = winner["credential"], False
-                    elif result_session is None:
-                        issued = False
+                selection = CliJobResultSelection(vault_root=self._root, brain_id=self._brain_id(),
+                    principal=identity.principal, owner_store=self._owner_store)
+                try:
+                    selection.select(result_session, require_existing=navigation)
+                finally:
+                    store = selection.store
+                credential = selection.credential
+                # Ordinary children inherit privately; only an explicit new
+                # selection returns issuance through the existing command path.
+                issued = selection.created and result_session is not None
             else:
+                store = FileResultStore(self._root, self._brain_id(), identity.principal)
+                issued = result_session is None or result_session == "new"
                 credential = store.issue() if issued else result_session
             delivery = ResultDeliverySession(store, credential, issued=issued)
         except ResultStoreError as exc:
@@ -532,6 +519,83 @@ class DirectContextComposer(_TrustedContextComposer):
         return self._compose(command_id=command_id, dry_run=dry_run,
             invocation_id=invocation_id, operation_id=operation_id,
             maintenance_invoker=maintenance_invoker, result_session=result_session)
+
+
+class CliJobResultSelection:
+    """One concrete job selection with custody of newly allocated rollback state.
+
+    Used by ordinary composition and CLI OPEN. Callers decide whether a newly
+    issued credential is returned once or privately inherited. Only unpublished
+    setup may discard a created namespace; an existing supplied namespace is
+    never removed by this helper. Raw holder material is absent from repr.
+    """
+
+    def __init__(self, *, vault_root, brain_id, principal, owner_store):
+        if owner_store is None:
+            raise DirectContextError("CLI result selection requires a private owner.")
+        self._root, self._brain_id, self._principal = vault_root, brain_id, principal
+        self._owner_store = owner_store
+        self.store = None
+        self.credential = None
+        self.created = False
+        self._started = False
+
+    def select(self, selected, *, require_existing=False):
+        """Apply the canonical immutable job binding and concurrent-loser rules.
+
+        Existing bindings remain private job metadata; ordinary composition's
+        delivery constructor checks their current holder proof. OPEN creates a
+        fresh job, so its selected proof is checked before the first binding.
+        """
+        from .result_store import FileResultStore
+
+        if self._started:
+            raise RuntimeError("A job result selection can only be attempted once.")
+        self._started = True
+        key = "result-session/" + hashlib.sha256(self._principal.encode()).hexdigest()
+        snapshot = self._owner_store.snapshot((key,))
+        inherited = snapshot.values.get(key)
+        if require_existing and selected is None and inherited is None:
+            raise InvalidResultSession("Select an existing result session for navigation or cleanup; initialise the job with session.start first.")
+        self.store = FileResultStore(self._root, self._brain_id, self._principal)
+        issued = selected is None or selected == "new"
+        if inherited is not None:
+            if selected not in (None, inherited["credential"]):
+                raise InvalidResultSession("The explicit result session conflicts with this job's inherited context.")
+            self.credential = inherited["credential"]
+            return self
+        credential = self.store.issue() if issued else selected
+        if issued:
+            self.created = True
+        self.store.authenticate(credential)
+        self.credential = credential
+        if not self._owner_store.compare_exchange(snapshot.versions, {key: {"credential": credential}}):
+            winner = self._owner_store.snapshot((key,)).values.get(key)
+            if winner is None:
+                if issued:
+                    self.discard_unpublished()
+                raise DirectContextError("Concurrent result-session initialisation; retry before executing the command.")
+            if issued:
+                self.discard_unpublished()
+            if selected is not None and winner["credential"] != credential:
+                raise InvalidResultSession("The selected result session conflicts with the job's concurrent initialisation.")
+            self.credential = winner["credential"]
+        return self
+
+    @property
+    def cleanup_required(self):
+        return self.created or (self.store is not None and self.store.has_pending_session_cleanup)
+
+    def discard_unpublished(self):
+        """Revoke only this setup's own new namespace, preserving failure evidence."""
+        if self.store is not None and self.store.has_pending_session_cleanup:
+            self.store.cleanup_pending_session()
+            self.created = False
+            return
+        if not self.created:
+            return
+        self.store.rollback_issued_session()
+        self.created = False
 
 
 def _access_configuration(resolved):
