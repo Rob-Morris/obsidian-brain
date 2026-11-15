@@ -17,7 +17,7 @@ from brain_connection._protocol import (
     ResultResponse, OperationStateResponse, CloseResponse,
 )
 from _command_interface.remote_contracts import command_contract
-from test_brain_connection_responses import ControlledBody, fixture_connection
+from connection_test_support import ControlledBody, fixture_connection
 
 
 RESOURCE = str(uuid4())

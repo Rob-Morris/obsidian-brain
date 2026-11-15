@@ -16,34 +16,7 @@ from brain_connection._secrets import generate_secret
 OWNER_ID, OWNER_PROOF = "controlled-owner", generate_secret()
 
 
-class ControlledBody(httpx2.AsyncByteStream):
-    def __init__(self, data, *, stall=False):
-        self.data, self.stall = data, stall
-        self.closed = False
-
-    async def __aiter__(self):
-        yield self.data
-        if self.stall:
-            await asyncio.Event().wait()
-
-    async def aclose(self):
-        self.closed = True
-
-
-def fixture_connection(monkeypatch, response_handler):
-    profile = ConnectionProfile(str(uuid4()), "https://brain.example", "operator-https")
-    credential = RemoteCredential.generate(profile.resource_id, EntrySurface.MCP)
-    real_client = httpx2.AsyncClient
-    pool_limits = []
-
-    def make_client(**kwargs):
-        # Assert the pinned library actually received the bound on its owned pool.
-        pool = kwargs["transport"]._pool
-        pool_limits.append((pool._max_connections, pool._max_keepalive_connections))
-        return real_client(transport=httpx2.MockTransport(response_handler), trust_env=False)
-
-    monkeypatch.setattr(_transport, "AsyncClient", make_client)
-    return profile, credential, pool_limits
+from connection_test_support import ControlledBody, fixture_connection
 
 
 @pytest.mark.parametrize("case,body,headers,code", [
