@@ -162,7 +162,16 @@ def _merge_defaults(base: dict, overlay: dict, *, _path: tuple[str, ...] = ()) -
     return result
 
 
-def _merge_config(template: dict, vault_cfg: dict, local_cfg: dict) -> dict:
+def _config_diagnostic(message: str, diagnostics: list[str] | None) -> None:
+    """Emit a legacy warning or append one invocation-owned diagnostic."""
+    if diagnostics is None:
+        warnings.warn(message)
+    else:
+        diagnostics.append(message)
+
+
+def _merge_config(template: dict, vault_cfg: dict, local_cfg: dict, *,
+                  diagnostics: list[str] | None = None) -> dict:
     """Apply two-zone merge rules.
 
     vault zone:    template, then vault overrides. Local vault keys ignored.
@@ -171,9 +180,10 @@ def _merge_config(template: dict, vault_cfg: dict, local_cfg: dict) -> dict:
     result = {}
     for source, document in (("shipped defaults", template), (".brain/config.yaml", vault_cfg)):
         if "branch_guard" in document:
-            warnings.warn(
+            _config_diagnostic(
                 f"config: {source} contains 'branch_guard' which is ignored. "
-                "Only .brain/local/config.yaml can configure the vault branch guard."
+                "Only .brain/local/config.yaml can configure the vault branch guard.",
+                diagnostics,
             )
 
     # --- vault zone: shared authoritative ---
@@ -185,9 +195,10 @@ def _merge_config(template: dict, vault_cfg: dict, local_cfg: dict) -> dict:
     # Warn if local config tries to override vault zone
     local_vault = local_cfg.get("vault")
     if local_vault:
-        warnings.warn(
+        _config_diagnostic(
             "config: local config contains 'vault' keys which are ignored. "
-            "The vault zone is shared-authoritative."
+            "The vault zone is shared-authoritative.",
+            diagnostics,
         )
 
     # --- defaults zone: type-based merge ---
@@ -388,39 +399,70 @@ def load_config(
     )
 
 
+def _config_sources_from_paths(paths: tuple[str, str, str]) -> tuple[dict, dict, dict]:
+    """Read the same three ordered inputs for legacy and owned-diagnostic APIs."""
+    template_path, vault_path, local_path = paths
+    return _read_yaml(template_path), _read_yaml(vault_path), _read_yaml(local_path)
+
+
 def load_config_from_paths(
     paths: tuple[str, str, str],
     *,
     additional_valid_tools: frozenset[str] = frozenset(),
 ) -> dict:
     """Load and merge vault configuration from an already-resolved path tuple."""
-    template_path, vault_path, local_path = paths
-    template = _read_yaml(template_path)
-
-    # Layer 1: vault config (shared, committed)
-    vault_cfg = _read_yaml(vault_path)
-
-    # Layer 2: local config (machine-specific, gitignored)
-    local_cfg = _read_yaml(local_path)
-
-    return merge_config_sources(template, vault_cfg, local_cfg,
+    return merge_config_sources(*_config_sources_from_paths(paths),
                                 additional_valid_tools=additional_valid_tools)
+
+
+def _resolve_config_sources(template: dict, shared: dict, local: dict, *,
+                            additional_valid_tools: frozenset[str],
+                            diagnostics: list[str] | None = None) -> dict:
+    merged = _merge_config(template, shared, local, diagnostics=diagnostics)
+    for issue in _validate_config(merged, additional_valid_tools=additional_valid_tools):
+        _config_diagnostic(f"config: {issue}", diagnostics)
+    return merged
 
 
 def merge_config_sources(template: dict, shared: dict, local: dict, *,
                          additional_valid_tools: frozenset[str] = frozenset()) -> dict:
-    """Resolve captured source documents with the same merge and validation as files."""
-    merged = _merge_config(template, shared, local)
+    """Resolve captured sources, retaining legacy warning emission for issues."""
+    return _resolve_config_sources(template, shared, local,
+                                   additional_valid_tools=additional_valid_tools)
 
-    # Validate
-    issues = _validate_config(
-        merged,
-        additional_valid_tools=additional_valid_tools,
-    )
-    for issue in issues:
-        warnings.warn(f"config: {issue}")
 
-    return merged
+def merge_config_sources_with_diagnostics(
+    template: dict, shared: dict, local: dict, *,
+    additional_valid_tools: frozenset[str] = frozenset(),
+) -> tuple[dict, tuple[str, ...]]:
+    """Resolve captured sources with owned diagnostics, without emitting warnings.
+
+    Merge rules, validation and errors are identical to the legacy API. Only
+    diagnostics produced by these configuration rules enter the result; Python
+    warning filters and warnings from concurrent work are never inspected.
+    """
+    diagnostics: list[str] = []
+    merged = _resolve_config_sources(template, shared, local,
+        additional_valid_tools=additional_valid_tools, diagnostics=diagnostics)
+    return merged, tuple(diagnostics)
+
+
+def load_config_from_paths_with_diagnostics(
+    paths: tuple[str, str, str], *,
+    additional_valid_tools: frozenset[str] = frozenset(),
+) -> tuple[dict, tuple[str, ...]]:
+    """Read fixed inputs and return configuration with its owned diagnostics."""
+    return merge_config_sources_with_diagnostics(*_config_sources_from_paths(paths),
+        additional_valid_tools=additional_valid_tools)
+
+
+def load_config_with_diagnostics(
+    vault_root: str, *,
+    additional_valid_tools: frozenset[str] = frozenset(),
+) -> tuple[dict, tuple[str, ...]]:
+    """Load configuration without redirecting or emitting process-wide warnings."""
+    return load_config_from_paths_with_diagnostics(config_input_paths(vault_root),
+        additional_valid_tools=additional_valid_tools)
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ from copy import deepcopy
 from enum import Enum
 import os
 from types import SimpleNamespace
+import warnings
 
 import pytest
 
@@ -51,6 +52,18 @@ def test_normal_and_readonly_have_different_initial_authorisation_not_permission
     readonly = resolve(brain)
     assert readonly.policy.initial == {'vault.read-file'}
     assert readonly.policy.permissions == normal.policy.permissions
+
+
+def test_policy_loading_keeps_config_diagnostics_out_of_process_warnings(brain, monkeypatch):
+    write(brain, {'vault': {'ignored_local_key': True}}, local=True)
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail('policy loading emitted a process warning')
+
+    monkeypatch.setattr(warnings, 'warn', forbidden)
+    found = resolve(brain)
+    assert found.principal == 'default'
+    assert found.policy.initial == {'vault.read-file', 'artefact.create'}
 
 
 def test_replacement_clears_explicit_commands_empty_override_and_false(brain):

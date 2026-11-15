@@ -38,14 +38,10 @@ class VaultReadConfigRequest:
 
 
 def execute(context: InvocationContext, request: VaultReadConfigRequest):
-    import warnings
-
     import config
 
     try:
-        with warnings.catch_warnings(record=True) as captured:
-            warnings.simplefilter("always")
-            merged = config.load_config(context.selected_brain.vault_root)
+        merged, diagnostics = config.load_config_with_diagnostics(context.selected_brain.vault_root)
     except (OSError, ValueError) as exc:
         return command_error(VaultReadConfigRequest, ErrorCode.CONFLICT, str(exc), None)
 
@@ -85,7 +81,7 @@ def execute(context: InvocationContext, request: VaultReadConfigRequest):
         semantic_retrieval=bool(flags.get("semantic_retrieval")),
         semantic_engine_installed=bool(local_runtime.get("semantic_engine_installed")),
         artefact_sync_exclusions=tuple(str(item) for item in exclusions),
-        warnings=tuple(str(item.message) for item in captured),
+        warnings=diagnostics,
         access=context.access.configuration(),
         branch_guard=BranchGuardState.from_inspection(inspect_guard(context.selected_brain.vault_root)),
     )
