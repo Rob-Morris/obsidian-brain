@@ -50,8 +50,12 @@ def test_retired_grants_are_removed_from_every_setting_in_both_files(tmp_path, b
     _write(local, {"vault": {"profiles": local_profiles},
                    "defaults": {"access": {"initial": {"mode": "explicit", "commands": ["workspace.bind", "workspace.list"]},
                                            "overrides": {"workspace.bind": False}}}})
-    with pytest.warns(UserWarning, match=r"unknown tool 'workspace\.(bind|register)'|vault' keys which are ignored"), \
-            pytest.raises(brain_config.ConfigError, match="unknown commands"):
+    commands = frozenset(entry.command_id for entry in current_application_catalogue().entries)
+    _configuration, diagnostics = brain_config.load_config_with_diagnostics(
+        str(tmp_path), additional_valid_tools=commands)
+    assert any("unknown tool 'workspace.bind'" in message for message in diagnostics)
+    assert any("vault' keys which are ignored" in message for message in diagnostics)
+    with pytest.raises(brain_config.ConfigError, match="unknown commands"):
         _resolve(tmp_path)
 
     result = migrate_to_0_71_0.migrate(str(tmp_path))
@@ -76,8 +80,11 @@ def test_retired_grants_are_removed_from_every_setting_in_both_files(tmp_path, b
     assert load_mapping_file(local) == {"vault": {"profiles": local_profiles},
                                         "defaults": {"access": {"initial": {"mode": "explicit", "commands": ["workspace.list"]},
                                                                 "overrides": {}}}}
-    with pytest.warns(UserWarning, match="vault' keys which are ignored"):
-        assert _resolve(tmp_path).profile == "operator"
+    _configuration, diagnostics = brain_config.load_config_with_diagnostics(
+        str(tmp_path), additional_valid_tools=commands)
+    assert any("vault' keys which are ignored" in message for message in diagnostics)
+    assert not any("unknown tool" in message for message in diagnostics)
+    assert _resolve(tmp_path).profile == "operator"
     assert migrate_to_0_71_0.migrate(str(tmp_path)) == {"status": "skipped", "profiles": [], "settings": []}
 
 

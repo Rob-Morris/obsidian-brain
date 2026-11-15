@@ -143,6 +143,18 @@ for selected classes, command permissions, evolution and recovery.
 
 ## Machine and workspace state
 
+Remote registry rows contain only `connection:<canonical UUID>`, never an endpoint
+URL or a credential. Installed profiles live at
+`$XDG_CONFIG_HOME/brain/connections/<UUID>.json`; separate CLI/MCP credentials and
+bounded recovery records live below
+`$XDG_STATE_HOME/brain/connections/<UUID>/` (with normal config/state-home
+fallbacks). `ConnectionReference` owns the fixed credential/recovery layout.
+The public profile is canonical, create-once trust data; private directories and
+files use the canonical ownership/no-follow/mode checks. Legacy opaque remote
+rows are not adopted. `brain list` distinguishes installed/unavailable profile
+layout, while `connection check` establishes actual remote TLS/resource health.
+See [Remote Brain clients](../user/remote-brains.md).
+
 Brain keeps a few machine-local and workspace-local files that record which
 Brains exist on this machine, which one is the default, which folders link to
 which Brain, and which MCP routes Brain installed. Each fact has one home. A
@@ -156,8 +168,8 @@ application-data location).
 
 | File | Name | Nature | Written by |
 |---|---|---|---|
-| `~/.config/brain/vaults` | vault registry | Source of truth: the local Brains and their IDs. "Brain registration" means a row here | `vault_registry.py`, reached from `install.py`, the launcher's `brain register`, `brain unregister` and `brain registry remove-stale`, and the direct `vault_registry.py` script |
-| `~/.config/brain/default` | default Brain pointer | Source of truth: the opt-in machine default | `vault_registry.py`, reached from a user-scope install, `brain set-default` and `brain clear-default`, and cleared by `brain unregister`, `brain uninstall` and `brain registry remove-stale` when they remove the default Brain |
+| `~/.config/brain/vaults` | vault registry | Source of truth: local Brain IDs and installed connection aliases. "Brain registration" means a row here | `vault_registry.py`, reached from install/launcher registry owners and explicit connection import/remove; the direct script retains its local registration contract |
+| `~/.config/brain/default` | default Brain pointer | Source of truth: the opt-in machine default | `vault_registry.py`, reached from a user-scope install, `brain set-default` and `brain clear-default`; removed with the matching local Brain or installed connection |
 | `~/.config/brain/mcp-registrations.json` and `<vault>/.brain/local/init-state.json` | MCP registration ledger (user claims, and project or local claims) | Source of truth: the MCP routes Brain installed and owns. "MCP registration" means a record here | MCP configuration, repair and migration (see [MCP ownership and migration](#mcp-ownership-and-migration)) |
 | `<workspace>/.brain/local/workspace.yaml` | workspace manifest | Source of truth of the binding (`schema_version: 1`, `brain`, canonical `slug`), plus optional defaults and descriptive links | `workspace.register`, `workspace.rebind`, `workspace.upgrade` and `workspace.unregister` for the binding fields; people for the rest |
 | `<vault>/.brain/local/workspaces.json` | linked workspace registry | Derived: schema-versioned `registrations` mapping keyed by canonical folder path, with canonical `slug` / folder `path` pairs; multiple paths may share a slug. It is kept because a Brain cannot enumerate manifests | `workspace.register`, `workspace.rebind`, `workspace.upgrade`, `workspace.unregister`, the automatic `workspace.repair-registry`, and MCP configuration and migration, which record the row a manifest implies |

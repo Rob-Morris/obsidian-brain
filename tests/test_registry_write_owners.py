@@ -28,6 +28,7 @@ OWNERS = {
         "register_action", "unregister_action", "set_default_action", "clear_default_action", "prune_action",
     },
     SCRIPTS / "_bootstrap/connection_installation.py": {"_register_connection_action"},
+    Path("cli/_connection_lifecycle_worker.py"): {"_locked", "_save_registry_entries", "_clear_default_unlocked"},
 }
 REGISTERS = {
     "vault_registry": (WRITER_MODULE, OWNERS),

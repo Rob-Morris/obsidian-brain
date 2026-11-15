@@ -12,7 +12,7 @@ import re
 import unicodedata
 from typing import Any
 
-from .connection_reference import ConnectionReference
+from .connection_reference import ConnectionReference, ConnectionReferenceError, require_local_vault_selector
 
 from _common._filesystem import safe_write
 from _common._vault import is_brain_vault
@@ -406,10 +406,11 @@ def _resolve_target(
     # Rung 3: BRAIN_VAULT_ROOT env var
     # ------------------------------------------------------------------
     if vault_root_env:
-        if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", vault_root_env) or vault_root_env.startswith("connection:"):
+        try:
+            require_local_vault_selector(vault_root_env)
+        except ConnectionReferenceError as error:
             raise WorkspaceBindingError(
-                "BRAIN_VAULT_ROOT requires a local filesystem path; select a remote Brain by its registered alias.",
-                code=WORKSPACE_ERROR_INVALID_BINDING, rung=RUNG_VAULT_ROOT_ENV)
+                str(error), code=WORKSPACE_ERROR_INVALID_BINDING, rung=RUNG_VAULT_ROOT_ENV) from None
         vault_path = Path(vault_root_env)
         if is_brain_vault(vault_path):
             return BrainTarget(

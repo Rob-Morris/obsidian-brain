@@ -188,6 +188,28 @@ LAUNCHER_CATALOGUE = LauncherCatalogue(
     tuple(
         sorted(
             (
+                _mutation("connection.import", "_launcher.connection:import", "brain", "connection", "import",
+                          summary="Import one explicitly verified connection profile and separate private credentials."),
+                _mutation("connection.check", "_launcher.connection:check", "brain", "connection", "check",
+                    summary="Verify TLS, resource identity and optional read access or denial."),
+                _mutation("connection.remove", "_launcher.connection:remove", "brain", "connection", "remove",
+                          summary="Close recorded owners and remove local connection slots, preserving recovery."),
+                _mutation("remote.setup", "_launcher.remote:setup", "brain", "remote", "setup",
+                    summary="Prepare and explicitly administer one generated-CA Linux remote Brain."),
+                _mutation("remote.remove", "_launcher.remote:remove", "brain", "remote", "remove",
+                    summary="Prepare exact managed-unit removal while retaining private host data and recovery."),
+                _read("remote.check", "_launcher.remote:check", "brain", "remote", "check",
+                    summary="Inspect configured private host state without creating a consent owner."),
+                _mutation("remote.serve", "_launcher.remote:serve", "brain", "remote", "serve",
+                    summary="Run the configured local Brain service until its actual owners drain."),
+                _mutation("remote-credential.issue", "_launcher.remote:credential-issue", "brain", "remote", "credential", "issue",
+                    summary="Issue one private surface-bound remote credential for an existing operator."),
+                _mutation("remote-credential.revoke", "_launcher.remote:credential-revoke", "brain", "remote", "credential", "revoke",
+                    summary="Revoke one remote credential without terminating active native workers."),
+                _read("remote-owner.list", "_launcher.remote_owner:list", "brain", "remote", "owner", "list",
+                    summary="List current owner lifecycle metadata with an installed CLI credential."),
+                _mutation("remote-owner.revoke", "_launcher.remote_owner:revoke", "brain", "remote", "owner", "revoke",
+                    summary="Stop one permitted owner's admission and report actual drain state."),
                 _mutation("approvals.configure", "_launcher.approvals:configure", "brain", "approvals", "configure"),
                 _read("approvals.inspect", "_launcher.approvals:inspect", "brain", "approvals", "inspect"),
                 _mutation(

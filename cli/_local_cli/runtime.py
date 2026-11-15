@@ -11,6 +11,7 @@ import sys
 import time
 import uuid
 
+from _bootstrap.connection_reference import ConnectionReference
 from _launcher.context import LauncherContext, ProviderBindings, launcher_state_home
 from _launcher.contracts import OutcomeReceipt, ReceiptState
 from _launcher.version import read_cli_version_facts
@@ -68,6 +69,15 @@ class SelectedBrain:
     def supports_command_interface(self) -> bool:
         parsed = _version_tuple(self.version)
         return parsed is not None and parsed >= CUTOVER_BRAIN_VERSION
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedRemoteBrain:
+    """An installed connection and caller workspace, with no local vault capability."""
+
+    connection: ConnectionReference
+    workspace: Path | None
+    source: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,37 +180,40 @@ def resolve_selected_brain(
     brain_id: str | None,
     workspace: str | None,
     start_dir: Path | None = None,
-) -> SelectedBrain:
-    """Resolve one selected local Brain without mutating machine state."""
+) -> SelectedBrain | SelectedRemoteBrain:
+    """Resolve one typed selected Brain without mutating machine state."""
 
     start = (start_dir or Path.cwd()).resolve()
     if vault is not None and brain_id is not None:
         raise ValueError("--vault and --brain are mutually exclusive")
     workspace_path = _absolute_path(workspace, start) if workspace else None
     if vault is not None:
+        from _bootstrap.connection_reference import require_local_vault_selector
+        require_local_vault_selector(vault)
         root = _require_brain(_absolute_path(vault, start))
         return SelectedBrain(root, workspace_path, "explicit_vault")
     if brain_id is not None:
         import vault_registry
 
         # A stale row (drifted or naming no Brain) never selects a Brain, as for selection by path.
-        resolved = vault_registry.require_live(brain_id)
+        resolved = vault_registry._resolve_installed_location(brain_id)
         if resolved is None:
-            raise ValueError(f"registered local Brain not found: {brain_id}")
-        return SelectedBrain(_require_brain(Path(resolved)), workspace_path, "explicit_brain")
+            raise ValueError(f"registered Brain not found: {brain_id}")
+        if isinstance(resolved, ConnectionReference):
+            return SelectedRemoteBrain(resolved, workspace_path, "explicit_brain")
+        return SelectedBrain(_require_brain(resolved), workspace_path, "explicit_brain")
 
-    from _bootstrap.workspace_binding import resolve_brain_target
+    from _bootstrap.workspace_binding import _resolve_installed_target, RemoteBrainTarget
 
-    target = resolve_brain_target(
+    target = _resolve_installed_target(
         workspace_env=str(workspace_path) if workspace_path else os.environ.get("BRAIN_WORKSPACE_DIR"),
         vault_root_env=os.environ.get("BRAIN_VAULT_ROOT"),
         start_dir=start,
     )
-    return SelectedBrain(
-        _require_brain(Path(target.vault_root)),
-        Path(target.workspace_dir).resolve() if target.workspace_dir else None,
-        target.source,
-    )
+    selected_workspace = Path(target.workspace_dir).resolve() if target.workspace_dir else None
+    if isinstance(target, RemoteBrainTarget):
+        return SelectedRemoteBrain(target.connection, selected_workspace, target.source)
+    return SelectedBrain(_require_brain(Path(target.vault_root)), selected_workspace, target.source)
 
 
 def resolve_folder_brain(
@@ -209,7 +222,8 @@ def resolve_folder_brain(
     brain_id: str | None,
     workspace: str | None,
     start_dir: Path | None = None,
-) -> SelectedBrain:
+    allow_remote: bool = False,
+) -> SelectedBrain | SelectedRemoteBrain:
     """Select a Brain for a local folder without requiring an existing binding."""
 
     start = (start_dir or Path.cwd()).resolve()
@@ -222,15 +236,22 @@ def resolve_folder_brain(
             workspace=str(project),
             start_dir=start,
         )
+        if isinstance(selected, SelectedRemoteBrain):
+            if allow_remote:
+                return selected
+            raise ValueError("This folder workflow requires a local Brain; remote orchestration is not implemented.")
         return SelectedBrain(selected.vault_root, project, selected.source)
 
-    from _bootstrap.workspace_binding import resolve_brain_target
+    from _bootstrap.workspace_binding import resolve_brain_target, _resolve_installed_target, RemoteBrainTarget
 
-    target = resolve_brain_target(
+    resolver = _resolve_installed_target if allow_remote else resolve_brain_target
+    target = resolver(
         workspace_env=None,
         vault_root_env=os.environ.get("BRAIN_VAULT_ROOT"),
         start_dir=project,
     )
+    if isinstance(target, RemoteBrainTarget):
+        return SelectedRemoteBrain(target.connection, project, target.source)
     return SelectedBrain(
         _require_brain(Path(target.vault_root)),
         project,
@@ -242,12 +263,13 @@ def compose_launcher_context(
     *,
     cli_binary: Path,
     distribution_root: Path,
-    selected: SelectedBrain | None,
+    selected: SelectedBrain | SelectedRemoteBrain | None,
     dry_run: bool,
     operator_key: str | None = None,
 ) -> LauncherContext:
     invocation_id = f"cli-{uuid.uuid4()}"
     state_home = launcher_state_home()
+    local_selection = selected if isinstance(selected, SelectedBrain) else None
     return LauncherContext(
         profile="local-operator",
         authority=LocalAuthority(),
@@ -261,13 +283,13 @@ def compose_launcher_context(
         cli_version=_installed_cli_version(cli_binary, distribution_root),
         cli_binary=cli_binary.resolve(),
         launcher_python=Path(sys.executable).resolve(),
-        current_vault=selected.vault_root if selected else None,
+        current_vault=local_selection.vault_root if local_selection else None,
         workspace_dir=selected.workspace if selected else None,
         distribution_root=distribution_root.resolve(),
         operator_key=operator_key,
         dry_run=dry_run,
         diagnostics=LauncherDiagnosticReporter(
-            selected.vault_root if selected else None
+            local_selection.vault_root if local_selection else None
         ),
     )
 

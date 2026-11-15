@@ -510,7 +510,7 @@ def test_mcp_serve_arrives_named_through_exec(central_root, tmp_path, monkeypatc
     monkeypatch.setattr(sys, "argv", ["brain", "mcp", "serve"])
     monkeypatch.setenv("PYTHONPATH", "restored-by-monkeypatch")
     monkeypatch.setattr(_distribution, "verify_distribution", lambda _root: {})
-    monkeypatch.setattr(workspace_binding, "resolve_brain_target",
+    monkeypatch.setattr(workspace_binding, "_resolve_installed_target",
                         lambda **_kw: SimpleNamespace(vault_root=str(tmp_path), workspace_dir=None))
     monkeypatch.setattr(bootstrap_runtime, "target_managed_python", lambda _vault, launcher: python)
     launches = []

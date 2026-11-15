@@ -73,6 +73,11 @@ class RemoteClient:
         self._disposing = False
 
     @property
+    def entry_surface(self) -> EntrySurface:
+        """Expose the immutable credential audience without exposing its material."""
+        return self._credential.surface
+
+    @property
     def owner_record(self) -> OwnerRecoveryRecord | None:
         """Explicit private recovery handle; never contains the live proof."""
         return self._owner_record

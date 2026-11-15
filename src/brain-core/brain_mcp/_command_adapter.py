@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import MISSING, fields
+import asyncio
 from functools import partial
 import inspect
 import time
@@ -79,6 +80,7 @@ class _CanonicalInvocationMetadata(FuncMetadata):
     """Route raw MCP arguments through the canonical application resolver."""
 
     _limiter: anyio.CapacityLimiter = PrivateAttr()
+    _async_task: asyncio.Task | None = PrivateAttr(default=None)
 
     async def call_fn_with_arg_validation(
         self,
@@ -91,7 +93,24 @@ class _CanonicalInvocationMetadata(FuncMetadata):
         arguments = dict(arguments_to_validate)
         arguments.update(arguments_to_pass_directly or {})
         if fn_is_async:
-            return await fn(**arguments)
+            # The SDK cancels its request awaiter. Hold the shared serial slot
+            # until the ACTUAL forwarding/validation task ends, even for direct
+            # asyncio cancellation. One limiter token bounds this owned task.
+            borrower = object()
+            await self._limiter.acquire_on_behalf_of(borrower)
+            try:
+                task = asyncio.create_task(fn(**arguments))
+            except BaseException:
+                self._limiter.release_on_behalf_of(borrower)
+                raise
+            self._async_task = task
+            def completed(finished):
+                self._async_task = None
+                self._limiter.release_on_behalf_of(borrower)
+                if not finished.cancelled():
+                    finished.exception()
+            task.add_done_callback(completed)
+            return await asyncio.shield(task)
         # Keep command execution serial while the transport delivers completed
         # replies. AnyIO keeps a started worker shielded through finalisation.
         return await anyio.to_thread.run_sync(
@@ -111,6 +130,23 @@ def register_application_tools(
     """Register every MCP-eligible application command exactly once."""
 
     adapter = ApplicationAdapter(catalogue, resolver)
+    return _register_application_handlers(mcp, catalogue=catalogue,
+        handler_for_entry=lambda entry: _handler(entry, catalogue, adapter, context_factory, invocation_guard),
+        allowed_tools=allowed_tools)
+
+
+def register_upstream_application_tools(
+    mcp: MCPServer,
+    *,
+    catalogue: ApplicationCatalogue,
+    executor,
+) -> tuple[str, ...]:
+    """Use the same installed granular declaration with a concrete upstream executor."""
+    return _register_application_handlers(mcp, catalogue=catalogue,
+        handler_for_entry=lambda entry: _upstream_handler(entry, executor))
+
+
+def _register_application_handlers(mcp, *, catalogue, handler_for_entry, allowed_tools=None):
     limiter = anyio.CapacityLimiter(1)
     names = []
     for entry in catalogue.entries:
@@ -119,13 +155,10 @@ def register_application_tools(
         name = project_identity(entry.command_id).mcp_tool
         if allowed_tools is not None and entry.command_id not in allowed_tools:
             continue
-        handler = _handler(
-            entry,
-            catalogue,
-            adapter,
-            context_factory,
-            invocation_guard,
-        )
+        handler = handler_for_entry(entry)
+        handler.__name__ = name
+        handler.__doc__ = entry.summary
+        handler.__signature__ = _signature(entry)
         mcp.add_tool(
             handler,
             name=name,
@@ -199,22 +232,10 @@ def _handler(
         # adapter error path. The server guard exits with code 10 so the proxy
         # can replace stale command code and consult its owned outcome.
         invocation_guard()
-        if "brain_operation" in arguments and entry.initial_class is InitialAuthorisationClass.CONTROL:
-            return _tool_result(_error_projection(entry, ErrorCode.INVALID_REQUEST,
-                                                  "Session controls cannot select a prepared operation."))
-        session_present = "brain_session" in arguments
-        result_session = arguments.pop("brain_session", None)
-        if not session_present and entry.command_id in _RESULT_SESSION_REQUIRED_COMMANDS:
-            return _tool_result(_error_projection(entry, ErrorCode.INVALID_REQUEST,
-                "Select the owning brain_session credential for result navigation; open a namespace with session.start first."))
-        if session_present and not _valid_result_session(result_session, entry.command_id):
-            return _tool_result(_error_projection(entry, ErrorCode.INVALID_REQUEST,
-                                                  "Invalid result-session context."))
-        operation_id = arguments.pop("brain_operation", None)
-        if operation_id is not None and (not isinstance(operation_id, str) or not operation_id.strip()
-                                         or len(operation_id.encode("utf-8")) > 128):
-            return _tool_result(_error_projection(entry, ErrorCode.INVALID_REQUEST,
-                                                  "brain_operation must be a non-empty operation ID of at most 128 UTF-8 bytes."))
+        try:
+            arguments, result_session, operation_id = _invocation_arguments(entry, arguments)
+        except _InvalidInvocationArguments as error:
+            return _tool_result(_error_projection(entry, ErrorCode.INVALID_REQUEST, str(error)))
         logger = _operational_log.current_logger()
         started = time.monotonic()
         try:
@@ -222,7 +243,7 @@ def _handler(
                 command_id=entry.command_id,
                 catalogue=catalogue,
                 mcp_context=mcp_context,
-                **({"result_session": result_session} if session_present else {}),
+                **({"result_session": result_session} if result_session is not None else {}),
                 **({"operation_id": operation_id} if operation_id is not None else {}),
             )
         except WorkspaceCompatibilityError as exc:
@@ -283,9 +304,44 @@ def _handler(
                 )
         return _tool_result(projection)
 
-    invoke.__name__ = project_identity(entry.command_id).mcp_tool
-    invoke.__doc__ = entry.summary
-    invoke.__signature__ = _signature(entry)
+    return invoke
+
+
+class _InvalidInvocationArguments(ValueError):
+    pass
+
+
+def _invocation_arguments(entry, arguments):
+    """Share reserved metadata validation without composing any execution context."""
+    arguments = dict(arguments)
+    if "brain_operation" in arguments and entry.initial_class is InitialAuthorisationClass.CONTROL:
+        raise _InvalidInvocationArguments("Session controls cannot select a prepared operation.")
+    session_present = "brain_session" in arguments
+    result_session = arguments.pop("brain_session", None)
+    if not session_present and entry.command_id in _RESULT_SESSION_REQUIRED_COMMANDS:
+        raise _InvalidInvocationArguments("Select the owning brain_session credential for result navigation; open a namespace with session.start first.")
+    if session_present and not _valid_result_session(result_session, entry.command_id):
+        raise _InvalidInvocationArguments("Invalid result-session context.")
+    operation_id = arguments.pop("brain_operation", None)
+    if operation_id is not None:
+        try:
+            valid = isinstance(operation_id, str) and bool(operation_id.strip()) and len(operation_id.encode("utf-8")) <= 128
+        except UnicodeError:
+            valid = False
+        if not valid:
+            raise _InvalidInvocationArguments("brain_operation must be a non-empty operation ID of at most 128 UTF-8 bytes.")
+    return arguments, result_session, operation_id
+
+
+def _upstream_handler(entry, executor):
+    async def invoke(*, mcp_context: Context, **arguments) -> CallToolResult:
+        del mcp_context  # SDK context is not a remote Brain InvocationContext.
+        try:
+            arguments, result_session, operation_id = _invocation_arguments(entry, arguments)
+        except _InvalidInvocationArguments as error:
+            return executor.infrastructure_error(str(error))
+        return await executor.invoke(entry, arguments,
+            result_session=result_session, operation_id=operation_id)
     return invoke
 
 

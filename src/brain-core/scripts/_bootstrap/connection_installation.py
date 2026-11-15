@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import errno
+import hashlib
 import os
 from pathlib import Path
 
@@ -40,14 +41,8 @@ class ConnectionInstallation:
     registry_changed: bool
 
 
-def load_installed_profile(reference: ConnectionReference):
-    """Fully validate installed public trust data before any secret/network use.
-
-    Installed files use create_secret's private ownership/mode/no-follow owner
-    even though their content is public/exportable. Reuse its validated fd and
-    bounded read; do not add another race-prone public-file reader.
-    """
-    from brain_connection import ConnectionProfile
+def _installed_profile_bytes(reference: ConnectionReference):
+    """One bounded private-fd reader for bare pinning and managed validation."""
     from brain_connection._profile import MAX_PROFILE_BYTES
 
     if not isinstance(reference, ConnectionReference):
@@ -64,9 +59,37 @@ def load_installed_profile(reference: ConnectionReference):
                 data.extend(block)
         finally:
             os.close(descriptor)
-        return ConnectionProfile.from_json(bytes(data))
+        if len(data) > MAX_PROFILE_BYTES:
+            raise ValueError("Profile exceeds its size limit.")
+        return bytes(data)
     except (OSError, ValueError):
         raise ConnectionInstallationError("unavailable", reference) from None
+
+
+def installed_profile_fingerprint(reference: ConnectionReference):
+    """Pin complete installed canonical bytes without parsing CA or loading secrets.
+
+    Explicit installation writes canonical to_json bytes. Managed startup checks
+    both this byte pin and the fully validated canonical profile before use.
+    """
+    return "sha256:" + hashlib.sha256(_installed_profile_bytes(reference)).hexdigest()
+
+
+def load_installed_profile(reference: ConnectionReference, *, expected_fingerprint=None):
+    """Validate installed trust data and an optional earlier pin before secret use."""
+    from brain_connection import ConnectionProfile
+
+    data = _installed_profile_bytes(reference)
+    if (expected_fingerprint is not None
+            and "sha256:" + hashlib.sha256(data).hexdigest() != expected_fingerprint):
+        raise ConnectionInstallationError("conflict", reference)
+    try:
+        profile = ConnectionProfile.from_json(data)
+    except ValueError:
+        raise ConnectionInstallationError("unavailable", reference) from None
+    if expected_fingerprint is not None and profile.fingerprint != expected_fingerprint:
+        raise ConnectionInstallationError("conflict", reference)
+    return profile
 
 
 def install_staged_profile(reference: ConnectionReference, staged, *, brain_id: str):

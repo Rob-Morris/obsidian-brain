@@ -38,16 +38,22 @@ def _expected_launcher_commands():
         "machine-maintenance.claim", "machine-maintenance.dismiss", "machine-maintenance.list",
         "machine-maintenance.release", "machine-maintenance.run",
     }
+    remote_connections = {
+        "connection.check", "connection.import", "connection.remove",
+        "remote.check", "remote.remove", "remote.serve", "remote.setup",
+        "remote-credential.issue", "remote-credential.revoke",
+        "remote-owner.list", "remote-owner.revoke",
+    }
     return sorted((historical - {"access.approve"})
                   | {"permission.set-profile", "mcp.migrate", "approvals.configure", "approvals.inspect"}
-                  | maintenance | {"workspace.upgrade", "workspace.discover"})
+                  | maintenance | remote_connections | {"workspace.upgrade", "workspace.discover"})
 
 
 def test_launcher_catalogue_is_complete_against_the_closed_disposition_evidence():
     catalogue = _module().LAUNCHER_CATALOGUE
 
     assert [entry.command_id for entry in catalogue.entries] == _expected_launcher_commands()
-    assert len(catalogue.entries) == 34
+    assert len(catalogue.entries) == 45
     from _application.requests import (
         CommandDescribeRequest,
         CommandListRequest,

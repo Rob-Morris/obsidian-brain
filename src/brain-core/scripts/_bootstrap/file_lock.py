@@ -43,6 +43,8 @@ def exclusive_file_lock(
     follow_symlinks: bool = True,
     create_parent: bool = True,
     single_link: bool = False,
+    expected_uid: int | None = None,
+    create: bool = True,
 ) -> Iterator[None]:
     """Hold an exclusive file lock on ``lock_path`` for this process.
 
@@ -50,12 +52,16 @@ def exclusive_file_lock(
     need a bounded wait pass ``timeout`` explicitly; acquisition failures then
     raise ``MutationLockError`` with the lock path and holder details where
     available. Set create_parent=False for owner-lifetime directories that
-    must never be recreated after their owner removes them.
+    must never be recreated after their owner removes them. create=False also
+    refuses a missing endpoint. expected_uid pins the opened lock to that UID and
+    private permissions before any chmod/lock. Defaults retain generic behaviour.
     """
+    if expected_uid is not None and (type(expected_uid) is not int or expected_uid < 0):
+        raise ValueError("Expected private lock owner must be a nonnegative UID.")
     path = Path(lock_path)
     if create_parent:
         path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_RDWR | os.O_CREAT
+    flags = os.O_RDWR | (os.O_CREAT if create else 0)
     if not follow_symlinks:
         flags |= getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -66,6 +72,10 @@ def exclusive_file_lock(
         raise
     try:
         opened = os.fstat(descriptor)
+        # A root administrative owner may lock a non-root service's private
+        # endpoint; check the ACTUAL descriptor before chmod or taking the lock.
+        if expected_uid is not None and (opened.st_uid != expected_uid or opened.st_mode & 0o077):
+            raise MutationLockError("Private lock owner or permissions changed.")
         if single_link:
             validate_owned_record(
                 opened, ".brain/local/mutation.lock", single_link=True
