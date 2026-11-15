@@ -8,6 +8,7 @@ profiles and remote servers cannot select requirements or executable modules.
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -39,6 +40,8 @@ def client_managed_python(distribution_root: Path, *, launcher: Path | None = No
     their canonical role and scrub inherited Python/bootstrap overrides first.
     """
     requirements = client_requirements(distribution_root)
+    # The local runtime's test override cannot select an installed client launcher.
+    os.environ.pop("BRAIN_VENV_LAUNCHER", None)
     python = _venv.find_existing_requirements_venv(requirements,
         launcher=launcher or Path(sys.executable))
     if python is None:
@@ -59,5 +62,21 @@ def client_managed_python(distribution_root: Path, *, launcher: Path | None = No
 def provision_client_runtime(distribution_root: Path, *, launcher: Path):
     """Explicit lifecycle work delegates exact-pin sync to the existing runtime owner."""
     requirements = client_requirements(distribution_root)
+    os.environ.pop("BRAIN_VENV_LAUNCHER", None)
     return _venv.ensure_central_venv(requirements, launcher=launcher,
         install_requirements=True, full_conformance=True)
+
+
+def client_environment(environ=None):
+    """Scrub unrelated local ownership/selection before a pinned client handoff."""
+    import os
+    from _bootstrap.owner_attachment import without_owner_environment
+    environment = without_owner_environment(os.environ if environ is None else environ)
+    for name in tuple(environment):
+        if name.startswith("PYTHON") or name in {
+            "BRAIN_CLI_BUNDLE", "BRAIN_CLI_DISTRIBUTION_ROOT", "BRAIN_CLI_BINARY",
+            "BRAIN_LIFECYCLE_SOURCE_ROOT", "BRAIN_VAULT_ROOT", "BRAIN_WORKSPACE_DIR",
+            "BRAIN_OPERATOR_KEY", "BRAIN_VENV_LAUNCHER", "VIRTUAL_ENV", "BRAIN_SKIP_BOOTSTRAP",
+        }:
+            environment.pop(name)
+    return environment

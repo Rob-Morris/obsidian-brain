@@ -585,7 +585,7 @@ def test_doctor_with_only_a_machine_fallback_stays_machine_wide(tmp_path, monkey
         ("stale_workspace_env", "BRAIN_WORKSPACE_DIR points to a workspace that cannot be resolved"),
         ("unbound_workspace_env", "that workspace has no Brain binding"),
         ("vault_not_a_brain", "not an installed local Brain"),
-        ("unknown_brain", "registered local Brain not found: unknown"),
+        ("unknown_brain", "registered Brain not found: unknown"),
     ],
 )
 def test_doctor_reports_a_selection_that_fails_before_the_machine_fallbacks(

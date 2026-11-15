@@ -234,3 +234,41 @@ def test_unverifiable_state_fails_closed_without_echoing_private_content(registr
     assert caught.value.code == "unavailable"
     assert "backend detail" not in str(caught.value)
     assert registration.credential.secret not in str(caught.value)
+
+
+"""UNRUN additions to tests/application/test_remote_credentials.py."""
+
+
+def test_administration_inspection_is_read_only_and_does_not_authenticate_expired_or_revoked(registration):
+    expiry = registration.now[0] + timedelta(seconds=1)
+    verified = issue(registration, expires_at=expiry)
+    before = record_path(registration).read_bytes()
+    metadata = registration.registry.inspect_registration(verified.credential_id)
+    assert metadata.resource_id == registration.credential.resource_id
+    assert metadata.surface is EntrySurface.MCP and metadata.operator_id == "rob"
+    assert metadata.expires_at == expiry and not metadata.revoked
+    assert registration.credential.secret not in repr(metadata)
+    assert "secret_digest" not in repr(metadata) and "registration_fingerprint" not in repr(metadata)
+    assert record_path(registration).read_bytes() == before
+    registration.now[0] = expiry
+    assert registration.registry.inspect_registration(verified.credential_id) == metadata
+    with pytest.raises(RemoteCredentialError) as caught:
+        verify(registration)
+    assert caught.value.code == "expired"
+    registration.registry.revoke(verified.credential_id)
+    revoked = registration.registry.inspect_registration(verified.credential_id)
+    assert revoked.revoked and revoked.revision != metadata.revision
+    assert record_path(registration).read_bytes() == before
+    with pytest.raises(RemoteCredentialError) as caught:
+        registration.registry.revalidate(verified)
+    assert caught.value.code == "revoked"
+
+
+def test_administration_inspection_keeps_canonical_record_validation(registration):
+    verified = issue(registration)
+    value = json.loads(record_path(registration).read_text())
+    value["surface"] = "invented-surface"
+    record_path(registration).write_text(json.dumps(value))
+    with pytest.raises(RemoteCredentialError) as caught:
+        registration.registry.inspect_registration(verified.credential_id)
+    assert caught.value.code == "unavailable"

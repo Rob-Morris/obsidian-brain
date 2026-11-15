@@ -92,10 +92,34 @@ def test_explicit_import_publishes_only_public_profile_and_exact_alias_without_d
     assert (entry.kind, entry.value) == ("remote", reference.registry_value)
     assert vault_registry.require_live("remote") is None
     assert vault_registry.resolve("remote") is None
-    with pytest.raises(vault_registry.RegistryConflictError):
-        vault_registry.set_default_action("remote")
     again = installed(machine)
     assert not again.profile_created and not again.registry_changed
+
+
+def test_explicit_installed_default_and_listing_do_not_claim_network_health(machine):
+    config, _, _, reference, start = machine
+    installed(machine)
+    assert vault_registry.list_entries()[0]["status"] == vault_registry.STATUS_INSTALLED_PROFILE
+    assert vault_registry.set_default_action("remote").changed
+    assert (config / "brain/default").read_text().strip() == "remote"
+    assert workspace_binding._resolve_installed_target(workspace_env=None,
+        vault_root_env=None, start_dir=start).connection == reference
+    reference.profile_path.unlink()
+    assert vault_registry.list_entries()[0]["status"] == vault_registry.STATUS_UNAVAILABLE_PROFILE
+    with pytest.raises(vault_registry.RegistryConflictError):
+        vault_registry.set_default_action("remote")
+
+
+def test_remote_default_refuses_unimplemented_managed_approval_transition(machine, monkeypatch):
+    from _bootstrap import machine_cli
+    config, _, _, _, _ = machine
+    installed(machine)
+    monkeypatch.setattr(machine_cli, "approval_records_present", lambda: True)
+    before = Path(vault_registry.registry_path()).read_bytes()
+    with pytest.raises(vault_registry.RegistryConflictError, match="managed approval"):
+        vault_registry.set_default_action("remote")
+    assert not (config / "brain/default").exists()
+    assert Path(vault_registry.registry_path()).read_bytes() == before
 
 
 def test_staged_import_and_preview_have_no_filesystem_effect(machine):

@@ -407,6 +407,26 @@ class ReclaimOwnerRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class ReclaimOwnersRequest:
+    """Reclaim one bounded explicit selector set under the ordinary owner control."""
+
+    owner_ids: tuple[str, ...]
+    scope: OwnerScope = OwnerScope.OWN
+
+    def __post_init__(self):
+        if (not isinstance(self.owner_ids, tuple) or not 1 <= len(self.owner_ids) <= MAX_LIVE_OWNERS
+                or not isinstance(self.scope, OwnerScope)):
+            raise WireError()
+        for owner_id in self.owner_ids:
+            _owner(owner_id)
+        if len(set(self.owner_ids)) != len(self.owner_ids):
+            raise WireError()
+
+    def to_wire(self):
+        return {"owner_ids": list(self.owner_ids), "scope": self.scope.value}
+
+
+@dataclass(frozen=True, slots=True)
 class RequestAuthority:
     """Unverified request controls; credential_surface is only an audience hint.
 
@@ -428,7 +448,7 @@ class DecodedRequest:
 
     operation: ConnectionOperation
     authority: RequestAuthority | None = field(repr=False)
-    payload: OpenRequest | InvocationRequest | StatusRequest | ListOwnersRequest | ReclaimOwnerRequest | None = field(repr=False)
+    payload: OpenRequest | InvocationRequest | StatusRequest | ListOwnersRequest | ReclaimOwnerRequest | ReclaimOwnersRequest | None = field(repr=False)
 
 
 def owner_headers(operation, *, owner_id=None, owner_proof=None, recovery_proof=None, payload=None):
@@ -572,14 +592,21 @@ def decode_request(operation, pairs, raw: bytes, *, expected_resource_id: str):
         _fields(payload, set(), {"sequence", "invocation_id", "recovery_owner_id", "result_session"})
         decoded = StatusRequest(**payload)
     elif operation in {ConnectionOperation.LIST_OWNERS, ConnectionOperation.RECLAIM_OWNER}:
-        required = {"owner_id"} if operation is ConnectionOperation.RECLAIM_OWNER else set()
+        selector = "owner_ids" if "owner_ids" in payload else "owner_id"
+        required = {selector} if operation is ConnectionOperation.RECLAIM_OWNER else set()
         _fields(payload, required, {"scope"})
         try:
             scope = OwnerScope(payload.get("scope", "own"))
         except (ValueError, TypeError):
             raise WireError() from None
-        decoded = (ListOwnersRequest(scope) if operation is ConnectionOperation.LIST_OWNERS
-                   else ReclaimOwnerRequest(payload["owner_id"], scope))
+        if operation is ConnectionOperation.LIST_OWNERS:
+            decoded = ListOwnersRequest(scope)
+        elif selector == "owner_id":
+            decoded = ReclaimOwnerRequest(payload[selector], scope)
+        else:
+            if not isinstance(payload[selector], list):
+                raise WireError()
+            decoded = ReclaimOwnersRequest(tuple(payload[selector]), scope)
     elif operation is ConnectionOperation.CLOSE_OWNER:
         _fields(payload, set())
         decoded = None
@@ -813,6 +840,34 @@ class CloseResponse:
         return {"kind": "owner-close", "owner_id": self.owner_id, "state": self.state}
 
 
+    @classmethod
+    def from_wire(cls, value):
+        """Share one closed-observation schema across singular and batch replies."""
+        _fields(value, {"kind", "owner_id", "state"})
+        if value["kind"] != "owner-close":
+            raise WireError("protocol")
+        return cls(value["owner_id"], value["state"])
+
+
+@dataclass(frozen=True, slots=True)
+class OwnersReclaimResponse:
+    """An ordered bounded closure observation, never an original business outcome."""
+
+    scope: OwnerScope
+    owners: tuple[CloseResponse, ...]
+
+    def __post_init__(self):
+        if (not isinstance(self.scope, OwnerScope) or not isinstance(self.owners, tuple)
+                or not 1 <= len(self.owners) <= MAX_LIVE_OWNERS
+                or any(not isinstance(owner, CloseResponse) for owner in self.owners)
+                or len({owner.owner_id for owner in self.owners}) != len(self.owners)):
+            raise WireError("protocol")
+
+    def to_wire(self):
+        return {"kind": "owners-reclaim", "scope": self.scope.value,
+                "owners": [owner.to_wire() for owner in self.owners]}
+
+
 @dataclass(frozen=True, slots=True)
 class OwnerSummary:
     """Project actual lifecycle counts without credentials, names or business output."""
@@ -863,7 +918,7 @@ class OwnersListResponse:
                 "opening_count": self.opening_count}
 
 
-Response = ResourceResponse | OpenResponse | ResultResponse | OperationStateResponse | CloseResponse | OwnersListResponse
+Response = ResourceResponse | OpenResponse | ResultResponse | OperationStateResponse | CloseResponse | OwnersListResponse | OwnersReclaimResponse
 
 
 def _decode_response(operation: ConnectionOperation, raw: bytes) -> Response:
@@ -892,11 +947,14 @@ def _decode_response(operation: ConnectionOperation, raw: bytes) -> Response:
             raise WireError("protocol")
         return OwnersListResponse(OwnerScope(value["scope"]),
             tuple(OwnerSummary.from_wire(owner) for owner in value["owners"]), value["opening_count"])
-    if operation in {ConnectionOperation.CLOSE_OWNER, ConnectionOperation.RECLAIM_OWNER}:
-        _fields(value, {"kind", "owner_id", "state"})
-        if kind != "owner-close":
+    if operation is ConnectionOperation.RECLAIM_OWNER and kind == "owners-reclaim":
+        _fields(value, {"kind", "scope", "owners"})
+        if not isinstance(value["owners"], list) or not 1 <= len(value["owners"]) <= MAX_LIVE_OWNERS:
             raise WireError("protocol")
-        return CloseResponse(value["owner_id"], value["state"])
+        return OwnersReclaimResponse(OwnerScope(value["scope"]),
+            tuple(CloseResponse.from_wire(owner) for owner in value["owners"]))
+    if operation in {ConnectionOperation.CLOSE_OWNER, ConnectionOperation.RECLAIM_OWNER}:
+        return CloseResponse.from_wire(value)
     if kind == "operation-state" and operation in {ConnectionOperation.INVOKE, ConnectionOperation.STATUS}:
         _fields(value, {"kind", "state", "sequence", "invocation_id", "request_digest"})
         return OperationStateResponse(value["state"], value["sequence"], value["invocation_id"],
@@ -937,6 +995,6 @@ def decode_response(operation: ConnectionOperation, raw: bytes) -> Response:
 def encode_response(response: Response) -> bytes:
     """Encode only a validated response variant within the complete-envelope limit."""
     if not isinstance(response, (ResourceResponse, OpenResponse, ResultResponse,
-                                 OperationStateResponse, CloseResponse, OwnersListResponse)):
+                                 OperationStateResponse, CloseResponse, OwnersListResponse, OwnersReclaimResponse)):
         raise WireError("protocol")
     return encode_object(response.to_wire())

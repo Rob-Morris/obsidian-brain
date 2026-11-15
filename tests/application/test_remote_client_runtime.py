@@ -87,6 +87,23 @@ def test_missing_client_runtime_refuses_without_provisioning_or_local_vault(inst
     assert not central.exists()
 
 
+@pytest.mark.parametrize("provision", [False, True])
+def test_installed_client_ignores_inherited_local_launcher_override(installed, monkeypatch, provision):
+    monkeypatch.setenv("BRAIN_VENV_LAUNCHER", "/foreign/interpreter")
+    observed = []
+    def selected(*_args, **_kwargs):
+        observed.append(os.environ.get("BRAIN_VENV_LAUNCHER"))
+        return None
+    monkeypatch.setattr(_venv, "find_existing_requirements_venv", selected)
+    monkeypatch.setattr(_venv, "ensure_central_venv", selected)
+    if provision:
+        _remote_runtime.provision_client_runtime(installed, launcher=Path(sys.executable))
+    else:
+        with pytest.raises(RuntimeError, match="unavailable"):
+            _remote_runtime.client_managed_python(installed)
+    assert observed == [None]
+
+
 def test_unverified_existing_runtime_refuses_before_import_probe(installed, central, monkeypatch):
     requirements = installed / "src/brain-core/brain_mcp/requirements.txt"
     runtime(central, "py3.12", requirements)

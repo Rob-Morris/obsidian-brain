@@ -54,6 +54,7 @@ from .parser import (
 )
 from .runtime import (
     SelectedBrain,
+    SelectedRemoteBrain,
     command_python,
     compose_launcher_context,
     resolve_selected_brain,
@@ -75,6 +76,8 @@ def run(argv: list[str] | None = None) -> int:
         arguments = list(sys.argv[1:] if argv is None else argv)
         common, command_argv = _parse_common(arguments)
         if common.version or command_argv == ["version"]:
+            if _connection_selection(common):
+                raise LocalCliUsageError("connection recovery selectors apply only to remote application commands")
             if common.result_session_file is not None:
                 raise LocalCliUsageError("launcher commands do not accept result-session files")
             if common.request_json is not None and _request_payload(common.request_json):
@@ -156,6 +159,13 @@ def _run(argv, attachment) -> int:
                 "workspace register for an existing workspace, or workspace rebind to change a folder binding"
             )
         payload = _request_payload(common.request_json)
+        if common.remote_state is not None:
+            if command_id != "remote.serve" or payload:
+                raise LocalCliUsageError("--state is only the remote serve state selector and cannot combine with request data")
+            payload = {"state_directory": common.remote_state}
+        if command_id in {"remote.setup", "remote.check", "remote.remove", "remote.serve",
+                           "remote-credential.issue", "remote-credential.revoke"} and common.operator_key is not None:
+            raise LocalCliUsageError("Remote administration takes a private operator-key FILE path in --request-json; raw keys are not accepted")
         from _bootstrap.machine_cli import LIFECYCLE_SOURCE_ENV
         pinned_source = os.environ.get(LIFECYCLE_SOURCE_ENV)
         if pinned_source is not None and command_id in {"brain.install", "brain.upgrade"}:
@@ -178,7 +188,23 @@ def _run(argv, attachment) -> int:
                 acquired_success = child_code == 0
                 return child_code
         selected = _resolve_for_command(common, entry, payload, command_id=command_id)
+        if command_id == "remote.serve":
+            if selected is None or isinstance(selected, SelectedRemoteBrain):
+                raise LocalCliUsageError("remote serve requires one selected local installed Brain")
+            if common.dry_run:
+                raise LocalCliUsageError("Use remote check for read-only host inspection")
+            from _launcher.projection import resolve_request
+            from _launcher.remote import RemoteServeRequest
+            from _remote_host_runtime import handoff_remote_serve
+            request = resolve_request(RemoteServeRequest, payload)
+            handoff_remote_serve(selected, request, argv=argv, distribution_root=distribution_root)
         if entry is not None:
+            if _connection_selection(common):
+                raise LocalCliUsageError("launcher commands do not accept connection recovery selectors")
+            if isinstance(selected, SelectedRemoteBrain):
+                if _explicit(common):
+                    raise LocalCliUsageError("This machine-local launcher workflow cannot forward a selected remote Brain; use its supported local inputs.")
+                selected = None
             operator_key = _launcher_operator_key(command_id, common.operator_key)
             context = compose_launcher_context(
                 cli_binary=cli_binary,
@@ -198,7 +224,12 @@ def _run(argv, attachment) -> int:
             ).invoke(entry, payload)
         else:
             selected = selected or _resolve_optional(common, required=True)
-            if not selected.supports_command_interface:
+            if isinstance(selected, SelectedRemoteBrain):
+                projection = _remote_application(selected, command_id, payload, common,
+                                                 distribution_root=distribution_root)
+            elif _connection_selection(common):
+                raise LocalCliUsageError("connection recovery selectors require a remote Brain")
+            elif not selected.supports_command_interface:
                 projection = _upgrade_required(command_id, selected)
             else:
                 entry = _application_entry(selected, command_id, common)
@@ -335,12 +366,35 @@ def _parse_common(argv: list[str]):
     parser.add_argument("--operator-key")
     parser.add_argument("--operation")
     parser.add_argument("--result-session-file")
+    parser.add_argument("--connection-owner")
+    parser.add_argument("--connection-intent")
     parser.add_argument("--request-json")
+    parser.add_argument("--state", dest="remote_state")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", dest="json_mode", action="store_true")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--help", "-h", dest="help", action="store_true")
     return parser.parse_known_args(argv)
+
+
+def _connection_selection(common):
+    return any(getattr(common, name, None) is not None
+               for name in ("connection_owner", "connection_intent"))
+
+
+def _remote_application(selected, command_id, payload, common, *, distribution_root=None):
+    """Use installed contracts without discovering or composing a local vault."""
+    from .remote_execution import RemoteApplicationProcessInvoker
+
+    if common.operator_key is not None or getattr(common, "result_session_file", None) is not None:
+        raise LocalCliUsageError("Remote applications use their installed private credential and --connection-owner, not local operator keys or result-session files.")
+    if distribution_root is None:
+        _, distribution_root = _trusted_distribution()
+    return RemoteApplicationProcessInvoker(selected.connection, distribution_root,
+        owner_attachment=getattr(common, "owner_attachment", None),
+        dry_run=common.dry_run, operation_id=getattr(common, "operation", None),
+        result_owner_record_id=getattr(common, "connection_owner", None),
+        intent_record_id=getattr(common, "connection_intent", None)).invoke(command_id, payload)
 
 
 def _trusted_distribution() -> tuple[Path, Path]:
@@ -364,7 +418,7 @@ def _trusted_distribution() -> tuple[Path, Path]:
     return binary_path, root_path
 
 
-def _resolve_optional(common, *, required: bool) -> SelectedBrain | None:
+def _resolve_optional(common, *, required: bool) -> SelectedBrain | SelectedRemoteBrain | None:
     try:
         return _resolve(common)
     except Exception as exc:
@@ -388,7 +442,7 @@ def _selection_arguments(common):
     }
 
 
-def _resolve(common) -> SelectedBrain:
+def _resolve(common) -> SelectedBrain | SelectedRemoteBrain:
     return resolve_selected_brain(**_selection_arguments(common))
 
 
@@ -414,7 +468,9 @@ def _resolve_doctor_selection(common) -> SelectedBrain | None:
     return None if selected.source in MACHINE_FALLBACK_RUNGS else selected
 
 
-def _resolve_for_command(common, entry, payload, *, command_id) -> SelectedBrain | None:
+def _resolve_for_command(common, entry, payload, *, command_id) -> SelectedBrain | SelectedRemoteBrain | None:
+    if command_id in {"connection.import", "connection.check", "connection.remove", "remote-owner.list", "remote-owner.revoke"}:
+        return None
     if command_id == "workspace.discover" or (
         command_id == "workspace.upgrade" and payload.get("scope") == "machine"
     ):
@@ -433,7 +489,7 @@ def _resolve_for_command(common, entry, payload, *, command_id) -> SelectedBrain
         from .runtime import resolve_folder_brain
 
         try:
-            return resolve_folder_brain(**_selection_arguments(common))
+            return resolve_folder_brain(**_selection_arguments(common), allow_remote=bool(pre_binding_control))
         except Exception as exc:
             raise CliError(str(exc)) from exc
     if entry is not None and entry.command_id == "brain.doctor":
@@ -547,6 +603,8 @@ def _run_session(command_argv, common) -> int:
     if common.request_json is not None or common.operation is not None or common.dry_run or common.json_mode:
         raise LocalCliUsageError("session run accepts target/credential options and a program after --")
     selected = _resolve_optional(common, required=True)
+    if isinstance(selected, SelectedRemoteBrain) or _connection_selection(common):
+        raise LocalCliUsageError("Remote session-run supervision is not implemented; remote one-shot application commands remain available.")
     # A new job does not reuse an outer job's principal or target ownership.
     discovery = SimpleNamespace(operator_key=common.operator_key, owner_attachment=None)
     envelope = _invoke_application(selected, "command.list", {"owner": "application", "page_size": 1},
@@ -589,7 +647,7 @@ def _unreachable_application_invoker():
 
 
 def _invoke_application(
-    selected: SelectedBrain,
+    selected: SelectedBrain | SelectedRemoteBrain,
     command_id: str,
     payload: Mapping[str, object],
     common,
@@ -597,6 +655,14 @@ def _invoke_application(
     dependency_tier: str,
     result_session_file: str | None = None,
 ) -> Mapping[str, object]:
+    if isinstance(selected, SelectedRemoteBrain):
+        if result_session_file is not None:
+            raise LocalCliUsageError("Remote discovery uses a selected connection owner, not a local result-session file.")
+        projection = _remote_application(selected, command_id, payload, common)
+        common.connection_owner = projection.recovery_selector.owner_record_id
+        if projection.diagnostic_text:
+            print(projection.diagnostic_text, file=sys.stderr)
+        return projection.structured_content
     noun, verb = command_id.split(".", 1)
     argv = [
         str(command_python(selected, dependency_tier)),
@@ -644,7 +710,7 @@ def _run_discovery(command_argv, *, common, selected, cli_binary, distribution_r
         launcher = None
         if arguments.owner in {"application", "all"}:
             selected = selected or _resolve_optional(common, required=True)
-            if not selected.supports_command_interface:
+            if not isinstance(selected, SelectedRemoteBrain) and not selected.supports_command_interface:
                 raise CliError(
                     f"selected Brain {selected.version or 'unknown'} requires upgrade before application discovery"
                 )
@@ -702,6 +768,8 @@ def _run_discovery(command_argv, *, common, selected, cli_binary, distribution_r
             "application_next_cursor": composed.application_next_cursor,
             "launcher_next_cursor": composed.launcher_next_cursor,
         }
+        if application is not None and isinstance(selected, SelectedRemoteBrain):
+            payload["connection_owner_record_id"] = getattr(common, "connection_owner", None)
         if application is not None:
             for key in ("delivery", "result_session_file"):
                 if key in envelope:
@@ -729,7 +797,7 @@ def _run_discovery(command_argv, *, common, selected, cli_binary, distribution_r
         if arguments.owner == "launcher":
             raise LocalCliUsageError("launcher command is not installed")
         selected = selected or _resolve_optional(common, required=True)
-        if not selected.supports_command_interface:
+        if not isinstance(selected, SelectedRemoteBrain) and not selected.supports_command_interface:
             raise CliError("selected Brain requires upgrade before application discovery")
         envelope = _invoke_application(
             selected,
@@ -747,6 +815,8 @@ def _run_discovery(command_argv, *, common, selected, cli_binary, distribution_r
             payload=payload,
         )
     payload = {"schema": "brain.local-command-description/1", **asdict(description)}
+    if isinstance(selected, SelectedRemoteBrain) and application_envelope is not None:
+        payload["connection_owner_record_id"] = getattr(common, "connection_owner", None)
     if application_envelope is not None:
         for key in ("delivery", "result_session_file"):
             if key in application_envelope:
@@ -843,6 +913,8 @@ Session run accepts the same file option and seeds the job before its program st
 Omitting the flag returns a new private client file path; managed jobs reuse their private context.
 Use --operation ID on an application invocation to select explicitly authorised
 specific consent. A session job ends when its root program exits.
+Remote result navigation uses --connection-owner UUID from its private recovery selector.
+Read an uncertain remote intent with invocation read --connection-owner UUID --connection-intent UUID.
 """
 
 
@@ -885,6 +957,7 @@ def _bound_discovery(payload, initial_launcher_cursor=None):
         "schema", "owner", "command_id", "command_version", "catalogues",
         "catalogue_schema", "catalogue_fingerprint", "result_session_file",
         "application_next_cursor", "launcher_next_cursor", "launcher_pending",
+        "connection_owner_record_id",
     ) if key in value}
     value["entries" if "entries" in payload else "payload"] = [] if "entries" in payload else None
     delivery = payload.get("delivery") or {}
@@ -944,7 +1017,8 @@ def _application_detail(selected, envelope, detail, common):
     """Reconstruct a declared detail through bounded result reads on the same private file."""
     result_id = (envelope.get("delivery") or {}).get("result_id")
     path = envelope.get("result_session_file")
-    if not result_id or (not path and getattr(common, "owner_attachment", None) is None):
+    remote_holder = isinstance(selected, SelectedRemoteBrain) and getattr(common, "connection_owner", None)
+    if not result_id or (not path and not remote_holder and getattr(common, "owner_attachment", None) is None):
         raise CliError("selected Brain discovery detail has no reusable result context")
     seen = set()
     chunks = []

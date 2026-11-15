@@ -1,0 +1,34 @@
+"""Canonical literal User/Group syntax cannot inject system-unit directives."""
+
+from dataclasses import replace
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from _command_interface.remote_managed import LinuxServiceAccount, ManagedHostError, render_service_unit
+
+
+def account():
+    return LinuxServiceAccount("brainfixture", 1234, 1234, "brainfixture", (1234,),
+        Path("/home/brainfixture"), Path("/opt/brain/bin/brain"), ())
+
+
+@pytest.mark.parametrize("field", ["name", "group"])
+@pytest.mark.parametrize("value", ["brain\nUser=root", "[Service]", "group name", "brain\rGroup=root",
+    "brain%u", "brain#comment", "-brain", "1234", "", None])
+def test_renderer_refuses_syntax_or_control_names_before_any_unit_is_published(field, value):
+    selected = replace(account(), **{field: value})
+    with pytest.raises(ManagedHostError, match="simple local names"):
+        render_service_unit(selected, resource_id=str(uuid4()),
+            state_directory=Path("/var/lib/brainfixture"), vault_root=Path("/srv/brain"))
+
+
+def test_renderer_preserves_safe_local_names_and_literal_operator_paths():
+    selected = replace(account(), name="_brain-user", group="brain.group-1")
+    root = Path('/srv/Brain "$HOME" %n')
+    text = render_service_unit(selected, resource_id=str(uuid4()),
+        state_directory=Path("/var/lib/Brain state"), vault_root=root)
+    assert "\nUser=_brain-user\nGroup=brain.group-1\n" in text
+    assert ' --vault "/srv/Brain \\"$HOME\\" %%n" remote serve --state ' in text
+    assert "SendSIGKILL=no\nTimeoutStopSec=infinity\nRestart=no\n" in text

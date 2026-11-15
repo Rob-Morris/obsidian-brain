@@ -4,6 +4,12 @@ Brain is a system for organising your Obsidian vault. It gives every file a home
 
 This guide covers what you need to know day-to-day. For the full reference, see the [Brain User Guide](https://github.com/rob-morris/obsidian-brain/blob/main/docs/user/getting-started.md).
 
+For a remote Brain, import the operator's verified HTTPS profile and a separate
+private CLI or MCP credential with `brain connection import`, then check the
+connection before selecting its alias. Remote access requires explicit Brain
+permissions. See [Remote Brains](https://github.com/rob-morris/obsidian-brain/blob/main/docs/user/remote-brains.md)
+for Linux hosting, connection checks and recovery after an interrupted call.
+
 ## Your Vault at a Glance
 
 For optional host approvals of normal reads/writes, inspect

@@ -2,6 +2,17 @@
 
 Brain Core exposes the selected-Brain application catalogue as granular MCP tools. `server.py` is a small composition root: it registers catalogue projections, composes trusted local invocation context and installs the replacement-proxy protocol gate. Semantic logic belongs to application commands, not the MCP adapter.
 
+For an installed remote target, generic `brain mcp serve` uses the installed
+client runtime and `remote_stdio.py` instead of a local-vault proxy. It serves
+standard MCP stdio to the host and the Brain application protocol upstream;
+it is not native HTTP-MCP/OAuth. Registration and reserved fields share the
+canonical granular adapter. The connector receives only its separate MCP
+credential, opens a fresh logical owner per lifespan and owns actual task/close
+completion through cancellation. Known commands need no discovery prerequisite;
+unsupported locality and CLI-only commands cannot acquire MCP authority.
+Proxy restart/refresh controls belong to local-vault proxy sessions, not this
+remote connector. See [Remote Brain clients](../user/remote-brains.md).
+
 The server is long-lived, so work whose memory would otherwise stay resident for the rest of the session runs elsewhere: `session.start` warm-up spawns a detached worker, and the semantic maintenance commands (`retrieval.repair-semantic`, `retrieval.rebuild-semantic`, `retrieval.enable`) run their lifecycle owner in a fresh interpreter through `_lifecycle/fresh_interpreter.py` while the calling process holds the vault mutation lock. Query encoding for `artefact.search` stays in-process on the CPU-only `onnxruntime` encoder.
 
 The transport boundary uses the official Python `MCPServer` API at the exact

@@ -58,6 +58,7 @@ def test_certificate_failures_refuse_before_http_and_private_headers(tmp_path, f
                 with pytest.raises(ConnectionFailure) as caught:
                     await connection.request(ConnectionOperation.OPEN_OWNER, {"surface": "mcp"})
                 assert caught.value.code == "tls"
+                assert caught.value.tls_reason == {"wrong-ca": "trust", "wrong-hostname": "hostname", "expired": "expired"}[failure]
                 assert not caught.value.outcome_unknown
 
         asyncio.run(run())

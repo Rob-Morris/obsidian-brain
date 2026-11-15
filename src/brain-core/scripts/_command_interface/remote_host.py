@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import errno
 import ipaddress
@@ -176,10 +176,37 @@ def initialize_host_state(directory: Path, configuration: HostConfiguration):
     validate_private_parent(configuration.vault_root, directory.parent)
     private_files.create_dir(directory)
     validate_private_parent(configuration.vault_root, directory)
-    for name in ("credentials", "journal", "generations"):
+    for name in ("credentials", "journal", "generations", "quarantine"):
         private_files.create_dir(directory / name)
     private_files.create_secret(directory / "service.lock", b"")
+    private_files.create_secret(directory / "administration.lock", b"")
     private_files.create_secret(directory / "config.json", _record_bytes(configuration.to_wire()))
+
+
+def read_host_configuration(directory: Path) -> HostConfiguration:
+    """Read the exact private configured Brain; never discover or rebind a target."""
+    directory = Path(directory)
+    if not directory.is_absolute():
+        raise HostStateError("Service state must be an explicit absolute path.")
+    private_files.validate_existing_dir(directory)
+    configuration = HostConfiguration.from_wire(_read_record(directory / "config.json"))
+    validate_private_parent(configuration.vault_root, directory)
+    return configuration
+
+
+@contextmanager
+def administration_lock(directory: Path):
+    """Serialize local administrators without taking the long-lived serving lock."""
+    directory = Path(directory)
+    if not directory.is_absolute():
+        raise HostStateError("Service state must be an explicit absolute path.")
+    private_files.validate_existing_dir(directory)
+    path = directory / "administration.lock"
+    descriptor = private_files.open_private_file(path)
+    os.close(descriptor)
+    with exclusive_file_lock(path, timeout=1, follow_symlinks=False,
+                             create_parent=False, single_link=True):
+        yield
 
 
 def _generation_record(configuration, generation):
@@ -192,7 +219,7 @@ def _drained_record(record):
     return {**record, "schema": _DRAINED_SCHEMA}
 
 
-def _remove_drained_generation(configuration, directory):
+def _inspect_drained_generation(configuration, directory):
     generation = _uuid(directory.name)
     validate_private_parent(configuration.vault_root, directory)
     record = _generation_record(configuration, generation)
@@ -200,13 +227,32 @@ def _remove_drained_generation(configuration, directory):
             or _read_record(directory / "drained.json") != _drained_record(record)):
         raise HostStateError("An obsolete generation has no matching completed drain proof.")
     with os.scandir(directory) as entries:
-        names = {entry.name for entry in entries}
-    if names != {"generation.json", "drained.json"}:
+        names = set()
+        for entry in entries:
+            if entry.name not in {"generation.json", "drained.json", "managed-process.json"}:
+                raise HostStateError("An obsolete generation retains unknown or unclosed owner state.")
+            names.add(entry.name)
+    expected_names = {"generation.json", "drained.json"}
+    if "managed-process.json" in names:
+        from .remote_managed import validate_managed_process_record
+        managed = _read_record(directory / "managed-process.json")
+        if set(managed) != set(record) | {"process"} or {
+                key: value for key, value in managed.items() if key != "process"} != {
+                **record, "schema": "brain.remote-host-managed-generation/1"}:
+            raise HostStateError("Managed generation binding changed before cleanup.")
+        validate_managed_process_record(managed["process"], resource_id=configuration.profile.resource_id)
+        expected_names.add("managed-process.json")
+    if names != expected_names:
         raise HostStateError("An obsolete generation retains unknown or unclosed owner state.")
-    # No recursive deletion or unknown-path cleanup. A partial I/O failure leaves
-    # conservative repair evidence instead of claiming the generation was removed.
-    (directory / "generation.json").unlink()
-    (directory / "drained.json").unlink()
+    return names
+
+
+def _remove_drained_generation(configuration, directory):
+    names = _inspect_drained_generation(configuration, directory)
+    # Delete only the exact inventory whose completed drain proof was checked.
+    # Partial failures preserve evidence and never authorize unknown cleanup.
+    for name in sorted(names):
+        (directory / name).unlink()
     directory.rmdir()
 
 
@@ -232,7 +278,7 @@ class RemoteHost:
         self._closed = False
 
     @classmethod
-    def open(cls, directory: Path):
+    def open(cls, directory: Path, *, managed_unit: str | None = None):
         if sys.version_info < (3, 12, 1):
             raise HostStateError("Managed hosting requires Python 3.12.1 or newer for complete network drain.")
         directory = Path(directory)
@@ -249,7 +295,7 @@ class RemoteHost:
         try:
             stack.enter_context(exclusive_file_lock(directory / "service.lock", timeout=0,
                 follow_symlinks=False, create_parent=False, single_link=True))
-            configuration = HostConfiguration.from_wire(_read_record(directory / "config.json"))
+            configuration = read_host_configuration(directory)
             validate_private_parent(configuration.vault_root, directory)
             for name in ("credentials", "journal", "generations"):
                 private_files.validate_existing_dir(directory / name)
@@ -262,6 +308,13 @@ class RemoteHost:
             private_files.create_dir(generation_directory)
             record = _generation_record(configuration, generation)
             private_files.create_secret(generation_directory / "generation.json", _record_bytes(record))
+            if managed_unit is not None:
+                from .remote_managed import capture_managed_process, unit_name
+                if managed_unit != unit_name(configuration.profile.resource_id):
+                    raise HostStateError("Managed unit does not name this fixed Brain resource.")
+                process = capture_managed_process(resource_id=configuration.profile.resource_id)
+                private_files.create_secret(generation_directory / "managed-process.json", _record_bytes({
+                    **record, "schema": "brain.remote-host-managed-generation/1", "process": process}))
             credentials = CredentialRegistry(directory / "credentials")
             resolver = RemoteAuthorisationResolver(vault_root=configuration.vault_root,
                 resource_id=configuration.profile.resource_id, service_generation=generation,

@@ -133,13 +133,25 @@ unbound refresh callback for each request would forget terminal owner rejection.
 ## Consequences
 
 The connection, composition and lifecycle foundations can be tested before exposing a
-remote command or listener. Current local selection and registration remain
-local-only until integrated explicitly. These foundations do not certify hosted
+remote command or listener. At the initial internal checkpoint, selection and
+registration remained local-only until explicit integration. Those foundations alone did not certify hosted
 HTTP ownership, durable interrupted-outcome recovery, CLI/MCP selection/setup,
 certificate provisioning, or Ubuntu deployment; each retains its acceptance gate.
 The private owner registry and acceptance journal do not themselves provide an
 HTTP recovery adapter, current permission admission for receipt disclosure, or
 retained-output recovery. Those integrations must preserve the same boundaries.
+
+The client integration now includes installed typed profiles, CLI and stdio MCP
+routing, explicit lifecycle workflows and current-permission interrupted-call
+recovery. These share the existing application/receipt/result owners and have
+actual installed-client/TLS tests. Local administration now includes strong
+empty-registry bootstrap, separate credential issue/revoke, generated-CA setup,
+controlled certificate activation and explicit stopped-generation reconciliation.
+Unit changes use a separate protected root entry; the application remains
+non-root. Prepared or started state alone never satisfies actual network
+readiness. See [Remote Brains](../../user/remote-brains.md) for supported behavior
+and remaining managed-approval, forwarding and native Ubuntu gates; this
+implementation note is not release certification.
 
 See [the security model](../security.md#remote-connection-and-composition-foundations)
 and [the typed application boundary](dd-061-typed-command-application-boundary.md).
