@@ -536,3 +536,88 @@ def test_endpoint_adds_immutable_credential_surface_only_after_anonymous_verific
         assert http_request.headers.get_list('brain-credential-surface') == [credential.surface.value]
         assert http_request.headers['authorization'] == 'Bearer ' + credential.bearer
         assert http_request.headers['brain-resource-id'] == profile.resource_id
+
+
+"""UNRUN additions to tests/test_brain_remote_protocol.py."""
+
+from brain_connection._protocol import (
+    ListOwnersRequest, ReclaimOwnerRequest, OwnerScope, OwnerSummary, OwnersListResponse,
+)
+
+
+@pytest.mark.parametrize("op", [Op.LIST_OWNERS, Op.RECLAIM_OWNER])
+def test_ownerless_cli_controls_forbid_live_and_recovery_owner_headers(op):
+    assert owner_headers(op) == {}
+    for supplied in (
+        {"owner_id": OWNER}, {"owner_proof": LIVE}, {"recovery_proof": RECOVERY},
+        {"owner_id": OWNER, "owner_proof": LIVE},
+    ):
+        with pytest.raises(WireError):
+            owner_headers(op, **supplied)
+
+
+@pytest.mark.parametrize("scope", list(OwnerScope))
+@pytest.mark.parametrize("surface", list(EntrySurface))
+def test_ownerless_scope_values_are_closed_requests_not_authentication(scope, surface):
+    for op, payload in (
+        (Op.LIST_OWNERS, ListOwnersRequest(scope)),
+        (Op.RECLAIM_OWNER, ReclaimOwnerRequest(OWNER, scope)),
+    ):
+        decoded = decode_request(op, headers(op, owner=False, surface=surface),
+            encode_object(payload.to_wire()), expected_resource_id=RESOURCE)
+        assert decoded.payload == payload
+        assert decoded.authority.owner_id is None and decoded.authority.owner_proof is None
+        assert decoded.authority.credential_surface is surface
+        # Both are untrusted choices. Only manager.resolve(verified CLI) admits
+        # the current principal; exact registered admin is required for all.
+
+
+@pytest.mark.parametrize("scope", ["other-user", "administrator", "", None, True, {}])
+def test_ownerless_unknown_scope_never_selects_a_principal_or_profile(scope):
+    for op, payload in (
+        (Op.LIST_OWNERS, {"scope": scope}),
+        (Op.RECLAIM_OWNER, {"owner_id": OWNER, "scope": scope}),
+    ):
+        with pytest.raises(WireError):
+            decode_request(op, headers(op, owner=False), encode_object(payload), expected_resource_id=RESOURCE)
+
+
+@pytest.mark.parametrize("name", ["principal", "profile", "force", "live_proof", "result_session", "root"])
+def test_ownerless_control_bodies_have_no_domain_or_authority_escape_hatches(name):
+    for op, base in ((Op.LIST_OWNERS, {}), (Op.RECLAIM_OWNER, {"owner_id": OWNER})):
+        with pytest.raises(WireError):
+            decode_request(op, headers(op, owner=False), encode_object({**base, name: "untrusted"}),
+                           expected_resource_id=RESOURCE)
+
+
+def test_ownerless_default_scope_is_own_and_reclaim_requires_an_explicit_target():
+    decoded = decode_request(Op.LIST_OWNERS, headers(Op.LIST_OWNERS, owner=False), b"{}",
+                             expected_resource_id=RESOURCE)
+    assert decoded.payload.scope is OwnerScope.OWN
+    with pytest.raises(WireError):
+        decode_request(Op.RECLAIM_OWNER, headers(Op.RECLAIM_OWNER, owner=False), b"{}",
+                       expected_resource_id=RESOURCE)
+
+
+def test_ownerless_inventory_is_bounded_lifecycle_metadata_not_an_outcome():
+    summary = OwnerSummary(OWNER, "mcp-instance", "draining", 2, True)
+    response = OwnersListResponse(OwnerScope.OWN, (summary,), 1)
+    raw = encode_response(response)
+    assert decode_response(Op.LIST_OWNERS, raw) == response
+    assert json.loads(raw)["owners"] == [{"owner_id": OWNER, "owner_kind": "mcp-instance",
+        "state": "draining", "active_operations": 2, "effectful": True}]
+    for private in ("live_proof", "recovery_proof", "principal", "credential", "private_directory", "result"):
+        malformed = response.to_wire()
+        malformed["owners"][0][private] = "must not be accepted"
+        with pytest.raises(WireError):
+            decode_response(Op.LIST_OWNERS, encode_object(malformed))
+    with pytest.raises(WireError):
+        OwnersListResponse(OwnerScope.OWN, (summary, summary), 0)
+    with pytest.raises(WireError):
+        OwnersListResponse(OwnerScope.ALL, (summary,), 128)
+    with pytest.raises(WireError):
+        decode_response(Op.STATUS, raw)
+    closed = CloseResponse(OWNER, "draining")
+    assert decode_response(Op.RECLAIM_OWNER, encode_response(closed)) == closed
+    with pytest.raises(WireError):
+        decode_response(Op.LIST_OWNERS, encode_response(closed))

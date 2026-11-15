@@ -101,6 +101,17 @@ new work. Metadata borrowing exposes no composer. The host separately acquires
 the fixed receipt-control reservation and finalizes late journal closure after
 real reservations end; lifecycle observation does not grant authority.
 
+The private coordinator owns real workers separately from HTTP receivers. Release
+admission only after both finish; accepted work survives timeout, disconnect and
+drain. A fixed receipt-control path changes only the verified original reader and
+checks canonical disclosure stamps before and after lookup. Keep semantic
+application execution serial, with bounded independent recovery/lifecycle work.
+The pinned SDK guard owns raw head limits and the deadline handoff; native h11
+owns body parsing. Publicly reported limits must match actual admission and
+receive bounds. Ownerless CLI lifecycle controls reuse current principal and
+registered-administrator rules, so exhausted owner capacity needs no temporary
+approval owner or target credential to reclaim safely.
+
 ## Alternatives
 
 Using local keyless composition remotely would inherit privileges that were

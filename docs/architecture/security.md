@@ -340,7 +340,8 @@ stamp to `check_result_delivery` after lookup, before serializing or emitting an
 receipt data. This checks current authority and generation stability even when
 permissions were changed and restored during the read. Existing-holder lookup
 uses ordinary authenticated result delivery and paging. The host STATUS route
-and verified recovery-locator binding remain pending integration.
+binds only the verified original receipt reader in the private coordinator;
+production host and client setup remain separate integration gates.
 
 An auxiliary private SQLite journal records accepted invocation selectors and
 sequence high-water marks atomically before dispatch. It stores no request or
@@ -359,9 +360,34 @@ stamp checks. The host observes lifecycle state after releasing real work to
 close late-created journal metadata; that observation is neither authentication
 nor an atomic acceptance fence.
 
-These are internal foundations, not enabled remote selection or a deployed HTTP
-service. Hosted transport ownership, durable recovery, setup and native Ubuntu
-acceptance remain pending. See [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
+The private service admits bounded real workers and retains their owner and
+quota until both worker and receiver finish. Canonical composition, invocation
+and final projection remain serial per Brain. A separately bounded control lane
+admits fixed STATUS and lifecycle operations. A thin pinned Uvicorn/h11 guard
+bounds raw headers and preserves one absolute header/body deadline; the ASGI
+receiver bounds cumulative body bytes before complete decoding and admission.
+Native h11 still parses body framing and trailers. Raw duplicate framing and
+obsolete folds refuse before h11 can normalise away that evidence. These bounds
+do not certify raw TCP/TLS socket counts or a domain execution deadline.
+
+An unmapped receiver timeout signals pending cancellation without releasing its
+receiver quota before sending completes. Acceptance can race that signal, so the
+response still cannot establish no effects. Accepted workers drain after a sent
+acceptance frame, disconnect or close. Attached pre-acceptance shutdown returns a
+fixed unavailable refusal; detached receiver state does not escape as an HTTP 500.
+
+Ownerless CLI list/reclaim works at owner capacity with a current registered CLI
+credential and explicit profile. Own scope spans that principal's lifetimes;
+other principals require the existing registered-administrator predicate.
+Reclaim uses actual drain/cleanup rather than the target's lost or revoked proof.
+Failed cleanup remains charged. Inventory discloses bounded lifecycle metadata
+only, and current authority is rechecked after the snapshot. These controls
+allocate no temporary consent owner and expose no arbitrary command bypass.
+
+These are private integrated foundations, not enabled remote selection or a
+deployed managed service. Secure host lifecycle, client selection and durable
+client recovery, setup and native Ubuntu acceptance remain pending. See
+[DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
 
 ---
 

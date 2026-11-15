@@ -536,6 +536,43 @@ class RemoteOperationJournal:
             connection.execute("UPDATE owners SET highwater=? WHERE owner_id=?", (sequence, owner.owner_id))
         return Acceptance(record, True)
 
+    def select_live(self, owner: JournalOwner, *, sequence: int | None = None,
+                    invocation_id: str | None = None) -> RecordedInvocation | None:
+        """Resolve one current live namespace selector without accepting work.
+
+        The host holds an actual invocation.read reservation/current authority.
+        IDs select only this bound owner; neither a digest nor a recovery secret
+        is supplied by the caller. None is unresolved/expired, never no effects.
+        """
+        self._check_owner(owner)
+        if (sequence is None) == (invocation_id is None):
+            raise JournalError("invalid")
+        if sequence is not None:
+            _integer(sequence)
+        if invocation_id is not None:
+            _identity(invocation_id)
+        now = _utc(self._clock())
+        with self._transaction(write=False) as connection:
+            row = connection.execute("SELECT * FROM owners WHERE owner_id=?", (owner.owner_id,)).fetchone()
+            if row is None:
+                return None
+            if not self._matches(row, owner):
+                raise JournalError("conflict")
+            if row["closed"]:
+                raise JournalError("closed")
+            if sequence is not None:
+                if sequence > row["highwater"]:
+                    return None
+                selected = connection.execute("SELECT * FROM invocations WHERE owner_id=? AND sequence=?",
+                                              (owner.owner_id, sequence)).fetchone()
+            else:
+                selected = connection.execute("SELECT * FROM invocations WHERE owner_id=? AND invocation_id=?",
+                                              (owner.owner_id, invocation_id)).fetchone()
+            if selected is None:
+                return None
+            record = self._record(row, selected)
+            return record if now < record.expires_at else None
+
     def recover(self, owner_id: str, recovery_secret: str, principal: str, *,
                 sequence: int | None = None, invocation_id: str | None = None) -> RecordedInvocation:
         """Return only a locator after the caller has checked current authority.
