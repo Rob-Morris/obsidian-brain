@@ -80,3 +80,25 @@ class RemoteContextComposer(_TrustedContextComposer):
         return self._compose(command_id=command_id, dry_run=dry_run,
             invocation_id=invocation_id, operation_id=operation_id,
             result_session=result_session)
+
+    def compose_receipt_read(self, *, invocation_id: str | None = None,
+                             result_session: str | None = None):
+        """Compose only canonical invocation.read, with optional existing output proof.
+
+        A holderless STATUS must not allocate a result namespace. A supplied
+        holder uses ordinary authenticated result delivery; invalid, foreign or
+        new-session selectors refuse. The host may replace only receipt_reader
+        with a verified original ownership locator after composition. This does
+        not adopt its consent, current authority or effect writer.
+
+        Composition alone is not a disclosure workflow. Without a holder, the
+        host must capture service.result_delivery_stamp("invocation.read")
+        before lookup and pass that stamp to service.check_result_delivery
+        after lookup, before projecting or emitting any receipt data.
+        """
+        if result_session is not None:
+            return self._compose(command_id="invocation.read", invocation_id=invocation_id,
+                                 result_session=result_session)
+        context, _identity = self._compose_context(command_id="invocation.read",
+                                                  invocation_id=invocation_id)
+        return context
