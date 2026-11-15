@@ -1,7 +1,10 @@
 """Configuration inspection reports effective access sources without credential material."""
 from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
 import json
+from threading import Event
 from types import SimpleNamespace
+import warnings
 
 from _application.access_contracts import (
     AccessConfiguration, AccessConfigurationDiagnostic, InitialAuthorisationOverride,
@@ -22,11 +25,11 @@ def configuration():
 
 def context(tmp_path, monkeypatch, value):
     import config
-    monkeypatch.setattr(config, 'load_config', lambda root: {
+    monkeypatch.setattr(config, 'load_config_with_diagnostics', lambda root: ({
         'vault': {'profiles': {'operator': {'allow': []}},
                   'operators': [{'id': 'private-registration', 'auth': {'hash': 'private-key-hash'}}]},
         'defaults': {'default_profile': 'operator', 'exclude': {'artefact_sync': []}},
-    })
+    }, ('config: owned diagnostic',)))
     return SimpleNamespace(selected_brain=SimpleNamespace(vault_root=tmp_path),
                            access=SimpleNamespace(configuration=lambda: value))
 
@@ -35,6 +38,7 @@ def test_effective_setting_sources_and_actionable_conflicts_are_public(tmp_path,
     value = configuration()
     result = execute(context(tmp_path, monkeypatch, value), VaultReadConfigRequest())
     assert result.result.access == value
+    assert result.result.warnings == ('config: owned diagnostic',)
     envelope = canonical_result_envelope(result)
     assert envelope['result']['access']['initial_source'] == 'local'
     assert envelope['result']['access']['request_policy'] == 'allowed'
@@ -69,3 +73,41 @@ def test_configuration_refresh_returns_new_complete_snapshot(tmp_path, monkeypat
     assert result.status == 'ok'
     assert first.result.access == value
     assert result.result.access == changed
+
+
+def test_actual_config_inspection_does_not_capture_another_operations_warning(tmp_path, monkeypatch):
+    import config
+
+    local = tmp_path / '.brain/local'
+    local.mkdir(parents=True)
+    (local / 'config.yaml').write_text('vault:\n  ignored_local_key: true\n')
+    ctx = SimpleNamespace(selected_brain=SimpleNamespace(vault_root=tmp_path),
+        access=SimpleNamespace(configuration=configuration))
+    entered, release = Event(), Event()
+    validate = config._validate_config
+
+    def paused(*args, **kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError('test did not release configuration validation')
+        return validate(*args, **kwargs)
+
+    monkeypatch.setattr(config, '_validate_config', paused)
+    # Establish the ambient sink before the worker so a nested host capture
+    # cannot hide the process-global warning theft this test must detect.
+    with warnings.catch_warnings(record=True) as ambient:
+        warnings.simplefilter('always')
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            pending = workers.submit(execute, ctx, VaultReadConfigRequest())
+            try:
+                assert entered.wait(3)
+                warnings.warn('private message from another operation')
+            finally:
+                release.set()
+            result = pending.result(timeout=3)
+
+    assert result.status == 'ok'
+    assert result.result.warnings == (
+        "config: local config contains 'vault' keys which are ignored. The vault zone is shared-authoritative.",
+    )
+    assert tuple(str(item.message) for item in ambient) == ('private message from another operation',)

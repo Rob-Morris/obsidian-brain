@@ -90,8 +90,8 @@ def read_authorisation_sources(vault_root: Path, *, catalogue) -> AuthorisationS
             continue
         layers = tuple(load_mapping_text(content.decode('utf-8'), source=str(path)) if content is not None else {}
                        for path, content in zip(paths[:3], contents[:3]))
-        config = brain_config.merge_config_sources(*layers, additional_valid_tools=frozenset(
-            entry.command_id for entry in catalogue.entries))
+        config, _ = brain_config.merge_config_sources_with_diagnostics(
+            *layers, additional_valid_tools=frozenset(entry.command_id for entry in catalogue.entries))
         revision = _digest({'sources': after, 'contents': [hashlib.sha256(value).hexdigest()
                                                          if value is not None else None for value in contents]})
         return AuthorisationSources(config, layers, paths, revision, after)
