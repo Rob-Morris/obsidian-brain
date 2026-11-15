@@ -207,8 +207,13 @@ consent, owned receipts and result sessions. Remote composition requires a
 retained verified service authority; it cannot inherit local default identity
 or select caller-local maintenance/workspace ports. These internal foundations
 include an integrated generated-CA private host and common client, with real TLS,
-recovery and shutdown tests. Public CLI/MCP remote selection, managed setup and
-native Ubuntu certification remain separate unfinished gates. See
+recovery and shutdown tests. Installed CLI/MCP clients now use typed immutable
+profile references, verified client runtimes and the common connection owner.
+Managed client lifecycle orchestration belongs in `cli/`; shared stdlib-safe
+profile/reference/coordination leaves remain in `_bootstrap`. Known commands need
+no remote discovery prerequisite. General launcher/mixed/job forwarding,
+remote-aware native approval reconciliation, managed host setup and native Ubuntu
+certification remain separate unfinished gates. See
 [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
 
 The Brain CLI is a small platform bootloader plus a versioned distribution. A fresh install writes a matching Brain Core, catalogue, launcher, CLI, proxy and installer set.

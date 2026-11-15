@@ -181,6 +181,42 @@
       "authority": "reader"
     },
     {
+      "command_id": "connection.check",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "connection",
+        "check"
+      ],
+      "authority": "operator"
+    },
+    {
+      "command_id": "connection.import",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "connection",
+        "import"
+      ],
+      "authority": "operator"
+    },
+    {
+      "command_id": "connection.remove",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "connection",
+        "remove"
+      ],
+      "authority": "operator"
+    },
+    {
       "command_id": "machine-maintenance.claim",
       "version": 1,
       "owner": "launcher",
@@ -313,6 +349,106 @@
       "authority": "operator"
     },
     {
+      "command_id": "remote-credential.issue",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "credential",
+        "issue"
+      ],
+      "authority": "operator"
+    },
+    {
+      "command_id": "remote-credential.revoke",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "credential",
+        "revoke"
+      ],
+      "authority": "operator"
+    },
+    {
+      "command_id": "remote-owner.list",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "none",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "owner",
+        "list"
+      ],
+      "authority": "reader"
+    },
+    {
+      "command_id": "remote-owner.revoke",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "owner",
+        "revoke"
+      ],
+      "authority": "operator"
+    },
+    {
+      "command_id": "remote.check",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "none",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "check"
+      ],
+      "authority": "reader"
+    },
+    {
+      "command_id": "remote.remove",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "remove"
+      ],
+      "authority": "operator"
+    },
+    {
+      "command_id": "remote.serve",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "serve"
+      ],
+      "authority": "operator"
+    },
+    {
+      "command_id": "remote.setup",
+      "version": 1,
+      "owner": "launcher",
+      "classification": "machine_mutation",
+      "mcp": null,
+      "cli": [
+        "remote",
+        "setup"
+      ],
+      "authority": "operator"
+    },
+    {
       "command_id": "runtime.inspect",
       "version": 1,
       "owner": "launcher",
@@ -397,5 +533,5 @@
       "authority": "operator"
     }
   ],
-  "fingerprint": "sha256:a64f04f9777347b07a4faa903cfd4a07fae8b6bc96aed77c6a74271b0a9b1c42"
+  "fingerprint": "sha256:f1d975c2e9faba7997e4bef1afd67081817172e6982aaefe422b538093d5ad42"
 }

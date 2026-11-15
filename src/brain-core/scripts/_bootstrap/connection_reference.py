@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 from uuid import UUID, uuid4
 
 from .owned_paths import owned_file
@@ -12,6 +13,12 @@ from .paths import config_home, state_home
 
 class ConnectionReferenceError(ValueError):
     """A reserved/invalid reference is not an installed remote target."""
+
+
+def require_local_vault_selector(value: str):
+    """Keep explicit local-path inputs from adopting connection/URL syntax."""
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", value) or value.startswith("connection:"):
+        raise ConnectionReferenceError("A local Brain selector requires a filesystem path; select a remote Brain by its registered alias.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +71,16 @@ class ConnectionReference:
     def private_directory(self):
         """Credential/recovery namespace is separate from the public profile file."""
         return self.private_state_root / "brain" / "connections" / self.connection_id
+
+    def credential_path(self, surface: str):
+        """Select one fixed credential slot without importing the managed runtime."""
+        if surface not in {"cli", "mcp"}:
+            raise ConnectionReferenceError("Installed credential surface must be CLI or MCP.")
+        return self.private_directory / (surface + ".credential.json")
+
+    @property
+    def recovery_directory(self):
+        return self.private_directory / "recovery"
 
     def require_installed(self):
         """Admit an existing ordinary file without interpreting its trust data.

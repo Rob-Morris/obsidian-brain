@@ -88,6 +88,19 @@ class VerifiedRemoteCredential:
     _issuer: object = field(default=None, repr=False, compare=False)
 
 
+@dataclass(frozen=True, slots=True)
+class CredentialRegistration:
+    """Read-only administration metadata, never bearer or live authority."""
+
+    credential_id: str
+    resource_id: str
+    surface: EntrySurface
+    operator_id: str
+    expires_at: datetime | None
+    revoked: bool
+    revision: str
+
+
 class CredentialRegistry:
     """Read bounded private records and retain create-once revocation markers."""
 
@@ -150,10 +163,8 @@ class CredentialRegistry:
             raise RemoteCredentialError("unavailable")
         return True
 
-    def _load(self, credential_id):
+    def _read_registration(self, credential_id):
         credential_id = _identifier(credential_id)
-        if self._revoked(credential_id):
-            raise RemoteCredentialError("revoked")
         value, generation = self._read(self._directory / (credential_id + ".json"))
         fields = {"schema", "resource_id", "credential_id", "surface", "operator_id",
                   "registration_fingerprint", "secret_digest", "expires_at"}
@@ -175,13 +186,33 @@ class CredentialRegistry:
                 raise ValueError("noncanonical expiry")
         except (ValueError, TypeError):
             raise RemoteCredentialError("unavailable") from None
-        if self._revoked(credential_id):
-            raise RemoteCredentialError("revoked")
-        if expiry is not None and _utc(self._clock()) >= expiry:
-            raise RemoteCredentialError("expired")
         verified = VerifiedRemoteCredential(value["resource_id"], credential_id, surface,
                                             binding, generation, expiry, self._issuer)
         return verified, value["secret_digest"]
+
+    def _load(self, credential_id):
+        credential_id = _identifier(credential_id)
+        if self._revoked(credential_id):
+            raise RemoteCredentialError("revoked")
+        verified, digest = self._read_registration(credential_id)
+        if self._revoked(credential_id):
+            raise RemoteCredentialError("revoked")
+        if verified.expires_at is not None and _utc(self._clock()) >= verified.expires_at:
+            raise RemoteCredentialError("expired")
+        return verified, digest
+
+    def inspect_registration(self, credential_id: str) -> CredentialRegistration:
+        """Bounded metadata for an already-authorised administrator's preview.
+
+        Expiry/revocation do not prevent inspection or revocation. This method
+        never authenticates a bearer; verify/revalidate retain all live checks.
+        """
+        verified, _digest = self._read_registration(credential_id)
+        revoked = self._revoked(verified.credential_id)
+        revision = "sha256:" + hashlib.sha256(
+            (verified.generation + ":" + str(revoked)).encode("ascii")).hexdigest()
+        return CredentialRegistration(verified.credential_id, verified.resource_id,
+            verified.surface, verified.binding.operator_id, verified.expires_at, revoked, revision)
 
     def issue(self, credential: RemoteCredential, binding: config.OperatorAuthenticationBinding,
               *, expires_at: datetime | None = None) -> None:

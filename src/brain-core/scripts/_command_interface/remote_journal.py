@@ -628,6 +628,20 @@ class RemoteOperationJournal:
                 raise JournalError("expired")
             return record
 
+    def close_generation(self, generation_id: str) -> int:
+        """Local stopped-host repair closes old admission, preserving all selectors.
+
+        The outer administrator must prove process/cgroup exclusion. This never
+        certifies source effects, restores live proof or prunes outcome evidence.
+        """
+        _identity(generation_id)
+        if generation_id == self.service_generation:
+            raise JournalError("invalid")
+        with self._transaction(write=True) as connection:
+            changed = connection.execute("UPDATE owners SET closed=1 WHERE service_generation=? AND closed=0",
+                                         (generation_id,))
+            return changed.rowcount
+
     def close_owner(self, owner_id: str) -> None:
         """End invocation admission without revoking retained recovery selectors."""
         _identity(owner_id)

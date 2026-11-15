@@ -410,6 +410,23 @@ class RecoveryRecords:
                 raise RecoveryRecordError()
             return record
 
+    def owners_for_profile(self, profile: ConnectionProfile) -> tuple[OwnerRecoveryRecord, ...]:
+        """Bounded local inventory for explicit installed-connection removal only.
+
+        This restores no live proof/allocator and proves no remote closure.
+        Malformed/foreign owner records or unknown layout refuse the whole
+        observation; callers preserve evidence and use authenticated controls.
+        """
+        if not isinstance(profile, ConnectionProfile):
+            raise RecoveryRecordError()
+        with self._locked():
+            owners = tuple(self._read(record_id, kind)
+                           for record_id, kind in self._inventory()[0] if kind == "owner")
+            if any(record.resource_id != profile.resource_id
+                   or record.profile_fingerprint != profile.fingerprint for record in owners):
+                raise RecoveryRecordError()
+            return tuple(sorted(owners, key=lambda record: record.record_id))
+
     def forget_owner(self, selected: OwnerRecoveryRecord) -> None:
         """Explicitly forget only a validated selected family, owner last.
 

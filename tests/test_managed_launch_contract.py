@@ -28,6 +28,8 @@ OWNER = {
 }
 
 ALLOWED = {
+    "src/brain-core/scripts/_bootstrap/remote_unit.py::_bounded_process": "protected fixed system commands and runuser system-Python preflight; managed handoff occurs only as the non-root account",
+    "src/brain-core/scripts/_command_interface/remote_managed.py::_unit_properties": "bounded read-only observation through fixed systemctl",
     "src/brain-core/scripts/_bootstrap/branch_guard.py::_git": "bounded read-only Git branch observation",
     "cli/_acquisition.py::_git": "git source acquisition",
     "cli/_distribution.py::ensure_cli": "installed CLI bounded read-only health probe",

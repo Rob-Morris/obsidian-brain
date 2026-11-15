@@ -418,8 +418,11 @@ admission. Shutdown closes late protocols and awaits native listener closure
 even when Uvicorn's graceful wait expires; pending TLS handshakes cannot outlive
 claimed cleanup. Hosting requires Python 3.12.1+ for those native wait semantics.
 Idle-owner cleanup makes progress without artificial inter-owner waits. Unknown
-or undrained generation state is preserved and startup refuses it; this is a
-safe refusal, not an implemented crash-repair workflow.
+or undrained generation state is preserved and startup refuses it. Explicit local
+reconciliation requires matching managed-unit identity, a stopped original
+process and an empty recursive cgroup before closing old-generation admission
+and quarantining exact known state. It never restores consent or turns unknown
+operation outcomes into success or no effects.
 
 After current owner, command and contract admission, INVOKE may perform one
 bounded expired-journal cleanup per minute, at most 256 items. Its actual worker
@@ -430,9 +433,18 @@ not initiate cleanup; failures stop that request before acceptance/effects.
 Expired backlog can temporarily consume capacity, and unexpired recovery
 evidence is never evicted to make a new invocation succeed.
 
-These are private integrated foundations, not enabled remote selection or a
-deployed managed service. Public host/setup and crash-repair workflows, installed
-CLI/MCP selection, certificate activation and native Ubuntu acceptance remain pending. See
+Installed CLI/MCP selection now pins a typed profile reference and complete
+fingerprint through a verified managed handoff before credential use. The two
+surfaces use separate private slots. Known commands need no discovery grant;
+transport uncertainty never fabricates an application result or triggers replay.
+Client import/check/remove has explicit private-file and owner-cleanup boundaries;
+managed-approval transitions without remote-aware reconciliation refuse. Local
+host administration uses current registered-administrator authority, private
+files and revision-bound previews. The isolated protected root entry changes only
+the exact owned system unit; selected Brain code runs as its non-root account.
+Certificate selection requires actual drain, and readiness requires actual TLS,
+permitted-read, denial and closure evidence. Wider parity and native Ubuntu
+acceptance remain pending. See [Remote Brains](../user/remote-brains.md) and
 [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
 
 ---

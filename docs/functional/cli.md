@@ -4,6 +4,16 @@ The `brain` CLI is the machine-local projection of the Brain command architectur
 
 ## Command grammar
 
+Installed remote profiles support `--brain`, workspace and default selection
+without a local vault. `connection import`, `connection check` and
+`connection remove` are machine-local launcher workflows; their canonical
+requests use `--request-json`. Read-only uncertain-call recovery uses
+`invocation read --connection-owner UUID --connection-intent UUID` with no
+business payload; remote result navigation uses `--connection-owner UUID`.
+These selectors name private records, not bearer credentials or restored consent.
+See [Remote Brains](../user/remote-brains.md) for exact boundaries,
+runtime/profile installation, managed-approval limitations and examples.
+
 The launcher exposes `approvals inspect` and `approvals configure` for
 [managed client policy](approvals.md), with explicit client/scope/surface selection.
 These are host-local operations, not MCP tools. Doctor reports approval drift and

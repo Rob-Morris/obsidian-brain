@@ -16,7 +16,7 @@ from brain_connection._protocol import (
     ConnectionOperation, DecodedRequest, InvocationRequest, OpenRequest,
     StatusRequest, ProtocolLimits, ResourceResponse, OpenResponse, ResultResponse,
     OperationStateResponse, CloseResponse, Refusal, RefusalCode, WireError,
-    OwnerScope, ListOwnersRequest, ReclaimOwnerRequest, OwnerSummary, OwnersListResponse,
+    OwnerScope, ListOwnersRequest, ReclaimOwnerRequest, ReclaimOwnersRequest, OwnerSummary, OwnersListResponse, OwnersReclaimResponse,
     MAX_HEADERS_BYTES, MAX_ENVELOPE_BYTES, RECEIVE_DEADLINE_SECONDS,
     encode_response, encode_refusal,
 )
@@ -505,15 +505,27 @@ class RemoteService:
 
     def _reclaim_owner(self, request, verified):
         payload = request.payload
-        if not isinstance(payload, ReclaimOwnerRequest):
+        if isinstance(payload, ReclaimOwnerRequest):
+            response = self._reclaim_selected_owner(verified, payload.owner_id, payload.scope)
+        elif isinstance(payload, ReclaimOwnersRequest):
+            # One actual control reservation covers the bounded batch. Each
+            # selector independently rechecks current actor/scope and retains
+            # the singular owner's cleanup/quota and journal-close semantics.
+            response = OwnersReclaimResponse(payload.scope, tuple(
+                self._reclaim_selected_owner(verified, owner_id, payload.scope)
+                for owner_id in payload.owner_ids))
+        else:
             raise ServiceRefused(RefusalCode.INVALID_REQUEST)
+        return WireReply(200, encode_response(response))
+
+    def _reclaim_selected_owner(self, verified, owner_id, scope):
         try:
-            outcome = self._owners.reclaim(verified, owner_id=payload.owner_id,
-                include_other_principals=payload.scope is OwnerScope.ALL)
+            outcome = self._owners.reclaim(verified, owner_id=owner_id,
+                include_other_principals=scope is OwnerScope.ALL)
         finally:
-            if not self._owners.is_accepting(payload.owner_id):
-                self._journal.close_owner(payload.owner_id)
-        return WireReply(200, encode_response(CloseResponse(payload.owner_id, outcome.state)))
+            if not self._owners.is_accepting(owner_id):
+                self._journal.close_owner(owner_id)
+        return CloseResponse(owner_id, outcome.state)
 
     def _close(self, authority, verified):
         outcome = self._owners.close(owner_id=authority.owner_id, live_proof=authority.owner_proof,

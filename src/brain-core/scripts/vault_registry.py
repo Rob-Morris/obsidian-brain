@@ -58,6 +58,8 @@ TYPE_LOCAL = "local"
 TYPE_REMOTE = "remote"
 KNOWN_KINDS = frozenset({TYPE_LOCAL, TYPE_REMOTE})
 STATUS_RESERVED = "reserved"
+STATUS_INSTALLED_PROFILE = "installed-profile"
+STATUS_UNAVAILABLE_PROFILE = "unavailable-profile"
 STATUS_UNKNOWN_KIND = "unknown-kind"
 
 HEADER = "# brain registry v2 — one Brain per line, <brain-id>\\t<kind>\\t<value>\n"
@@ -190,11 +192,20 @@ def set_default_action(brain_id, *, dry_run=False):
     with _locked():
         entries = load_registry_entries()
         entry = entries.get(brain_id)
-        if entry is None or entry.kind != TYPE_LOCAL:
+        if entry is None or entry.kind not in {TYPE_LOCAL, TYPE_REMOTE}:
             raise RegistryConflictError(
                 f"cannot set default: '{brain_id}' is not a registered local Brain; "
                 f"register it first"
             )
+        if entry.kind == TYPE_REMOTE:
+            from _bootstrap.machine_cli import approval_records_present, approval_state_blocks_changes
+            try:
+                _installed_connection_value(entry.value)
+            except StaleRowError as error:
+                raise RegistryConflictError(
+                    f"cannot set default: '{brain_id}' is not a registered local Brain or installed connection; {error}") from None
+            if approval_records_present() or approval_state_blocks_changes():
+                raise RegistryConflictError("Remote default changes require remote-aware managed approval reconciliation, which is not implemented yet; preserve the current default.")
         if get_default() == brain_id:
             return RegistryDefaultResult(brain_id, False)
         if not dry_run:
@@ -205,8 +216,8 @@ def set_default_action(brain_id, *, dry_run=False):
 def set_default(brain_id):
     """Set the machine default Brain ID.
 
-    Validates that brain_id is a known LOCAL entry (raises RegistryConflictError
-    otherwise) then atomically writes the default file.  Runs under _locked()
+    Validates that brain_id is a local entry or installed connection, then
+    atomically writes the default file. Runs under _locked()
     to keep validation and write atomic.
     """
     set_default_action(brain_id)
@@ -746,8 +757,6 @@ def _live_local_value(entry, entries):
 
 def _resolve_installed_location(brain_id):
     """Private typed-reader seam; existing local lookup/default APIs do not call it."""
-    from _bootstrap.connection_reference import ConnectionReference, ConnectionReferenceError
-
     entries = load_registry_entries()
     entry = entries.get(brain_id)
     if entry is None:
@@ -756,8 +765,14 @@ def _resolve_installed_location(brain_id):
         return Path(_live_local_value(entry, entries))
     if entry.kind != TYPE_REMOTE:
         raise StaleRowError("Registered Brain kind is unsupported; explicitly repair its row.")
+    return _installed_connection_value(entry.value)
+
+
+def _installed_connection_value(value):
+    """Use one bare installed-reference check for routing, defaults and listing."""
+    from _bootstrap.connection_reference import ConnectionReference, ConnectionReferenceError
     try:
-        return ConnectionReference.from_registry_value(entry.value).require_installed()
+        return ConnectionReference.from_registry_value(value).require_installed()
     except ConnectionReferenceError as exc:
         raise StaleRowError(str(exc)) from None
 
@@ -843,6 +858,12 @@ def list_entries():
             )
             continue
         status = STATUS_RESERVED if entry.kind == TYPE_REMOTE else STATUS_UNKNOWN_KIND
+        if entry.kind == TYPE_REMOTE and entry.value.startswith("connection:"):
+            try:
+                _installed_connection_value(entry.value)
+                status = STATUS_INSTALLED_PROFILE
+            except StaleRowError:
+                status = STATUS_UNAVAILABLE_PROFILE
         rendered.append(
             {
                 "alias": brain_id,
@@ -966,6 +987,10 @@ def main():
                         print(f"  {entry['alias']} [{entry['kind']}]: {entry['value']}{stale_tag}{default_tag}")
                         continue
                     note = " (reserved; unresolved here)"
+                    if entry["status"] == STATUS_INSTALLED_PROFILE:
+                        note = " (installed profile; connection check verifies remote health)"
+                    elif entry["status"] == STATUS_UNAVAILABLE_PROFILE:
+                        note = " (installed profile unavailable; explicitly repair the connection)"
                     if entry["status"] == STATUS_UNKNOWN_KIND:
                         note = " (unrecognised kind; unresolved here)"
                     print(f"  {entry['alias']} [{entry['kind']}]: {entry['value']}{note}{default_tag}")

@@ -23,11 +23,12 @@ class ConnectionFailure(RuntimeError):
     """Safe transport facts; uncertainty never implies permission to replay."""
 
     def __init__(self, code: str, message: str, *, outcome_unknown: bool = False,
-                 expected_contract: CommandContract | None = None):
+                 expected_contract: CommandContract | None = None, tls_reason: str | None = None):
         super().__init__(message)
         self.code = code
         self.outcome_unknown = outcome_unknown
         self.expected_contract = expected_contract
+        self.tls_reason = tls_reason
 
 
 def _tls_context(profile):
@@ -40,14 +41,14 @@ def _tls_context(profile):
             try:
                 context.load_verify_locations(cadata=profile.certificate)
             except ssl.SSLError:
-                raise ConnectionFailure("tls", "The paired CA certificate cannot establish trust.") from None
+                raise ConnectionFailure("tls", "The paired CA certificate cannot establish trust.", tls_reason="trust") from None
         else:
             # OpenSSL's compiled locations are independent of SSL_CERT_FILE/DIR.
             defaults = ssl.get_default_verify_paths()
             cafile = defaults.openssl_cafile if os.path.isfile(defaults.openssl_cafile) else None
             capath = defaults.openssl_capath if os.path.isdir(defaults.openssl_capath) else None
             if cafile is None and capath is None:
-                raise ConnectionFailure("tls", "System certificate trust is unavailable.")
+                raise ConnectionFailure("tls", "System certificate trust is unavailable.", tls_reason="trust")
             context.load_verify_locations(cafile=cafile, capath=capath)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = True
@@ -55,28 +56,48 @@ def _tls_context(profile):
     return context
 
 
-def _tls_error(error):
+# OpenSSL's stable X509_V_ERR values, exposed by SSLCertVerificationError.verify_code:
+# https://docs.openssl.org/3.0/man3/X509_STORE_CTX_get_error/
+_CERTIFICATE_FAILURES = {9: "not_yet_valid", 10: "expired", 18: "trust", 19: "trust",
+                         20: "trust", 21: "trust", 27: "trust", 62: "hostname", 64: "hostname"}
+_TLS_MESSAGES = {
+    "trust": "TLS certificate is not trusted by the selected connection.",
+    "hostname": "TLS certificate does not match the configured endpoint name.",
+    "expired": "TLS certificate has expired.",
+    "not_yet_valid": "TLS certificate is not yet valid.",
+    "other": "TLS verification failed; the underlying cause could not be classified.",
+}
+
+
+def _tls_reason(error):
+    """Use structured verification codes; never parse or echo backend diagnostics."""
     seen = set()
+    reason = None
     while error is not None and id(error) not in seen:
+        if isinstance(error, ssl.SSLCertVerificationError):
+            return _CERTIFICATE_FAILURES.get(getattr(error, "verify_code", None), "other")
         if isinstance(error, ssl.SSLError):
-            return True
+            reason = "other"
         seen.add(id(error))
         error = error.__cause__ or error.__context__
-    return False
+    return reason
 
 
 class EndpointConnection:
     """Own one immutable profile, scoped TLS context and non-retrying HTTP pool.
 
-    Credential installation or trust changes require a different instance.
+    Omitting the credential admits RESOURCE only; all authenticated operations
+    refuse before any HTTP exchange. Credential installation or trust changes
+    require a different instance.
     Logical consent ownership is layered above this transport; closing a TCP
     connection alone never establishes or ends that authority.
     """
 
-    def __init__(self, profile: ConnectionProfile, credential: RemoteCredential):
-        if not isinstance(profile, ConnectionProfile) or not isinstance(credential, RemoteCredential):
+    def __init__(self, profile: ConnectionProfile, credential: RemoteCredential | None = None):
+        if (not isinstance(profile, ConnectionProfile)
+                or credential is not None and not isinstance(credential, RemoteCredential)):
             raise TypeError("A connection requires a validated profile and credential.")
-        if profile.resource_id != credential.resource_id:
+        if credential is not None and profile.resource_id != credential.resource_id:
             raise ConnectionFailure("resource_mismatch", "Credential belongs to a different service.")
         self._profile, self._credential = profile, credential
         self._closed = False
@@ -120,6 +141,8 @@ class EndpointConnection:
             raise ConnectionFailure("closed", "Connection is closed.")
         if not isinstance(operation, ConnectionOperation):
             raise ConnectionFailure("invalid_request", "A named connection operation is required.")
+        if operation is not ConnectionOperation.RESOURCE and self._credential is None:
+            raise ConnectionFailure("authentication", "A credential is required for this connection operation.")
         if payload is not None and not isinstance(payload, dict):
             raise ConnectionFailure("invalid_request", "Connection payload must be an object.")
         if operation in {ConnectionOperation.RESOURCE, ConnectionOperation.CATALOGUE} and payload is not None:
@@ -217,9 +240,10 @@ class EndpointConnection:
             self._verified = False
             if http_failure is not None:
                 raise http_failure from None
-            code = "tls" if _tls_error(error) else "transport"
-            raise ConnectionFailure(code, "TLS verification failed." if code == "tls" else "Connection interrupted.",
-                                    outcome_unknown=uncertain) from None
+            reason = _tls_reason(error)
+            code = "tls" if reason is not None else "transport"
+            raise ConnectionFailure(code, _TLS_MESSAGES[reason] if reason is not None else "Connection interrupted.",
+                                    outcome_unknown=uncertain, tls_reason=reason) from None
         try:
             return decode_object(bytes(body))
         except WireError:
