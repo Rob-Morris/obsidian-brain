@@ -2,7 +2,24 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import hashlib
 from typing import Literal
+
+
+MAX_RETAINED_INVOCATION_BYTES = 1024
+
+
+def retained_invocation_digest(value: object) -> str | None:
+    """Validate a retained origin and bind its exact UTF-8 bytes in fixed space."""
+    if not isinstance(value, str):
+        return None
+    try:
+        raw = value.encode('utf-8')
+    except UnicodeError:
+        return None
+    if not 1 <= len(raw) <= MAX_RETAINED_INVOCATION_BYTES:
+        return None
+    return 'sha256:' + hashlib.sha256(raw).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +60,7 @@ class Delivery:
     requested_anchor: int | None = None
     overlap_notice: str | None = None
     superseded: bool = False
+    originating_invocation_digest: str | None = None
 
 
 def compact_delivery(delivery: Delivery | dict) -> dict:

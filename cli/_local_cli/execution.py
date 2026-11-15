@@ -10,6 +10,7 @@ from typing import Callable, Mapping, Protocol
 
 from _bootstrap.process_text import machine_process_options
 from _bootstrap.owner_attachment import OwnerAttachment
+from _bootstrap.result_metadata import retained_invocation_digest
 from _common._operational_log import matching_command_failure
 from _common._venv import ROLE_CLI, run_managed
 
@@ -200,7 +201,8 @@ class ApplicationProcessInvoker:
             envelope = json.loads(stdout)
         except json.JSONDecodeError as exc:
             raise RuntimeError("selected Brain command returned invalid JSON" + diagnostic) from exc
-        _validate_child_envelope(entry, envelope, completed.returncode, result_id=payload.get("result_id"))
+        _validate_child_envelope(entry, envelope, completed.returncode,
+            result_id=payload.get("result_id"), invocation_id=payload.get("invocation_id"))
         diagnostic = None
         error = envelope.get("error", {})
         details = error.get("details") if isinstance(error, Mapping) else None
@@ -295,9 +297,11 @@ def _validate_child_envelope(
     exit_code: int,
     *,
     result_id: object = None,
+    invocation_id: object = None,
 ) -> None:
     validate_application_envelope(
-        envelope, entry.command_id, exit_code, command_version=entry.command_version, result_id=result_id
+        envelope, entry.command_id, exit_code, command_version=entry.command_version,
+        result_id=result_id, invocation_id=invocation_id
     )
 
 
@@ -308,6 +312,7 @@ def validate_application_envelope(
     *,
     command_version: int | None = None,
     result_id: object = None,
+    invocation_id: object = None,
 ) -> None:
     """Validate selected-Brain identity and process status on both CLI routes."""
     if not isinstance(envelope, dict):
@@ -317,8 +322,16 @@ def validate_application_envelope(
     source_navigation = _is_retained_source(command_id, envelope)
     if source_navigation:
         delivery = envelope.get("delivery")
-        if (not isinstance(result_id, str) or not result_id
-                or not isinstance(delivery, dict) or delivery.get("result_id") != result_id
+        valid_selector = False
+        if isinstance(delivery, dict):
+            if invocation_id is None:
+                valid_selector = isinstance(result_id, str) and bool(result_id) and delivery.get("result_id") == result_id
+            elif result_id is None:
+                digest = retained_invocation_digest(invocation_id)
+                valid_selector = (digest is not None
+                    and delivery.get("originating_invocation_digest") == digest
+                    and isinstance(delivery.get("result_id"), str) and bool(delivery["result_id"]))
+        if (not valid_selector
                 or not isinstance(envelope.get("command"), str) or not envelope["command"]):
             raise RuntimeError("selected Brain retained result identity changed after discovery")
         command_id = envelope["command"]

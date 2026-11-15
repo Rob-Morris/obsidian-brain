@@ -404,6 +404,14 @@ the empty domain request; it never creates a namespace for cleanup. Deliberate
 cleanup provides capacity recovery without transferring a holder credential
 between transports.
 
+`result.read` can select exactly one result ID or originating invocation ID.
+Invocation lookup reads only bounded slot metadata inside the authenticated
+holder namespace; it cannot enumerate another namespace or substitute a newer
+invocation. The existing disclosure checks still govern the concrete result.
+Missing, pending, cleared, superseded or ambiguous output remains unavailable,
+independently of durable outcome receipts. Recovery neither replays source work
+nor restores an ended exceptional-consent owner.
+
 The server issues an opaque holder credential once, keeping only its digest
 in the result registry. MCP delivers it separately as
 `result_session.credential`; the reserved `brain_session` adapter argument

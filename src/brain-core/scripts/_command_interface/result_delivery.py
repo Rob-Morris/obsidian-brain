@@ -350,6 +350,24 @@ class ResultDeliverySession:
     def read(self,context,request):
         """Retrieve under current authority without exposing backend paths or replaying effects."""
         try:
+            if request.invocation_id is not None:
+                try:
+                    result_id = self.store.result_id_for_invocation(self.owner, request.invocation_id)
+                except ResultStoreError as exc:
+                    if exc.code == 'unavailable':
+                        raise DeliveryFailure('result_unavailable',
+                            'Retained output is pending, superseded, cleared or unavailable. '
+                            'This does not establish the originating execution outcome; do not replay it.') from None
+                    raise
+                # Keep all existing navigation, cursor binding and disclosure
+                # checks on a concrete immutable result ID. Do not resolve again
+                # if another admission supersedes it during the read.
+                invocation_id = request.invocation_id
+                request = replace(request, result_id=result_id, invocation_id=None)
+                frame = self._project_cursors(self._read(context,request))
+                from _bootstrap.result_metadata import retained_invocation_digest
+                frame['delivery']['originating_invocation_digest'] = retained_invocation_digest(invocation_id)
+                return frame
             return self._project_cursors(self._read(context,request))
         except ResultStoreError as exc:
             if exc.code == 'anchor_out_of_range':
