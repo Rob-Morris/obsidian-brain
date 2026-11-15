@@ -13,10 +13,14 @@ __all__ = (
     "ConnectionProfile", "ProfileError", "StagedProfile", "stage_profile",
     "EntrySurface", "RemoteCredential", "read_credential", "write_credential",
     "ConnectionFailure", "ConnectionOperation", "EndpointConnection",
+    "RemoteClient", "ClientFailure",
 )
 
 
 def __getattr__(name):
+    if name in {"RemoteClient", "ClientFailure"}:
+        from . import _client
+        return getattr(_client, name)
     if name in {"ConnectionFailure", "EndpointConnection"}:
         from . import _transport
         return getattr(_transport, name)

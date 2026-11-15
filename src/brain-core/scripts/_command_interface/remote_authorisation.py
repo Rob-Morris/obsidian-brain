@@ -152,7 +152,7 @@ class RemoteAuthorisationResolver:
 
     @staticmethod
     def _owner_kind(credential):
-        return "mcp-instance" if credential.surface is EntrySurface.MCP else "cli-job"
+        return credential.surface.owner_kind
 
     def bind_owner(self, credential: VerifiedRemoteCredential, *, owner):
         """Bind a real service-private owner, retained across caller reconnects."""

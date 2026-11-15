@@ -19,6 +19,11 @@ class EntrySurface(StrEnum):
     CLI = "cli"
     MCP = "mcp"
 
+    @property
+    def owner_kind(self):
+        """Use the same receipt/consent namespace kind on both sides of the connection."""
+        return {EntrySurface.CLI: "cli-job", EntrySurface.MCP: "mcp-instance"}[self]
+
 
 @dataclass(frozen=True, slots=True)
 class RemoteCredential:

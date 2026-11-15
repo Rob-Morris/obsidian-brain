@@ -9,18 +9,13 @@ from remote_test_support import hosted, service_host, service_receive, service_w
 
 import asyncio
 import json
-from contextlib import asynccontextmanager, suppress
-import socket
-import ssl
+from contextlib import suppress
 
-import uvicorn
 
 from brain_connection import ConnectionProfile
 from brain_connection._protocol import encode_object, owner_headers
 from _command_interface.remote_http import RemoteHTTPApplication
 from _command_interface.remote_service import ServiceCall
-from _command_interface.remote_http_protocol import BrainH11Protocol, MAX_HTTP_HEAD_BYTES
-from connection_test_support import TestAuthority
 
 
 def http_fixture(service_host, *, wait=1):
@@ -221,42 +216,7 @@ def test_http_send_failure_or_cancellation_detaches_without_replaying_effect(ser
     assert observations == ["detach"]
 
 
-@asynccontextmanager
-async def http_native_tls(tmp_path, app, *, receive_seconds=2):
-    authority = TestAuthority.create()
-    leaf = authority.issue(tmp_path / "http-shell-leaf")
-    class Protocol(BrainH11Protocol):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, receive_timeout_seconds=receive_seconds, **kwargs)
-    def tls_context(_config, default):
-        value = default()
-        value.minimum_version = ssl.TLSVersion.TLSv1_2
-        return value
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    sock.listen(16)
-    sock.setblocking(False)
-    config = uvicorn.Config(app, http=Protocol, http2=False, ws="none", interface="asgi3",
-        lifespan="off", workers=1, reload=False, proxy_headers=False, forwarded_allow_ips="",
-        h11_max_incomplete_event_size=MAX_HTTP_HEAD_BYTES, timeout_keep_alive=1,
-        timeout_graceful_shutdown=1, log_config=None, log_level=None, access_log=False,
-        ssl_certfile=str(leaf.certificate), ssl_keyfile=str(leaf.key), ssl_context_factory=tls_context)
-    server = uvicorn.Server(config)
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    try:
-        async with asyncio.timeout(3):
-            while not server.started:
-                if task.done():
-                    task.result()
-                await asyncio.sleep(.01)
-        context = ssl.create_default_context(cadata=authority.pem)
-        yield sock.getsockname()[1], context
-    finally:
-        server.should_exit = True
-        try:
-            await asyncio.wait_for(task, 3)
-        finally:
-            sock.close()
+from connection_test_support import http_native_tls
 
 
 async def http_native_reply(reader):
