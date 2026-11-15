@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
+import asyncio
+import httpx2
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import ipaddress
 import json
@@ -19,6 +22,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+
+from brain_connection import ConnectionProfile, EntrySurface, RemoteCredential
+from brain_connection import _transport
 
 @dataclass(frozen=True)
 class CertificatePair:
@@ -215,3 +221,73 @@ class TLSBrainPeer:
                 self.close_connection = True
 
         return Handler
+
+
+class ControlledBody(httpx2.AsyncByteStream):
+    def __init__(self, data, *, stall=False):
+        self.data, self.stall = data, stall
+        self.closed = False
+
+    async def __aiter__(self):
+        yield self.data
+        if self.stall:
+            await asyncio.Event().wait()
+
+    async def aclose(self):
+        self.closed = True
+
+
+def fixture_connection(monkeypatch, response_handler):
+    profile = ConnectionProfile(str(uuid4()), "https://brain.example", "operator-https")
+    credential = RemoteCredential.generate(profile.resource_id, EntrySurface.MCP)
+    real_client = httpx2.AsyncClient
+    pool_limits = []
+
+    def make_client(**kwargs):
+        # Assert the pinned library actually received the bound on its owned pool.
+        pool = kwargs["transport"]._pool
+        pool_limits.append((pool._max_connections, pool._max_keepalive_connections))
+        return real_client(transport=httpx2.MockTransport(response_handler), trust_env=False)
+
+    monkeypatch.setattr(_transport, "AsyncClient", make_client)
+    return profile, credential, pool_limits
+
+
+@asynccontextmanager
+async def http_native_tls(tmp_path, app, *, receive_seconds=2, authority=None):
+    import uvicorn
+    from _command_interface.remote_http_protocol import BrainH11Protocol, MAX_HTTP_HEAD_BYTES
+    authority = TestAuthority.create() if authority is None else authority
+    leaf = authority.issue(tmp_path / "http-shell-leaf")
+    class Protocol(BrainH11Protocol):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, receive_timeout_seconds=receive_seconds, **kwargs)
+    def tls_context(_config, default):
+        value = default()
+        value.minimum_version = ssl.TLSVersion.TLSv1_2
+        return value
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(16)
+    sock.setblocking(False)
+    config = uvicorn.Config(app, http=Protocol, http2=False, ws="none", interface="asgi3",
+        lifespan="off", workers=1, reload=False, proxy_headers=False, forwarded_allow_ips="",
+        h11_max_incomplete_event_size=MAX_HTTP_HEAD_BYTES, timeout_keep_alive=1,
+        timeout_graceful_shutdown=1, log_config=None, log_level=None, access_log=False,
+        ssl_certfile=str(leaf.certificate), ssl_keyfile=str(leaf.key), ssl_context_factory=tls_context)
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    try:
+        async with asyncio.timeout(3):
+            while not server.started:
+                if task.done():
+                    task.result()
+                await asyncio.sleep(.01)
+        context = ssl.create_default_context(cadata=authority.pem)
+        yield sock.getsockname()[1], context
+    finally:
+        server.should_exit = True
+        try:
+            await asyncio.wait_for(task, 3)
+        finally:
+            sock.close()

@@ -299,6 +299,24 @@ validated forgetting removes an owner family, preserving unrelated records and
 charging abandoned stages. The eventual client must complete these writes before
 sending effects; the storage primitive alone cannot enforce network ordering.
 
+The shared live client publishes its owner recovery record and each exact intent
+before business transport. Only a verified complete acceptance tuple, durably
+correlated with that intent, advances its live sequence. Selector-only unknown,
+malformed responses and later STATUS refusals preserve uncertainty. A fresh
+client always creates a fresh approval owner; an explicitly selected old record
+can supply read-only recovery under the current credential. Result navigation
+preserves the requested adapter's flags and leaves origin validation to the
+canonical CLI/MCP adapter boundary.
+
+One normal operation and at most two control tasks remain strongly owned through
+foreground cancellation, including private publication. Disposal stops admission
+and joins all three possible tasks before closing the pool; it cannot return
+while a control still changes private acceptance state. A third control fails
+without queueing. Transport disposal does not implicitly CLOSE a server owner;
+the adapter's orderly-exit path separately requests close and reports real drain
+state. Neither cleanup nor a successful lookup certifies an original outcome or
+authorises replay.
+
 Private hosted composition requires a verified registered identity and explicit
 current profile even for reads. A server-issued MCP/CLI ceiling, canonical
 projection, supported locality and current Brain permissions jointly constrain
