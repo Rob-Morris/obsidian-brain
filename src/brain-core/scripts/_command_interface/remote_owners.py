@@ -388,6 +388,16 @@ class RemoteOwners:
                 ReceiptOwnership(self._resource, entry.principal, entry.authority.kind, owner_id),
                 entry.recovery_digest, entry.credential, self._generation)
 
+    def retained_owner_ids(self) -> frozenset[str]:
+        """Snapshot all charged lifetimes, including closing and failed cleanup.
+
+        Trusted journal-maintenance metadata only: no authentication, policy I/O
+        or grant. Opening owners cannot have accepted journal rows before their
+        live entry is published. Opaque owner IDs are never reused.
+        """
+        with self._lock:
+            return frozenset(self._owners) | frozenset(self._cleanup)
+
     def is_accepting(self, owner_id: str) -> bool:
         """Observe lifetime metadata only; True is NOT authentication or a grant.
 

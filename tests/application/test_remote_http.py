@@ -44,6 +44,9 @@ async def http_events(app, *, operation=Operation.RESOURCE, headers=(), body=b""
         events = [{"type": "http.request", "body": body, "more_body": False}]
     for event in events:
         queue.put_nowait(event)
+    headers = list(headers)
+    if not any(name.lower() == b"host" for name, _value in headers):
+        headers.insert(0, (b"host", b"127.0.0.1"))
     scope = {"type": "http", "http_version": "1.1", "scheme": "https",
         "raw_path": path if path is not None else b"/brain/" + operation.value.encode(),
         "method": method or ("GET" if operation in {Operation.RESOURCE, Operation.CATALOGUE} else "POST"),
@@ -240,11 +243,11 @@ def test_http_native_tls_valid_resource_and_incomplete_body_cannot_dispatch(serv
         async with http_native_tls(tmp_path, app, receive_seconds=.2) as address:
             reader, writer = await http_native_connect(address)
             try:
-                writer.write(b"GET /brain/v1/resource HTTP/1.1\r\nHost: x\r\n\r\n")
+                writer.write(b"GET /brain/v1/resource HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
                 await writer.drain()
                 status, body = await http_native_reply(reader)
                 assert status == 200 and json.loads(body)["resource_id"] == service_host.hosted.resource
-                writer.write(b"POST /brain/v1/owners HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 1\r\n\r\n")
+                writer.write(b"POST /brain/v1/owners HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 1\r\n\r\n")
                 await writer.drain()
                 assert (await http_native_reply(reader))[0] == 400
                 assert await asyncio.wait_for(reader.read(), 2) == b""
@@ -273,7 +276,7 @@ def test_http_native_disconnect_after_accept_keeps_real_worker_until_finalisatio
         async with http_native_tls(tmp_path, app) as address:
             _reader, writer = await http_native_connect(address)
             try:
-                head = b"POST /brain/v1/invocations HTTP/1.1\r\nHost: x\r\n" + b"".join(
+                head = b"POST /brain/v1/invocations HTTP/1.1\r\nHost: 127.0.0.1\r\n" + b"".join(
                     name + b": " + value + b"\r\n" for name, value in headers) + b"\r\n"
                 writer.write(head + body)
                 await writer.drain()
@@ -351,7 +354,7 @@ def test_http_excessive_declaration_refuses_before_reading_any_body(service_host
     monkeypatch.setattr(service_host.service, "submit", lambda *_: pytest.fail("oversize head admitted work"))
     async def run():
         scope = {"type": "http", "raw_path": b"/brain/v1/owners", "method": "POST",
-            "query_string": b"", "headers": [(b"content-length", b"1048577")],
+            "query_string": b"", "headers": [(b"host", b"127.0.0.1"), (b"content-length", b"1048577")],
             "state": {"brain.http_receive_deadline": asyncio.get_running_loop().time() + 1}}
         async def receive():
             pytest.fail("oversize declaration read body before refusal")
@@ -362,3 +365,84 @@ def test_http_excessive_declaration_refuses_before_reading_any_body(service_host
         assert messages[0]["status"] == 429
         assert (b"connection", b"close") in messages[0]["headers"]
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("headers", [
+    [(b"host", b"other.example")],
+    [(b"host", b"127.0.0.1"), (b"host", b"127.0.0.1")],
+    [(b"host", b"127.0.0.1:444")],
+    [(b"host", b"user@127.0.0.1")],
+    [(b"host", b"127.0.0.1/path")],
+    [(b"host", b"127.0.0.1"), (b"origin", b"https://other.example")],
+    [(b"host", b"127.0.0.1"), (b"origin", b"null")],
+    [(b"host", b"127.0.0.1"), (b"origin", b"http://127.0.0.1")],
+    [(b"host", b"127.0.0.1"), (b"origin", b"https://127.0.0.1/")],
+    [(b"host", b"127.0.0.1"), (b"origin", b"https://127.0.0.1"), (b"origin", b"https://127.0.0.1")],
+    [(b"host", b"other.example"), (b"x-forwarded-host", b"127.0.0.1")],
+])
+def test_http_configured_authority_and_origin_refuse_before_body_or_domain(service_host, monkeypatch, headers):
+    app = http_fixture(service_host)
+    monkeypatch.setattr(service_host.service, "submit", lambda *_: pytest.fail("bad authority admitted domain work"))
+    async def run():
+        scope = {"type": "http", "raw_path": b"/brain/v1/owners", "method": "POST",
+            "query_string": b"", "headers": headers,
+            "state": {"brain.http_receive_deadline": asyncio.get_running_loop().time() + 1}}
+        async def receive():
+            pytest.fail("bad authority began body receive")
+        messages = []
+        async def send(event):
+            messages.append(event)
+        await app(scope, receive, send)
+        assert messages[0]["status"] == 400
+        assert (b"connection", b"close") in messages[0]["headers"]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("headers", [
+    [(b"host", b"127.0.0.1")],
+    [(b"host", b"127.0.0.1:443")],
+    [(b"host", b"127.0.0.1"), (b"origin", b"https://127.0.0.1")],
+    [(b"host", b"127.0.0.1:443"), (b"origin", b"https://127.0.0.1:443")],
+    [(b"host", b"127.0.0.1"), (b"x-forwarded-host", b"other.example"), (b"x-forwarded-proto", b"http")],
+])
+def test_http_authority_uses_configured_https_origin_not_forwarded_identity(service_host, headers):
+    sent = asyncio.run(http_events(http_fixture(service_host), headers=headers))
+    assert sent[0]["status"] == 200
+    assert json.loads(sent[-1]["body"])["resource_id"] == service_host.hosted.resource
+
+
+def test_http_missing_host_refuses_before_resource_disclosure(service_host):
+    async def run():
+        app = http_fixture(service_host)
+        scope = {"type": "http", "raw_path": b"/brain/v1/resource", "method": "GET",
+            "headers": [], "query_string": b"",
+            "state": {"brain.http_receive_deadline": asyncio.get_running_loop().time() + 1}}
+        async def receive():
+            pytest.fail("missing Host began body receive")
+        messages = []
+        async def send(event):
+            messages.append(event)
+        await app(scope, receive, send)
+        assert messages[0]["status"] == 400
+        assert service_host.hosted.resource.encode() not in messages[-1]["body"]
+    asyncio.run(run())
+
+
+def test_native_tls_fixture_closes_socket_if_application_factory_fails(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import connection_test_support as support
+    sockets = []
+    native_socket = support.socket.socket
+    def allocated():
+        selected = native_socket()
+        sockets.append(selected)
+        return selected
+    monkeypatch.setattr(support, "socket", SimpleNamespace(socket=allocated))
+    def failed_factory(_port):
+        raise RuntimeError("controlled application factory failure")
+    async def run():
+        with pytest.raises(RuntimeError, match="controlled application"):
+            async with support.http_native_tls(tmp_path, None, app_factory=failed_factory):
+                pytest.fail("failed factory yielded a server")
+    asyncio.run(run())
+    assert len(sockets) == 1 and sockets[0].fileno() == -1

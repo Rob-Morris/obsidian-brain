@@ -118,6 +118,22 @@ def _integer(value: int, *, minimum: int = 1) -> int:
     return value
 
 
+def _prune_batch_size(value: int) -> int:
+    _integer(value)
+    if value > 1024:
+        raise JournalError("invalid")
+    return value
+
+
+def _prune_owner_ids(value, *, limit: int) -> frozenset[str]:
+    if not isinstance(value, (set, frozenset)) or len(value) > limit:
+        raise JournalError("invalid")
+    retained = frozenset(value)
+    for owner_id in retained:
+        _identity(owner_id)
+    return retained
+
+
 def _utc(value: datetime) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise JournalError("invalid")
@@ -621,33 +637,46 @@ class RemoteOperationJournal:
             # manager ends its live proof and never reuses the owner identity.
 
     def prune(self, live_owner_ids: set[str] | frozenset[str], *, max_items: int = 256) -> int:
-        """Prune expired mappings in bounded batches, preserving live high-water state."""
-        if not isinstance(live_owner_ids, (set, frozenset)) or len(live_owner_ids) > self._limits.records:
-            raise JournalError("invalid")
-        for owner_id in live_owner_ids:
-            _identity(owner_id)
-        _integer(max_items)
-        if max_items > 1024:
-            raise JournalError("invalid")
-        now = _utc(self._clock()).isoformat()
+        """Prune expired mappings in bounded batches, preserving supplied live IDs."""
+        batch_size = _prune_batch_size(max_items)
+        retained = _prune_owner_ids(live_owner_ids, limit=self._limits.records)
         with self._transaction(write=True) as connection:
-            expired = connection.execute("SELECT owner_id,sequence FROM invocations WHERE expires_at<=? "
-                                         "ORDER BY expires_at,owner_id,sequence LIMIT ?", (now, max_items)).fetchall()
-            connection.executemany("DELETE FROM invocations WHERE owner_id=? AND sequence=?",
-                                   [(row[0], row[1]) for row in expired])
-            remaining = max_items - len(expired)
-            if remaining:
-                # A live owner keeps its high-water even with no retained
-                # mappings. Only closed/old owners are candidates; outer lifetime
-                # ownership prevents their identities from becoming live again.
-                obsolete = connection.execute("SELECT owner_id FROM owners WHERE (closed=1 OR service_generation<>?) "
-                                              "AND NOT EXISTS (SELECT 1 FROM invocations i WHERE i.owner_id=owners.owner_id) "
-                                              "ORDER BY owner_id LIMIT ?", (self.service_generation, remaining)).fetchall()
-                removed = [row[0] for row in obsolete if row[0] not in live_owner_ids]
-                connection.executemany("DELETE FROM owners WHERE owner_id=?", [(owner_id,) for owner_id in removed])
-            else:
-                removed = []
-            return len(expired) + len(removed)
+            return self._prune(connection, retained, batch_size)
+
+    def prune_live(self, retained_owner_ids: Callable[[], frozenset[str]], *, max_items: int = 256) -> int:
+        """Take a short metadata-only lifetime snapshot inside the write fence.
+
+        The trusted host supplier must only snapshot retained owner IDs. It must
+        not perform policy/native I/O, dispatch or call another journal method.
+        BEGIN IMMEDIATE excludes acceptance/closure through other Journal
+        instances too; an instance-local RLock would not establish that ordering.
+        """
+        if not callable(retained_owner_ids):
+            raise JournalError("invalid")
+        batch_size = _prune_batch_size(max_items)
+        with self._transaction(write=True) as connection:
+            retained = _prune_owner_ids(retained_owner_ids(), limit=self._limits.records)
+            return self._prune(connection, retained, batch_size)
+
+    def _prune(self, connection, live_owner_ids, max_items):
+        now = _utc(self._clock()).isoformat()
+        expired = connection.execute("SELECT owner_id,sequence FROM invocations WHERE expires_at<=? "
+                                     "ORDER BY expires_at,owner_id,sequence LIMIT ?", (now, max_items)).fetchall()
+        connection.executemany("DELETE FROM invocations WHERE owner_id=? AND sequence=?",
+                               [(row[0], row[1]) for row in expired])
+        remaining = max_items - len(expired)
+        if remaining:
+            # A live owner keeps its high-water even with no retained
+            # mappings. Only closed/old owners are candidates; outer lifetime
+            # ownership prevents their identities from becoming live again.
+            obsolete = connection.execute("SELECT owner_id FROM owners WHERE (closed=1 OR service_generation<>?) "
+                                          "AND NOT EXISTS (SELECT 1 FROM invocations i WHERE i.owner_id=owners.owner_id) "
+                                          "ORDER BY owner_id LIMIT ?", (self.service_generation, remaining)).fetchall()
+            removed = [row[0] for row in obsolete if row[0] not in live_owner_ids]
+            connection.executemany("DELETE FROM owners WHERE owner_id=?", [(owner_id,) for owner_id in removed])
+        else:
+            removed = []
+        return len(expired) + len(removed)
 
     def close(self) -> None:
         with self._lock:

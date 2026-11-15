@@ -7,6 +7,7 @@ import math
 from urllib.parse import urlsplit
 
 from brain_connection import ConnectionProfile
+from brain_connection._profile import _endpoint
 from brain_connection._protocol import (
     ConnectionOperation, MAX_ENVELOPE_BYTES, Refusal, RefusalCode, WireError,
     decode_request, decode_response, encode_refusal, request_body_length,
@@ -22,6 +23,25 @@ class _Disconnected(Exception):
 def _refusal(code):
     value = Refusal(code)
     return WireReply(value.http_status, encode_refusal(value))
+
+
+def _https_origin(value):
+    parts = urlsplit(value)
+    if parts.path or parts.query or parts.fragment:
+        raise ValueError("An HTTPS origin cannot contain a path, query or fragment.")
+    return _endpoint(value)
+
+
+def _endpoint_headers_match(pairs, expected_origin):
+    hosts = [value for name, value in pairs if name.lower() == b"host"]
+    origins = [value for name, value in pairs if name.lower() == b"origin"]
+    if len(hosts) != 1 or len(origins) > 1:
+        return False
+    try:
+        return (_https_origin("https://" + hosts[0].decode("ascii")) == expected_origin
+            and (not origins or _https_origin(origins[0].decode("ascii")) == expected_origin))
+    except ValueError:
+        return False
 
 
 class RemoteHTTPApplication:
@@ -44,7 +64,9 @@ class RemoteHTTPApplication:
             raise ValueError("HTTP profile and service must name the same Brain resource.")
         self._service = service
         self._resource = profile.resource_id
-        prefix = urlsplit(profile.endpoint).path.encode("ascii")
+        endpoint = urlsplit(profile.endpoint)
+        self._origin = "https://" + endpoint.netloc
+        prefix = endpoint.path.encode("ascii")
         self._routes = {prefix + b"/" + operation.value.encode("ascii"): operation
                         for operation in ConnectionOperation}
         self._response_wait = float(response_wait_seconds)
@@ -60,6 +82,9 @@ class RemoteHTTPApplication:
         try:
             # Trusted protocol deadline is mandatory even for an early refusal.
             deadline = receive_deadline(scope)
+            if not _endpoint_headers_match(scope["headers"], self._origin):
+                await self._send(send, _refusal(RefusalCode.INVALID_REQUEST), close=True)
+                return
             operation = self._routes.get(scope.get("raw_path"))
             if operation is None:
                 await self._send(send, _refusal(RefusalCode.UNSUPPORTED_REMOTE), close=True)

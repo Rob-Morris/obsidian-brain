@@ -254,7 +254,7 @@ def fixture_connection(monkeypatch, response_handler):
 
 
 @asynccontextmanager
-async def http_native_tls(tmp_path, app, *, receive_seconds=2, authority=None):
+async def http_native_tls(tmp_path, app, *, receive_seconds=2, authority=None, app_factory=None):
     import uvicorn
     from _command_interface.remote_http_protocol import BrainH11Protocol, MAX_HTTP_HEAD_BYTES
     authority = TestAuthority.create() if authority is None else authority
@@ -267,17 +267,21 @@ async def http_native_tls(tmp_path, app, *, receive_seconds=2, authority=None):
         value.minimum_version = ssl.TLSVersion.TLSv1_2
         return value
     sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    sock.listen(16)
-    sock.setblocking(False)
-    config = uvicorn.Config(app, http=Protocol, http2=False, ws="none", interface="asgi3",
-        lifespan="off", workers=1, reload=False, proxy_headers=False, forwarded_allow_ips="",
-        h11_max_incomplete_event_size=MAX_HTTP_HEAD_BYTES, timeout_keep_alive=1,
-        timeout_graceful_shutdown=1, log_config=None, log_level=None, access_log=False,
-        ssl_certfile=str(leaf.certificate), ssl_keyfile=str(leaf.key), ssl_context_factory=tls_context)
-    server = uvicorn.Server(config)
-    task = asyncio.create_task(server.serve(sockets=[sock]))
+    server = None
+    task = None
     try:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(16)
+        sock.setblocking(False)
+        if app_factory is not None:
+            app = app_factory(sock.getsockname()[1])
+        config = uvicorn.Config(app, http=Protocol, http2=False, ws="none", interface="asgi3",
+            lifespan="off", workers=1, reload=False, proxy_headers=False, forwarded_allow_ips="",
+            h11_max_incomplete_event_size=MAX_HTTP_HEAD_BYTES, timeout_keep_alive=1,
+            timeout_graceful_shutdown=1, log_config=None, log_level=None, access_log=False,
+            ssl_certfile=str(leaf.certificate), ssl_keyfile=str(leaf.key), ssl_context_factory=tls_context)
+        server = uvicorn.Server(config)
+        task = asyncio.create_task(server.serve(sockets=[sock]))
         async with asyncio.timeout(3):
             while not server.started:
                 if task.done():
@@ -286,8 +290,10 @@ async def http_native_tls(tmp_path, app, *, receive_seconds=2, authority=None):
         context = ssl.create_default_context(cadata=authority.pem)
         yield sock.getsockname()[1], context
     finally:
-        server.should_exit = True
+        if server is not None:
+            server.should_exit = True
         try:
-            await asyncio.wait_for(task, 3)
+            if task is not None:
+                await asyncio.wait_for(task, 3)
         finally:
             sock.close()

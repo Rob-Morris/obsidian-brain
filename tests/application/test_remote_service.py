@@ -468,3 +468,193 @@ def test_service_commit_failure_never_dispatches_and_does_not_consume_sequence(s
     result = service_receive(fixture.service, request)
     assert isinstance(result, ResultResponse) and result.sequence == 1
     assert fixture.note.read_text().count("exactly-once") == 1
+
+
+
+
+def test_service_host_drain_wait_includes_finished_worker_attached_receiver(service_host):
+    fixture = service_host
+    opened = fixture.hosted.open()
+    request = fixture.request(Operation.INVOKE, opened,
+        fixture.invocation(command="vault.read-config", arguments={}))
+    call = fixture.service.submit(request)
+    try:
+        assert call._reply.result(timeout=3) is not None
+        assert fixture.service.wait_workers(0)
+        assert not fixture.service.wait_drained(0)
+        fixture.service.stop()
+        assert not fixture.service.wait_drained(0)
+        call.sent()
+        assert fixture.service.wait_drained(0)
+    finally:
+        call.detach()
+
+
+def test_service_host_drain_wait_includes_detached_accepted_worker(service_host, monkeypatch):
+    fixture, entered, release = service_host, Event(), Event()
+    opened = fixture.hosted.open()
+    composer = fixture.hosted.manager._owners[opened.owner_id].composer
+    native = composer.compose
+    def pause(*args, **kwargs):
+        if kwargs["command_id"] == "document.write-body":
+            entered.set()
+            assert release.wait(5)
+        return native(*args, **kwargs)
+    monkeypatch.setattr(composer, "compose", pause)
+    call = fixture.service.submit(fixture.request(Operation.INVOKE, opened, fixture.invocation()))
+    try:
+        assert entered.wait(3)
+        assert call.accepted_reply() is not None
+        call.detach()
+        fixture.service.stop()
+        assert not fixture.service.wait_workers(0)
+        assert not fixture.service.wait_drained(0)
+    finally:
+        release.set()
+    assert fixture.service.wait_drained(3)
+    assert fixture.note.read_text().count("exactly-once") == 1
+
+
+
+from datetime import datetime, timedelta, timezone
+from threading import get_ident
+import sqlite3
+
+
+def test_journal_pruning_is_bounded_interval_work_on_actual_admitted_invoke_worker(service_host, monkeypatch):
+    from _command_interface import remote_service
+    fixture, now, observations = service_host, [100.0], []
+    monkeypatch.setattr(remote_service, "monotonic", lambda: now[0])
+    native = fixture.journal.prune_live
+    def observe(snapshot, *, max_items):
+        def retained():
+            owners = snapshot()
+            observations.append((get_ident(), owners, max_items))
+            return owners
+        return native(retained, max_items=max_items)
+    monkeypatch.setattr(fixture.journal, "prune_live", observe)
+    opened = fixture.hosted.open()
+    def invoke(sequence):
+        return service_receive(fixture.service, fixture.request(Operation.INVOKE, opened,
+            fixture.invocation(sequence=sequence, command="vault.read-config", arguments={})))
+    assert isinstance(invoke(1), ResultResponse)
+    now[0] = 159
+    assert isinstance(invoke(2), ResultResponse)
+    assert len(observations) == 1
+    now[0] = 160
+    assert isinstance(invoke(3), ResultResponse)
+    assert len(observations) == 2
+    assert all(thread != get_ident() and opened.owner_id in retained and batch == 256
+               for thread, retained, batch in observations)
+
+
+def test_open_catalogue_and_control_routes_do_not_initiate_journal_pruning(service_host, monkeypatch):
+    fixture = service_host
+    monkeypatch.setattr(fixture.journal, "prune_live", lambda *_args, **_kwargs: pytest.fail("non-INVOKE pruned"))
+    opened = service_receive(fixture.service, fixture.request(Operation.OPEN_OWNER,
+        payload=OpenRequest(EntrySurface.MCP)))
+    assert isinstance(opened, OpenResponse)
+    assert isinstance(service_receive(fixture.service,
+        fixture.request(Operation.CATALOGUE, opened)), ResultResponse)
+    assert isinstance(service_receive(fixture.service,
+        fixture.request(Operation.STATUS, opened, StatusRequest(sequence=1))), OperationStateResponse)
+    cli = fixture.hosted.issue_cli()
+    assert service_receive(fixture.service, fixture.request(Operation.LIST_OWNERS,
+        payload=ListOwnersRequest(), surface=EntrySurface.CLI, bearer=cli.bearer)) is not None
+    assert service_receive(fixture.service, fixture.request(Operation.RECLAIM_OWNER,
+        payload=ReclaimOwnerRequest(opened.owner_id), surface=EntrySurface.CLI, bearer=cli.bearer)) is not None
+    assert service_receive(fixture.service, fixture.request(Operation.CLOSE_OWNER, opened)) is not None
+
+
+def test_journal_pruning_requires_real_current_command_and_contract_admission(service_host, monkeypatch):
+    fixture = service_host
+    monkeypatch.setattr(fixture.journal, "prune_live", lambda *_args, **_kwargs: pytest.fail("inadmissible request pruned"))
+    opened = fixture.hosted.open()
+    payload = fixture.invocation(command="vault.read-config", arguments={})
+    mismatch = replace(payload, contract=replace(payload.contract, request_schema_digest="sha256:" + "0" * 64))
+    assert service_receive(fixture.service,
+        fixture.request(Operation.INVOKE, opened, mismatch)).code is RefusalCode.CONTRACT_MISMATCH
+    raw = deepcopy(fixture.hosted.raw)
+    raw["vault"]["profiles"]["remote-full"]["allow"] = []
+    fixture.hosted.path.write_text(dump_mapping_text(raw))
+    assert service_receive(fixture.service,
+        fixture.request(Operation.INVOKE, opened, payload)).code is RefusalCode.PERMISSION
+
+
+def test_failed_pruning_neither_accepts_nor_dispatches_business_work(service_host, monkeypatch):
+    fixture = service_host
+    opened = fixture.hosted.open()
+    payload = fixture.invocation(marker="never-dispatched-by-prune-failure\n")
+    def unavailable(*_args, **_kwargs):
+        raise JournalError("unavailable")
+    monkeypatch.setattr(fixture.journal, "prune_live", unavailable)
+    monkeypatch.setattr(type(fixture.service._adapter), "invoke", lambda *_args, **_kwargs: pytest.fail("prune failure dispatched"))
+    result = service_receive(fixture.service, fixture.request(Operation.INVOKE, opened, payload))
+    assert result.code is RefusalCode.UNAVAILABLE
+    with sqlite3.connect(fixture.journal._path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM invocations").fetchone()[0] == 0
+    assert "never-dispatched-by-prune-failure" not in fixture.note.read_text()
+    assert not fixture.service._journal_prune_running
+
+
+def test_slow_pruning_cannot_overlap_and_stays_owned_through_shutdown(service_host, monkeypatch):
+    from _command_interface import remote_service
+    fixture, now, entered, release = service_host, [100.0], Event(), Event()
+    monkeypatch.setattr(remote_service, "monotonic", lambda: now[0])
+    calls = []
+    native = fixture.journal.prune_live
+    def paused(snapshot, *, max_items):
+        calls.append(1)
+        entered.set()
+        assert release.wait(5)
+        return native(snapshot, max_items=max_items)
+    monkeypatch.setattr(fixture.journal, "prune_live", paused)
+    first_owner, second_owner = fixture.hosted.open(), fixture.hosted.open()
+    first = fixture.service.submit(fixture.request(Operation.INVOKE, first_owner,
+        fixture.invocation(command="vault.read-config", arguments={})))
+    try:
+        assert entered.wait(3)
+        now[0] = 1000.0  # Even beyond the next interval, one pass stays owned.
+        result = service_receive(fixture.service, fixture.request(Operation.INVOKE, second_owner,
+            fixture.invocation(command="vault.read-config", arguments={})))
+        assert isinstance(result, ResultResponse) and calls == [1]
+        first.detach()
+        fixture.service.stop()
+        assert not fixture.service.wait_workers(0)
+        assert fixture.service._journal_prune_running
+    finally:
+        release.set()
+        first.detach()
+    assert fixture.service.wait_workers(3)
+    assert not fixture.service._calls and not fixture.service._journal_prune_running
+    with sqlite3.connect(fixture.journal._path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM invocations").fetchone()[0] == 1
+
+
+def test_pruning_preserves_closing_highwater_until_actual_reservation_ends(service_host, monkeypatch):
+    from _command_interface import remote_service
+    fixture, tick = service_host, [100.0]
+    wall = [datetime(2026, 11, 16, tzinfo=timezone.utc)]
+    monkeypatch.setattr(remote_service, "monotonic", lambda: tick[0])
+    monkeypatch.setattr(fixture.journal, "_clock", lambda: wall[0])
+    first, second = fixture.hosted.open(), fixture.hosted.open()
+    def invoke(opened, sequence):
+        return service_receive(fixture.service, fixture.request(Operation.INVOKE, opened,
+            fixture.invocation(sequence=sequence, command="vault.read-config", arguments={})))
+    assert isinstance(invoke(first, 1), ResultResponse)
+    with fixture.hosted.reserve(first, "vault.read-config"):
+        assert service_receive(fixture.service,
+            fixture.request(Operation.CLOSE_OWNER, first)).state == "draining"
+        wall[0] += timedelta(days=8)
+        tick[0] = 160
+        assert isinstance(invoke(second, 1), ResultResponse)
+        with sqlite3.connect(fixture.journal._path) as connection:
+            row = connection.execute("SELECT highwater FROM owners WHERE owner_id=?", (first.owner_id,)).fetchone()
+            assert row == (1,)
+            assert connection.execute("SELECT COUNT(*) FROM invocations WHERE owner_id=?", (first.owner_id,)).fetchone()[0] == 0
+    tick[0] = 220
+    assert isinstance(invoke(second, 2), ResultResponse)
+    with sqlite3.connect(fixture.journal._path) as connection:
+        assert connection.execute("SELECT 1 FROM owners WHERE owner_id=?", (first.owner_id,)).fetchone() is None
+        assert connection.execute("SELECT highwater FROM owners WHERE owner_id=?", (second.owner_id,)).fetchone() == (2,)
+        assert connection.execute("SELECT COUNT(*) FROM invocations WHERE owner_id=?", (second.owner_id,)).fetchone()[0] == 2
