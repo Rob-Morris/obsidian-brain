@@ -513,7 +513,16 @@ def find_existing_central_venv(
     *,
     launcher: Optional[Path] = None,
 ) -> Optional[Path]:
-    """Find an existing central managed venv for this vault's requirements hash.
+    """Preserve local-vault lookup using the shared requirements-contract owner."""
+    return find_existing_requirements_venv(vault_requirements_path(vault_root), launcher=launcher)
+
+
+def find_existing_requirements_venv(
+    requirements_path: Path,
+    *,
+    launcher: Optional[Path] = None,
+) -> Optional[Path]:
+    """Find an existing central managed venv for the supplied requirements contract.
 
     Lookup order:
 
@@ -548,14 +557,14 @@ def find_existing_central_venv(
     """
     # 1. Exact-match lookup — same shape `find_runnable_python` originally had.
     try:
-        exact = resolve_vault_venv_python(vault_root, launcher=launcher)
+        exact = venv_python(venv_dir_for(requirements_path, launcher=launcher))
     except (FileNotFoundError, OSError, subprocess.SubprocessError):
         exact = None
     if exact is not None and exact.is_file():
         return exact
 
     # 2. Same-hash compatible-minor fallback.
-    rhash = requirements_hash(vault_requirements_path(vault_root))
+    rhash = requirements_hash(requirements_path)
     root = central_venvs_root()
     if not root.is_dir():
         return None
