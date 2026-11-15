@@ -6,7 +6,6 @@ import asyncio
 from enum import StrEnum
 import json
 import os
-import re
 import ssl
 import sys
 
@@ -15,6 +14,7 @@ from httpx2 import AsyncClient, AsyncHTTPTransport
 
 from ._credentials import RemoteCredential
 from ._profile import ConnectionProfile, _object
+from ._secrets import validate_secret
 
 MAX_ENVELOPE_BYTES = 1024 * 1024
 RESPONSE_DEADLINE_SECONDS = 30
@@ -146,8 +146,10 @@ class EndpointConnection:
         headers = {}
         for name, proof in (("Brain-Owner-Proof", owner_proof), ("Brain-Recovery-Proof", recovery_proof)):
             if proof is not None:
-                if not isinstance(proof, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", proof):
-                    raise ConnectionFailure("invalid_request", "Owner or recovery proof is invalid.")
+                try:
+                    validate_secret(proof)
+                except ValueError:
+                    raise ConnectionFailure("invalid_request", "Owner or recovery proof is invalid.") from None
                 headers[name] = proof
         if owner_proof is not None and recovery_proof is not None:
             raise ConnectionFailure("invalid_request", "Select live-owner or recovery authority.")

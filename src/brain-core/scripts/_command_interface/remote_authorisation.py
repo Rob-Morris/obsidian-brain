@@ -58,11 +58,14 @@ class RemoteAuthorisationResolver:
 
     def authenticate(self, bearer: str, *, surface: EntrySurface) -> RemoteAuthorisation:
         """Verify the credential before reading any Brain configuration or content."""
+        return self.resolve(self.verify_credential(bearer, surface=surface))
+
+    def verify_credential(self, bearer: str, *, surface: EntrySurface) -> VerifiedRemoteCredential:
+        """Verify presented material without independently resolving a policy owner."""
         try:
-            credential = self._credentials.verify(bearer, resource_id=self._resource_id, surface=surface)
+            return self._credentials.verify(bearer, resource_id=self._resource_id, surface=surface)
         except RemoteCredentialError as error:
             raise self._credential_error(error) from None
-        return self.resolve(credential)
 
     def resolve(self, credential: VerifiedRemoteCredential) -> RemoteAuthorisation:
         """Revalidate a pinned credential and refresh explicit current profile/grants."""
@@ -204,6 +207,18 @@ class RemoteOwnerAuthority:
         # authentication. A replacement composer must retain this bound object.
         self.owner.store.snapshot(())
         return self._current()
+
+    def authenticate_presented(self, bearer: str, *, surface: EntrySurface):
+        """Check caller proof through this owner's retained policy authority.
+
+        This also verifies captured closing owners without reopening consent.
+        Live invocation admission must still use current() and the owner store.
+        """
+        presented = self._resolver.verify_credential(bearer, surface=surface)
+        authority = self._current()
+        if presented != authority.credential:
+            raise RemoteAuthorityError("authentication", "Presented credential does not match this remote owner.")
+        return authority
 
     def require_command(self, authority, command_id):
         self._resolver.require_command(authority, command_id)

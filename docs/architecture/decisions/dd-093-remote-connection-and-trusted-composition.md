@@ -51,6 +51,26 @@ resolution with process-cache publication so older calls cannot replace the
 current provider generation. Closing a composer releases its private channel;
 the service separately owns logical-owner shutdown.
 
+Keep logical owners independent of HTTP connections. Bound open and pending
+construction counts globally and per principal. A live proof selects a retained
+authority and composer; each invocation still revalidates current credentials
+and grants. Retaining the composer also preserves canonical discovery cursors.
+Close stops admission and drains actual reservations before destroying consent
+and pins. Failed cleanup remains explicit and consumes capacity. Private owner
+directories live under the host's validated generation directory outside the
+Brain; local owners keep their existing temporary-directory default.
+
+Use a private SQLite auxiliary journal for atomic acceptance, monotonic sequence
+high-water marks and original receipt selectors. Commit the owner binding and
+invocation mapping before allowing dispatch. A retained duplicate never executes
+again; an expired or pruned sequence cannot become new work. Keep high-water state
+while an owner may invoke, and refuse old service generations. Read-only recovery
+requires a separate proof and returns only a locator and original receipt
+ownership. The canonical owned receipt store remains the outcome authority;
+missing receipts never prove no effects. No payload, result body, raw proof or
+consent grant belongs in this journal. Logical quotas and physical database
+limits bound retention; corrupt state refuses rather than recreating silently.
+
 ## Alternatives
 
 Using local keyless composition remotely would inherit privileges that were
@@ -61,11 +81,14 @@ unbound refresh callback for each request would forget terminal owner rejection.
 
 ## Consequences
 
-The connection and composition foundations can be tested before exposing a
+The connection, composition and lifecycle foundations can be tested before exposing a
 remote command or listener. Current local selection and registration remain
 local-only until integrated explicitly. These foundations do not certify hosted
 HTTP ownership, durable interrupted-outcome recovery, CLI/MCP selection/setup,
 certificate provisioning, or Ubuntu deployment; each retains its acceptance gate.
+The private owner registry and acceptance journal do not themselves provide an
+HTTP recovery adapter, current permission admission for receipt disclosure, or
+retained-output recovery. Those integrations must preserve the same boundaries.
 
 See [the security model](../security.md#remote-connection-and-composition-foundations)
 and [the typed application boundary](dd-061-typed-command-application-boundary.md).

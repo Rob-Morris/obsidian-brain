@@ -225,10 +225,38 @@ class RemoteStateStore:
             raise error(response["message"])
 
 
+def validate_private_parent(vault_root: Path, private_parent: Path) -> Path:
+    """Validate the exact normalised parent used for service-private owner pins.
+
+    The host creates and owns this generation directory. Do not repair/adopt it,
+    follow symlink ancestors, or create owner pins anywhere in the Brain vault.
+    """
+    from .private_files import validate_existing_dir
+
+    requested = Path(private_parent)
+    if not requested.is_absolute():
+        raise ValueError("owner private parent must be an explicit absolute directory")
+    # Normalise traversal FIRST and use this exact path for both validation and
+    # mkdtemp. resolve() before validation would silently hide symlink ancestors.
+    parent = Path(os.path.abspath(requested))
+    validate_existing_dir(parent)
+    root = Path(vault_root).resolve(strict=True)
+    info = root.stat()
+    root_identity = info.st_dev, info.st_ino
+    for ancestor in (parent, *parent.parents):
+        info = ancestor.stat(follow_symlinks=False)
+        if (info.st_dev, info.st_ino) == root_identity:
+            # Inode ancestry also catches case aliases on insensitive volumes;
+            # textual is_relative_to alone cannot establish this boundary.
+            raise ValueError("owner private parent must be outside the Brain")
+    return parent
+
+
 class ConsentOwner:
     """Own opaque state and private connections for one pinned Brain root lifetime."""
 
-    def __init__(self, vault_root: Path, *, store: MemoryStateStore | None = None, lock_timeout: float | None = None) -> None:
+    def __init__(self, vault_root: Path, *, store: MemoryStateStore | None = None,
+                 lock_timeout: float | None = None, private_parent: Path | None = None) -> None:
         root = Path(vault_root)
         if not root.is_absolute():
             raise ValueError("owner root must be absolute")
@@ -244,7 +272,8 @@ class ConsentOwner:
                                   f"owner-pins-{root_digest}.lock").resolve()
         with exclusive_file_lock(self.coordination_path, follow_symlinks=False, timeout=lock_timeout):
             pass
-        self.private_directory = Path(tempfile.mkdtemp(prefix="brain-owner-")).resolve()
+        parent = validate_private_parent(self._root, private_parent) if private_parent is not None else None
+        self.private_directory = Path(tempfile.mkdtemp(prefix="brain-owner-", dir=parent)).resolve()
         self.identity = OwnerIdentity(
             f"context-{uuid.uuid4()}", str(self._root), str(self.private_directory),
             str(self.coordination_path),

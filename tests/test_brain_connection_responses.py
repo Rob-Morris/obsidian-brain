@@ -106,3 +106,26 @@ def test_verification_lock_wait_is_bounded_without_sending_invocation(monkeypatc
 
     asyncio.run(run())
     assert requests == []
+
+
+@pytest.mark.parametrize("proof", ["A" * 42, "A" * 42 + "B", "A" * 42 + "+", "é" * 43])
+@pytest.mark.parametrize("field", ["owner_proof", "recovery_proof"])
+def test_noncanonical_proof_refused_before_service_or_credential_exchange(monkeypatch, proof, field):
+    requests = []
+
+    async def handler(request):
+        requests.append(request)
+        pytest.fail("Invalid private proof reached HTTP")
+
+    profile, credential, _limits = fixture_connection(monkeypatch, handler)
+
+    async def run():
+        async with EndpointConnection(profile, credential) as connection:
+            with pytest.raises(ConnectionFailure) as caught:
+                await connection.request(ConnectionOperation.STATUS, {}, **{field: proof})
+            assert caught.value.code == "invalid_request"
+            assert not caught.value.outcome_unknown
+            assert proof not in str(caught.value)
+
+    asyncio.run(run())
+    assert requests == []
