@@ -46,6 +46,11 @@ class ResolvedAuthorisation:
     request_policy_source: str
 
 
+def is_registered_administrator(actor: ResolvedAuthorisation) -> bool:
+    """Current canonical administration rule; authentication is a caller duty."""
+    return actor.operator_id is not None and actor.profile == 'administrator'
+
+
 def _digest(value) -> str:
     encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     return 'sha256:' + hashlib.sha256(encoded).hexdigest()

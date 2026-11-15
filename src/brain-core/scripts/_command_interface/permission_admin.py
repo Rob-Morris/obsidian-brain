@@ -10,7 +10,7 @@ from _application.receipts import (AdmissionIntent, CommittedEffect, ExecutionSt
     OutcomeReceipt, OutcomeReference, PermissionChange, ReceiptOwnership, ReceiptState, ReceiptIntentConflict)
 from _common import is_brain_vault, safe_write, vault_mutation_lock
 from _common._yaml import dump_mapping_text
-from .authorisation_config import read_authorisation_sources, resolve_authorisation_sources, profile_permissions
+from .authorisation_config import read_authorisation_sources, resolve_authorisation_sources, profile_permissions, is_registered_administrator
 from .receipts import OwnedReceiptStore
 
 
@@ -55,7 +55,7 @@ def set_operator_profile(*, vault_root: Path, catalogue, operator_key: str | Non
     with vault_mutation_lock(root):
         sources = read_authorisation_sources(root, catalogue=catalogue)
         actor = resolve_authorisation_sources(sources, catalogue=catalogue, operator_key=operator_key)
-        if actor.operator_id is None or actor.profile != 'administrator':
+        if not is_registered_administrator(actor):
             raise PermissionError('permission.set-profile requires a registered administrator-profile credential')
         ownership = ReceiptOwnership(resolve_direct_brain_id(root), actor.principal, 'standalone')
         receipts = (receipt_factory(ownership) if receipt_factory is not None else OwnedReceiptStore(root, clock, ownership))

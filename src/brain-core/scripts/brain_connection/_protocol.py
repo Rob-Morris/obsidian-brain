@@ -17,6 +17,7 @@ PROTOCOL = 1
 MAX_HEADERS_BYTES = 16 * 1024
 MAX_ENVELOPE_BYTES = 1024 * 1024
 RECEIVE_DEADLINE_SECONDS = 30
+MAX_LIVE_OWNERS = 128
 RESULT_SCHEMA = "brain.command-result/1"
 _MAX_INTEGER = (1 << 63) - 1
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -37,6 +38,13 @@ class ConnectionOperation(StrEnum):
     INVOKE = "v1/invocations"
     STATUS = "v1/status"
     CLOSE_OWNER = "v1/owners/close"
+    LIST_OWNERS = "v1/owners/list"
+    RECLAIM_OWNER = "v1/owners/reclaim"
+
+    @property
+    def http_method(self):
+        """Keep client sending and exact server routing on the same fixed methods."""
+        return "GET" if self in {ConnectionOperation.RESOURCE, ConnectionOperation.CATALOGUE} else "POST"
 
 
 class WireError(ValueError):
@@ -364,6 +372,40 @@ class StatusRequest:
             if value is not None}
 
 
+class OwnerScope(StrEnum):
+    """Requested lifecycle extent; all still requires current administrator authority."""
+    OWN = "own"
+    ALL = "all"
+
+
+@dataclass(frozen=True, slots=True)
+class ListOwnersRequest:
+    """Ask for lifecycle metadata without allocating a consent or output owner."""
+    scope: OwnerScope = OwnerScope.OWN
+
+    def __post_init__(self):
+        if not isinstance(self.scope, OwnerScope):
+            raise WireError()
+
+    def to_wire(self):
+        return {"scope": self.scope.value}
+
+
+@dataclass(frozen=True, slots=True)
+class ReclaimOwnerRequest:
+    """Select a lifetime to drain; its ID carries no principal or reclaim authority."""
+    owner_id: str
+    scope: OwnerScope = OwnerScope.OWN
+
+    def __post_init__(self):
+        _owner(self.owner_id)
+        if not isinstance(self.scope, OwnerScope):
+            raise WireError()
+
+    def to_wire(self):
+        return {"owner_id": self.owner_id, "scope": self.scope.value}
+
+
 @dataclass(frozen=True, slots=True)
 class RequestAuthority:
     """Unverified request controls; credential_surface is only an audience hint.
@@ -386,14 +428,15 @@ class DecodedRequest:
 
     operation: ConnectionOperation
     authority: RequestAuthority | None = field(repr=False)
-    payload: OpenRequest | InvocationRequest | StatusRequest | None = field(repr=False)
+    payload: OpenRequest | InvocationRequest | StatusRequest | ListOwnersRequest | ReclaimOwnerRequest | None = field(repr=False)
 
 
 def owner_headers(operation, *, owner_id=None, owner_proof=None, recovery_proof=None, payload=None):
     """Validate proof placement before either HTTP or domain work; IDs are selectors."""
     if not isinstance(operation, ConnectionOperation):
         raise WireError()
-    if operation in {ConnectionOperation.RESOURCE, ConnectionOperation.OPEN_OWNER}:
+    if operation in {ConnectionOperation.RESOURCE, ConnectionOperation.OPEN_OWNER,
+                     ConnectionOperation.LIST_OWNERS, ConnectionOperation.RECLAIM_OWNER}:
         if any(value is not None for value in (owner_id, owner_proof, recovery_proof)):
             raise WireError()
         return {}
@@ -436,6 +479,23 @@ def _headers(pairs):
     return values
 
 
+def _content_length(headers):
+    declared = headers.get(b"content-length")
+    if declared is None:
+        return None
+    if not declared.isdigit() or len(declared) > 20:
+        raise WireError()
+    length = int(declared)
+    if length > MAX_ENVELOPE_BYTES:
+        raise WireError("capacity")
+    return length
+
+
+def request_body_length(pairs):
+    """Validate parsed framing before body receive; unknown/chunked length is None."""
+    return _content_length(_headers(pairs))
+
+
 def _ascii(value):
     if not isinstance(value, bytes):
         raise WireError()
@@ -452,14 +512,9 @@ def decode_request(operation, pairs, raw: bytes, *, expected_resource_id: str):
     if len(raw) > MAX_ENVELOPE_BYTES:
         raise WireError("capacity")
     headers = _headers(pairs)
-    if b"content-length" in headers:
-        declared = headers[b"content-length"]
-        if not declared.isdigit() or len(declared) > 20:
-            raise WireError()
-        if int(declared) > MAX_ENVELOPE_BYTES:
-            raise WireError("capacity")
-        if int(declared) != len(raw):
-            raise WireError()
+    declared = _content_length(headers)
+    if declared is not None and declared != len(raw):
+        raise WireError()
     if operation in {ConnectionOperation.RESOURCE, ConnectionOperation.CATALOGUE}:
         if raw:
             raise WireError()
@@ -516,6 +571,15 @@ def decode_request(operation, pairs, raw: bytes, *, expected_resource_id: str):
     elif operation is ConnectionOperation.STATUS:
         _fields(payload, set(), {"sequence", "invocation_id", "recovery_owner_id", "result_session"})
         decoded = StatusRequest(**payload)
+    elif operation in {ConnectionOperation.LIST_OWNERS, ConnectionOperation.RECLAIM_OWNER}:
+        required = {"owner_id"} if operation is ConnectionOperation.RECLAIM_OWNER else set()
+        _fields(payload, required, {"scope"})
+        try:
+            scope = OwnerScope(payload.get("scope", "own"))
+        except (ValueError, TypeError):
+            raise WireError() from None
+        decoded = (ListOwnersRequest(scope) if operation is ConnectionOperation.LIST_OWNERS
+                   else ReclaimOwnerRequest(payload["owner_id"], scope))
     elif operation is ConnectionOperation.CLOSE_OWNER:
         _fields(payload, set())
         decoded = None
@@ -545,7 +609,7 @@ class ProtocolLimits:
     max_principal_application_operations: int = 4
     max_control_operations: int = 8
     max_principal_control_operations: int = 2
-    max_live_owners: int = 128
+    max_live_owners: int = MAX_LIVE_OWNERS
     max_principal_live_owners: int = 16
 
     def __post_init__(self):
@@ -579,6 +643,8 @@ class OpenResponse:
 
     A fresh owner always starts at sequence one; this response never resumes
     persisted consent or a prior process's live sequence allocator.
+    Available storage omits a proof when OPEN supplied an existing holder;
+    the client must correlate that omission with its original request.
     """
 
     owner_id: str
@@ -606,7 +672,8 @@ class OpenResponse:
             if self.holder_state != "unselected" or self.result_session is not None:
                 raise WireError()
         elif self.holder_state == "available":
-            _holder(self.result_session)
+            if self.result_session is not None:
+                _holder(self.result_session)
         elif self.holder_state != "unavailable" or self.result_session is not None:
             raise WireError()
 
@@ -746,7 +813,57 @@ class CloseResponse:
         return {"kind": "owner-close", "owner_id": self.owner_id, "state": self.state}
 
 
-Response = ResourceResponse | OpenResponse | ResultResponse | OperationStateResponse | CloseResponse
+@dataclass(frozen=True, slots=True)
+class OwnerSummary:
+    """Project actual lifecycle counts without credentials, names or business output."""
+    owner_id: str
+    owner_kind: str
+    state: str
+    active_operations: int
+    effectful: bool
+
+    def __post_init__(self):
+        _owner(self.owner_id)
+        if self.owner_kind not in {"cli-job", "mcp-instance"}:
+            raise WireError("protocol")
+        if self.state not in {"open", "draining", "finalising", "cleanup_required"}:
+            raise WireError("protocol")
+        _integer(self.active_operations, minimum=0)
+        if type(self.effectful) is not bool:
+            raise WireError("protocol")
+
+    def to_wire(self):
+        return asdict(self)
+
+    @classmethod
+    def from_wire(cls, value):
+        _fields(value, {"owner_id", "owner_kind", "state", "active_operations", "effectful"})
+        return cls(**value)
+
+
+@dataclass(frozen=True, slots=True)
+class OwnersListResponse:
+    """Bound the whole lifecycle snapshot, including constructors not yet published."""
+    scope: OwnerScope
+    owners: tuple[OwnerSummary, ...]
+    opening_count: int
+
+    def __post_init__(self):
+        if (not isinstance(self.scope, OwnerScope) or not isinstance(self.owners, tuple)
+                or any(not isinstance(owner, OwnerSummary) for owner in self.owners)):
+            raise WireError("protocol")
+        _integer(self.opening_count, minimum=0)
+        if (len(self.owners) + self.opening_count > MAX_LIVE_OWNERS
+                or len({owner.owner_id for owner in self.owners}) != len(self.owners)):
+            raise WireError("protocol")
+
+    def to_wire(self):
+        return {"kind": "owners", "scope": self.scope.value,
+                "owners": [owner.to_wire() for owner in self.owners],
+                "opening_count": self.opening_count}
+
+
+Response = ResourceResponse | OpenResponse | ResultResponse | OperationStateResponse | CloseResponse | OwnersListResponse
 
 
 def _decode_response(operation: ConnectionOperation, raw: bytes) -> Response:
@@ -767,7 +884,15 @@ def _decode_response(operation: ConnectionOperation, raw: bytes) -> Response:
         if kind != "owner":
             raise WireError("protocol")
         return OpenResponse(**{key: item for key, item in value.items() if key != "kind"})
-    if operation is ConnectionOperation.CLOSE_OWNER:
+    if operation is ConnectionOperation.LIST_OWNERS:
+        _fields(value, {"kind", "scope", "owners", "opening_count"})
+        if kind != "owners" or not isinstance(value["owners"], list):
+            raise WireError("protocol")
+        if len(value["owners"]) > MAX_LIVE_OWNERS:
+            raise WireError("protocol")
+        return OwnersListResponse(OwnerScope(value["scope"]),
+            tuple(OwnerSummary.from_wire(owner) for owner in value["owners"]), value["opening_count"])
+    if operation in {ConnectionOperation.CLOSE_OWNER, ConnectionOperation.RECLAIM_OWNER}:
         _fields(value, {"kind", "owner_id", "state"})
         if kind != "owner-close":
             raise WireError("protocol")
@@ -812,6 +937,6 @@ def decode_response(operation: ConnectionOperation, raw: bytes) -> Response:
 def encode_response(response: Response) -> bytes:
     """Encode only a validated response variant within the complete-envelope limit."""
     if not isinstance(response, (ResourceResponse, OpenResponse, ResultResponse,
-                                 OperationStateResponse, CloseResponse)):
+                                 OperationStateResponse, CloseResponse, OwnersListResponse)):
         raise WireError("protocol")
     return encode_object(response.to_wire())
