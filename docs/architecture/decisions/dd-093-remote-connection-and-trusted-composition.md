@@ -67,6 +67,12 @@ before retained work. Keep unpublished allocation rollback distinct from ordinar
 revocation: retain exact cleanup custody and quota on failure, and preserve
 supplied, inherited, winning and used namespaces. MCP OPEN remains unchanged.
 
+Receipt-only control composition may skip output allocation. Its host workflow
+still captures the canonical opening disclosure stamp before lookup and checks
+that stamp after lookup before emitting data; context composition alone does not
+perform that final guard. Rebind only the verified original receipt reader,
+preserving current consent and the current effect writer.
+
 Use a private SQLite auxiliary journal for atomic acceptance, monotonic sequence
 high-water marks and original receipt selectors. Commit the owner binding and
 invocation mapping before allowing dispatch. A retained duplicate never executes

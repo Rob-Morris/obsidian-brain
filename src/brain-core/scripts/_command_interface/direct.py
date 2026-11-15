@@ -293,6 +293,64 @@ class _TrustedContextComposer:
         (kind ``cli-job``) and the MCP server never are.
         """
 
+        context, identity = self._compose_context(command_id=command_id, dry_run=dry_run,
+            invocation_id=invocation_id, operation_id=operation_id,
+            maintenance_invoker=maintenance_invoker)
+        selected_entry = next((entry for entry in self._catalogue.entries
+                               if entry.command_id == command_id), None)
+        navigation = command_id is not None and command_id.startswith("result.")
+        if result_session is None and not navigation and (
+                command_id in RESULT_STORAGE_OPTIONAL_COMMANDS
+                or (selected_entry is not None and not selected_entry.retain_output)):
+            # Diagnostics and non-retained consent controls must survive cache refusal.
+            return context
+        from .result_store import FileResultStore, ResultStoreError, ResultStoreLimits
+        from .result_delivery import ResultDeliverySession, store_delivery_failure
+        store = None
+        try:
+            if result_session == "new" and command_id != "session.start":
+                raise InvalidResultSession("A result session can only be opened by session.start.")
+            job_context = self._context_kind == "cli-job" and self._owner_store is not None
+            if navigation and result_session is None and not job_context:
+                raise InvalidResultSession("Select an existing result session for navigation or cleanup; initialise the job with session.start first.")
+            if job_context:
+                selection = CliJobResultSelection(vault_root=self._root, brain_id=self._brain_id(),
+                    principal=identity.principal, owner_store=self._owner_store)
+                try:
+                    selection.select(result_session, require_existing=navigation)
+                finally:
+                    store = selection.store
+                credential = selection.credential
+                # Ordinary children inherit privately; only an explicit new
+                # selection returns issuance through the existing command path.
+                issued = selection.created and result_session is not None
+            else:
+                store = FileResultStore(self._root, self._brain_id(), identity.principal)
+                issued = result_session is None or result_session == "new"
+                credential = store.issue() if issued else result_session
+            delivery = ResultDeliverySession(store, credential, issued=issued)
+        except ResultStoreError as exc:
+            if exc.code == "invalid_credential":
+                raise InvalidResultSession("Invalid result-session context.") from None
+            if exc.code == "capacity_exceeded":
+                raise store_delivery_failure(exc, store.limits if store is not None else ResultStoreLimits()) from None
+            raise DirectContextError("Private result storage is unavailable.") from None
+        return replace(context, result_delivery=delivery)
+
+    def _compose_context(
+        self,
+        *,
+        command_id: str | None = None,
+        dry_run: bool = False,
+        invocation_id: str | None = None,
+        operation_id: str | None = None,
+        maintenance_invoker: bool = False,
+    ):
+        """Compose canonical invocation authority before selecting output storage.
+
+        Private composition phase shared by ordinary adapters and the remote
+        receipt-only control path. It does not expose a request-level bypass.
+        """
         identity = self._admit_identity(command_id)
         profile = identity.profile
         allowed_tools = identity.allowed_tools
@@ -357,46 +415,7 @@ class _TrustedContextComposer:
             session_mirror=self._session_mirror,
             maintenance=maintenance,
         )
-        selected_entry = next((entry for entry in self._catalogue.entries
-                               if entry.command_id == command_id), None)
-        navigation = command_id is not None and command_id.startswith("result.")
-        if result_session is None and not navigation and (
-                command_id in RESULT_STORAGE_OPTIONAL_COMMANDS
-                or (selected_entry is not None and not selected_entry.retain_output)):
-            # Diagnostics and non-retained consent controls must survive cache refusal.
-            return context
-        from .result_store import FileResultStore, ResultStoreError, ResultStoreLimits
-        from .result_delivery import ResultDeliverySession, store_delivery_failure
-        store = None
-        try:
-            if result_session == "new" and command_id != "session.start":
-                raise InvalidResultSession("A result session can only be opened by session.start.")
-            job_context = self._context_kind == "cli-job" and self._owner_store is not None
-            if navigation and result_session is None and not job_context:
-                raise InvalidResultSession("Select an existing result session for navigation or cleanup; initialise the job with session.start first.")
-            if job_context:
-                selection = CliJobResultSelection(vault_root=self._root, brain_id=self._brain_id(),
-                    principal=identity.principal, owner_store=self._owner_store)
-                try:
-                    selection.select(result_session, require_existing=navigation)
-                finally:
-                    store = selection.store
-                credential = selection.credential
-                # Ordinary children inherit privately; only an explicit new
-                # selection returns issuance through the existing command path.
-                issued = selection.created and result_session is not None
-            else:
-                store = FileResultStore(self._root, self._brain_id(), identity.principal)
-                issued = result_session is None or result_session == "new"
-                credential = store.issue() if issued else result_session
-            delivery = ResultDeliverySession(store, credential, issued=issued)
-        except ResultStoreError as exc:
-            if exc.code == "invalid_credential":
-                raise InvalidResultSession("Invalid result-session context.") from None
-            if exc.code == "capacity_exceeded":
-                raise store_delivery_failure(exc, store.limits if store is not None else ResultStoreLimits()) from None
-            raise DirectContextError("Private result storage is unavailable.") from None
-        return replace(context, result_delivery=delivery)
+        return context, identity
 
     def _brain_id(self) -> str:
         raise DirectContextError("trusted composition requires a fixed Brain identity")
