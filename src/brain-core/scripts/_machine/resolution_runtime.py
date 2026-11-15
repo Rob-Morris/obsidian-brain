@@ -20,6 +20,7 @@ _DEPLOY_FILES: tuple[tuple[str, str], ...] = (
     ("_text_content.py", "_text_content.py"),
     ("_common/_text_encoding.py", "_common/_text_encoding.py"),
     ("_bootstrap/workspace_binding.py", "_bootstrap/workspace_binding.py"),
+    ("_bootstrap/connection_reference.py", "_bootstrap/connection_reference.py"),
     ("_bootstrap/__init__.py", "_bootstrap/__init__.py"),
     ("_bootstrap/file_lock.py", "_bootstrap/file_lock.py"),
     ("_bootstrap/owned_paths.py", "_bootstrap/owned_paths.py"),

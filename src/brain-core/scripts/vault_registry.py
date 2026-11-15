@@ -733,11 +733,76 @@ def require_live(brain_id):
     """
     entries = load_registry_entries()
     entry = entries.get(brain_id)
+    return _live_local_value(entry, entries)
+
+
+def _live_local_value(entry, entries):
     if entry is None or entry.kind != TYPE_LOCAL:
         return None
     if stale_reason(entry) is not None:
         raise StaleRowError(stale_explanation(entry, entries))
     return entry.value
+
+
+def _resolve_installed_location(brain_id):
+    """Private typed-reader seam; existing local lookup/default APIs do not call it."""
+    from _bootstrap.connection_reference import ConnectionReference, ConnectionReferenceError
+
+    entries = load_registry_entries()
+    entry = entries.get(brain_id)
+    if entry is None:
+        return None
+    if entry.kind == TYPE_LOCAL:
+        return Path(_live_local_value(entry, entries))
+    if entry.kind != TYPE_REMOTE:
+        raise StaleRowError("Registered Brain kind is unsupported; explicitly repair its row.")
+    try:
+        return ConnectionReference.from_registry_value(entry.value).require_installed()
+    except ConnectionReferenceError as exc:
+        raise StaleRowError(str(exc)) from None
+
+
+def _plan_connection_registration(entries, reference, brain_id):
+    from _bootstrap.connection_reference import ConnectionReference
+    from _bootstrap.paths import state_home
+
+    if (not isinstance(reference, ConnectionReference)
+            or reference.configuration_root != Path(config_home()).resolve()
+            or reference.private_state_root != state_home().resolve()):
+        raise RegistryConflictError("Connection reference does not select this machine's configured profile and private state directories.")
+    if not is_valid_brain_id(brain_id):
+        raise RegistryConflictError("Remote registration requires an explicit valid Brain alias.")
+    wanted = RegistryEntry(brain_id, TYPE_REMOTE, reference.registry_value)
+    previous = entries.get(brain_id)
+    if previous is not None:
+        if previous == wanted:
+            return RegistryRegistrationResult(brain_id, False)
+        raise RegistryConflictError("Brain alias already selects a different row; explicit repair is required.")
+    if any(entry.kind == TYPE_REMOTE and entry.value == reference.registry_value for entry in entries.values()):
+        raise RegistryConflictError("Installed connection already has a Brain alias; explicit re-keying is required.")
+    entries[brain_id] = wanted
+    return RegistryRegistrationResult(brain_id, True)
+
+
+def _preview_connection_registration(reference, brain_id):
+    """Private import preflight; it writes no profile, registry row or default."""
+    return _plan_connection_registration(load_registry_entries(), reference, brain_id)
+
+
+def _register_connection_action(reference, brain_id, *, dry_run=False):
+    """Private writer for a managed validated import, unexposed by current commands.
+
+    Setup publishes the immutable profile first, then calls this row owner. All
+    conflicts are checked again under the same machine registry lock as local
+    writers. No default or local row is silently changed or adopted.
+    """
+    with _locked():
+        entries = load_registry_entries()
+        result = _plan_connection_registration(entries, reference, brain_id)
+        reference.require_installed()
+        if result.changed and not dry_run:
+            _save_registry_entries(entries)
+        return result
 
 
 def resolve(brain_id):

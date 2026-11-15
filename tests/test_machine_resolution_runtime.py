@@ -42,6 +42,7 @@ def test_resolution_runtime_deploys_stdlib_resolver_and_version_stamp(tmp_path, 
     assert (runtime_root / "_text_content.py").is_file()
     assert (runtime_root / "_common" / "_text_encoding.py").is_file()
     assert (runtime_root / "_bootstrap" / "workspace_binding.py").is_file()
+    assert (runtime_root / "_bootstrap" / "connection_reference.py").is_file()
     assert (runtime_root / "_bootstrap" / "owned_paths.py").is_file()
     assert (runtime_root / "_common" / "_vault.py").is_file()
     assert not (runtime_root / "_common" / "__init__.py").exists()
@@ -65,7 +66,7 @@ def test_resolution_runtime_deploys_stdlib_resolver_and_version_stamp(tmp_path, 
     assert payload["session_resolution"]["code"] == "no_brain"
 
 
-@pytest.mark.parametrize("missing_source", ("_common/_vault.py", "_common/_text_encoding.py", "_text_content.py", "_bootstrap/owned_paths.py"))
+@pytest.mark.parametrize("missing_source", ("_common/_vault.py", "_common/_text_encoding.py", "_text_content.py", "_bootstrap/owned_paths.py", "_bootstrap/connection_reference.py"))
 def test_resolution_runtime_refuses_partial_deploy_when_source_closure_missing(tmp_path, missing_source):
     scripts = tmp_path / "scripts"
     shutil.copytree(SCRIPTS_DIR, scripts)
