@@ -25,6 +25,16 @@ inherit ambient proxy/CA overrides, or replay interrupted mutations. A complete
 profile fingerprint supports explicit trusted import. Private credentials are
 stored separately using the existing private-file owner.
 
+Keep a shared closed wire codec independent of the network and application
+runtimes. Derive per-command request and successful-payload fingerprints from
+canonical domain schemas. Correlate accepted work with its sequence, server
+invocation ID and complete request digest; selector echoes alone are not
+acceptance. Preserve canonical output projections and their adapter flags rather
+than inferring navigation success from an originating envelope's status.
+Credential-surface headers are untrusted audience hints until authenticated.
+Only exact bounded known refusal frames produce fixed actionable diagnostics,
+and they never resolve uncertainty about a previous attempt.
+
 Remote credentials have 32 random secret bytes and a server-issued entry-surface
 ceiling. Private verifier records map them to existing registered Brain operator
 bindings; they do not create another principal or grant model. Require a current

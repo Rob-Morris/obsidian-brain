@@ -10,6 +10,10 @@ import pytest
 from brain_connection import (ConnectionFailure, ConnectionOperation, ConnectionProfile,
                               EndpointConnection, EntrySurface, RemoteCredential)
 from brain_connection import _transport
+from brain_connection._secrets import generate_secret
+
+
+OWNER_ID, OWNER_PROOF = "controlled-owner", generate_secret()
 
 
 class ControlledBody(httpx2.AsyncByteStream):
@@ -47,10 +51,12 @@ def fixture_connection(monkeypatch, response_handler):
     ("non-object", b"[]", {}, "protocol"),
     ("duplicate", b'{"outcome":1,"outcome":2}', {}, "protocol"),
     ("non-finite", b'{"outcome":NaN}', {}, "protocol"),
+    ("utf16", '{"outcome":1}'.encode('utf-16'), {}, "protocol"),
+    ("surrogate", b'{"outcome":"\\ud800"}', {}, "protocol"),
     ("compression", b"ignored", {"content-encoding": "gzip"}, "protocol"),
     ("oversize", b"generated in stream", {}, "capacity"),
     ("deadline", b"{", {}, "transport"),
-], ids=["malformed", "non-object", "duplicate", "non-finite", "compression", "oversize", "deadline"])
+], ids=["malformed", "non-object", "duplicate", "non-finite", "utf16", "surrogate", "compression", "oversize", "deadline"])
 def test_invalid_or_incomplete_response_keeps_uncertainty_closes_stream_and_never_replays(
         monkeypatch, case, body, headers, code):
     requests, streams = [], []
@@ -71,7 +77,8 @@ def test_invalid_or_incomplete_response_keeps_uncertainty_closes_stream_and_neve
     async def run():
         async with EndpointConnection(profile, credential) as connection:
             with pytest.raises(ConnectionFailure) as caught:
-                await connection.request(ConnectionOperation.INVOKE, {"sequence": 1})
+                await connection.request(ConnectionOperation.INVOKE, {"sequence": 1},
+                    owner_id=OWNER_ID, owner_proof=OWNER_PROOF)
             assert caught.value.code == code
             assert caught.value.outcome_unknown
             assert credential.secret not in str(caught.value)
@@ -98,7 +105,8 @@ def test_verification_lock_wait_is_bounded_without_sending_invocation(monkeypatc
             try:
                 with pytest.raises(ConnectionFailure) as caught:
                     # Outer wait is a hang guard, not the behaviour assertion.
-                    await asyncio.wait_for(connection.request(ConnectionOperation.INVOKE, {}), 1)
+                    await asyncio.wait_for(connection.request(ConnectionOperation.INVOKE, {},
+                        owner_id=OWNER_ID, owner_proof=OWNER_PROOF), 1)
                 assert caught.value.code == "transport"
                 assert not caught.value.outcome_unknown
             finally:
@@ -121,8 +129,12 @@ def test_noncanonical_proof_refused_before_service_or_credential_exchange(monkey
 
     async def run():
         async with EndpointConnection(profile, credential) as connection:
+            authority = {"owner_id": OWNER_ID, "owner_proof": OWNER_PROOF, field: proof}
+            payload = {"sequence": 1}
+            if field == "recovery_proof":
+                payload["recovery_owner_id"] = "old-owner"
             with pytest.raises(ConnectionFailure) as caught:
-                await connection.request(ConnectionOperation.STATUS, {}, **{field: proof})
+                await connection.request(ConnectionOperation.STATUS, payload, **authority)
             assert caught.value.code == "invalid_request"
             assert not caught.value.outcome_unknown
             assert proof not in str(caught.value)

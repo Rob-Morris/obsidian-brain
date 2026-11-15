@@ -12,6 +12,7 @@ from brain_connection import (ConnectionFailure, ConnectionOperation,
     ConnectionProfile, EndpointConnection, EntrySurface, RemoteCredential)
 from connection_test_support import TestAuthority, TLSBrainPeer
 
+OWNER_ID = "tls-owner"
 OWNER_PROOF = secrets.token_urlsafe(32)
 RECOVERY_PROOF = secrets.token_urlsafe(32)
 
@@ -30,7 +31,7 @@ def test_scoped_tls_and_fixed_prefix_deliver_only_intended_credentials(tmp_path)
             async with EndpointConnection(profile, credential) as connection:
                 assert await connection.request(ConnectionOperation.OPEN_OWNER, {"surface": "mcp"}) == {"ok": True}
                 assert await connection.request(ConnectionOperation.STATUS, {"invocation_id": "one"},
-                    owner_proof=OWNER_PROOF) == {"ok": True}
+                    owner_id=OWNER_ID, owner_proof=OWNER_PROOF) == {"ok": True}
 
         asyncio.run(run())
         assert [(r.method, r.path) for r in peer.requests] == [
@@ -77,18 +78,18 @@ def test_same_ca_leaf_renewal_works_but_changed_ca_requires_new_profile(tmp_path
             async with EndpointConnection(profile, credential) as old:
                 assert await old.request(ConnectionOperation.OPEN_OWNER, {}) == {"ok": True}
                 peer.replace_certificate(renewed)
-                assert await old.request(ConnectionOperation.CATALOGUE, owner_proof=OWNER_PROOF) == {"ok": True}
+                assert await old.request(ConnectionOperation.CATALOGUE, owner_id=OWNER_ID, owner_proof=OWNER_PROOF) == {"ok": True}
                 before = len(peer.requests)
                 peer.replace_certificate(replaced)
                 with pytest.raises(ConnectionFailure) as caught:
-                    await old.request(ConnectionOperation.CATALOGUE, owner_proof=OWNER_PROOF)
+                    await old.request(ConnectionOperation.CATALOGUE, owner_id=OWNER_ID, owner_proof=OWNER_PROOF)
                 assert caught.value.code == "tls"
                 assert len(peer.requests) == before
                 new_profile = ConnectionProfile.from_json(peer.profile_json(replacement_ca))
                 async with EndpointConnection(new_profile, credential) as repaired:
                     assert await repaired.request(ConnectionOperation.OPEN_OWNER, {}) == {"ok": True}
                 with pytest.raises(ConnectionFailure) as caught:
-                    await old.request(ConnectionOperation.CATALOGUE, owner_proof=OWNER_PROOF)
+                    await old.request(ConnectionOperation.CATALOGUE, owner_id=OWNER_ID, owner_proof=OWNER_PROOF)
                 assert caught.value.code == "tls"
 
         asyncio.run(run())
@@ -110,7 +111,7 @@ def test_two_connections_isolate_trust_and_headers_without_global_tls_change(tmp
                     with pytest.raises(ConnectionFailure) as caught:
                         await wrong.request(ConnectionOperation.RESOURCE)
                     assert caught.value.code == "tls"
-                assert await second.request(ConnectionOperation.CATALOGUE, owner_proof=OWNER_PROOF) == {"ok": True}
+                assert await second.request(ConnectionOperation.CATALOGUE, owner_id=OWNER_ID, owner_proof=OWNER_PROOF) == {"ok": True}
 
         asyncio.run(run())
         assert all(not r.has_private_headers or r.carries(key_a) for r in a.requests)
@@ -138,7 +139,7 @@ def test_ambient_proxy_and_ca_environment_cannot_broaden_scoped_trust(tmp_path, 
                 assert await connection.request(ConnectionOperation.OPEN_OWNER, {}) == {"ok": True}
                 peer.replace_certificate(foreign.issue(tmp_path / "foreign"))
                 with pytest.raises(ConnectionFailure) as caught:
-                    await connection.request(ConnectionOperation.CATALOGUE, owner_proof=OWNER_PROOF)
+                    await connection.request(ConnectionOperation.CATALOGUE, owner_id=OWNER_ID, owner_proof=OWNER_PROOF)
                 assert caught.value.code == "tls"
 
         asyncio.run(run())
@@ -235,11 +236,12 @@ def test_lost_invocation_response_is_unknown_and_not_replayed(tmp_path):
             async with EndpointConnection(profile, credential_for(peer)) as connection:
                 with pytest.raises(ConnectionFailure) as caught:
                     await connection.request(ConnectionOperation.INVOKE,
-                        {"command_id": "document.write-body", "sequence": 1}, owner_proof=OWNER_PROOF)
+                        {"command_id": "document.write-body", "sequence": 1}, owner_id=OWNER_ID, owner_proof=OWNER_PROOF)
                 assert caught.value.code == "transport"
                 assert caught.value.outcome_unknown
                 assert await connection.request(ConnectionOperation.STATUS,
-                    {"sequence": 1}, recovery_proof=RECOVERY_PROOF) == {"ok": True}
+                    {"sequence": 1, "recovery_owner_id": "old-tls-owner"},
+                    owner_id=OWNER_ID, owner_proof=OWNER_PROOF, recovery_proof=RECOVERY_PROOF) == {"ok": True}
 
         asyncio.run(run())
         assert sum(r.path == "/v1/invocations" for r in peer.requests) == 1
@@ -280,7 +282,8 @@ def test_invalid_request_refused_before_any_network_io(tmp_path, operation, payl
         async def run():
             async with EndpointConnection(profile, credential_for(peer)) as connection:
                 with pytest.raises(ConnectionFailure) as caught:
-                    await connection.request(operation, payload, owner_proof=proof)
+                    await connection.request(operation, payload,
+                        **({"owner_id": OWNER_ID, "owner_proof": proof} if proof is not None else {}))
                 assert caught.value.code == code
                 assert not caught.value.outcome_unknown
 
