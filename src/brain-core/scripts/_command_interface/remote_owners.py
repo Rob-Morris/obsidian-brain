@@ -21,6 +21,8 @@ from _bootstrap.consent_owner import ConsentOwner, validate_private_parent
 from _bootstrap.consent_state import StoreClosedError
 from brain_connection._secrets import generate_secret, secret_digest
 from _command_interface.remote import RemoteContextComposer
+from _command_interface.direct import CliJobResultSelection, InvalidResultSession
+from _command_interface.result_store import ResultStoreError
 from _command_interface.remote_authorisation import (
     RemoteAuthorisationResolver, RemoteAuthorityError, RemoteOwnerAuthority,
 )
@@ -65,6 +67,8 @@ class OpenedOwner:
     owner_id: str
     live_proof: str = field(repr=False)
     recovery_proof: str = field(repr=False)
+    result_session_credential: str | None = field(default=None, repr=False)
+    result_session_unavailable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +114,7 @@ class _Owner:
 class _UnpublishedCleanup:
     owner: ConsentOwner
     principal: str
+    result_selection: CliJobResultSelection | None = None
 
 
 class RemoteOwners:
@@ -135,8 +140,11 @@ class RemoteOwners:
         self._opening = 0
         self._principal_opening = {}
 
-    def open(self, *, bearer: str, surface: EntrySurface) -> OpenedOwner:
+    def open(self, *, bearer: str, surface: EntrySurface,
+             result_session: str | None = None) -> OpenedOwner:
         authenticated = self._resolver.authenticate(bearer, surface=surface)
+        if result_session is not None and (surface is not EntrySurface.CLI or result_session == "new"):
+            raise InvalidResultSession("CLI OPEN accepts an existing holder credential or no selector.")
         principal = authenticated.resolved.principal
         # Pending construction and unpublished cleanup failures both consume
         # capacity, so failed cleanup cannot quietly reopen allocation capacity.
@@ -150,7 +158,8 @@ class RemoteOwners:
                 raise OwnerLifecycleError("capacity")
             self._opening += 1
             self._principal_opening[principal] = pending + 1
-        owner = composer = None
+        owner = composer = selection = None
+        result_unavailable = False
         published = False
         try:
             owner = ConsentOwner(self._root, private_parent=self._private_parent,
@@ -163,6 +172,20 @@ class RemoteOwners:
             # Retain the composer for this logical owner. Its snapshot history
             # belongs to canonical discovery cursors, not an HTTP connection.
             composer = RemoteContextComposer(authority=authority)
+            if surface is EntrySurface.CLI:
+                selection = CliJobResultSelection(vault_root=self._root, brain_id=self._resource,
+                    principal=principal, owner_store=composer.owner_store)
+                try:
+                    selection.select(result_session)
+                except ResultStoreError as error:
+                    # Only proven new-allocation capacity/busy refusals may
+                    # leave an owner available for storage-optional diagnostics.
+                    # Never mask unsafe paths, corrupt state, arbitrary errors,
+                    # invalid supplied proof or an allocation already created.
+                    if (result_session is not None or selection.cleanup_required
+                            or error.code not in {"capacity_exceeded", "storage_busy"}):
+                        raise
+                    result_unavailable = True
             live, recovery = generate_secret(), generate_secret()
             entry = _Owner(authority, composer, current.credential, principal,
                            _proof_digest(live), _proof_digest(recovery))
@@ -172,10 +195,17 @@ class RemoteOwners:
                 self._owners[authority.context_id] = entry
                 self._principal_counts[principal] = self._principal_counts.get(principal, 0) + 1
                 published = True
-            return OpenedOwner(authority.context_id, live, recovery)
+            credential = selection.credential if selection is not None and selection.created else None
+            return OpenedOwner(authority.context_id, live, recovery, credential, result_unavailable)
         finally:
             try:
                 if owner is not None and not published:
+                    rollback_failed = False
+                    if selection is not None:
+                        try:
+                            selection.discard_unpublished()
+                        except Exception:
+                            rollback_failed = True
                     if composer is not None:
                         try:
                             composer.close()
@@ -186,8 +216,11 @@ class RemoteOwners:
                     except Exception:
                         # ConsentOwner may already have ended state/channels;
                         # its failed pin cleanup is not retryable by close().
+                        rollback_failed = True
+                    if rollback_failed:
                         with self._lock:
-                            self._cleanup[owner.identity.context_id] = _UnpublishedCleanup(owner, principal)
+                            self._cleanup[owner.identity.context_id] = _UnpublishedCleanup(
+                                owner, principal, selection if selection is not None and selection.cleanup_required else None)
             finally:
                 with self._lock:
                     self._opening -= 1

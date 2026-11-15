@@ -60,6 +60,13 @@ and pins. Failed cleanup remains explicit and consumes capacity. Private owner
 directories live under the host's validated generation directory outside the
 Brain; local owners keep their existing temporary-directory default.
 
+Establish the CLI holder during owner OPEN through the same canonical job
+selection, so an allowed ordinary command does not require bootstrap/discovery
+permission. Return a newly issued holder once and require client persistence
+before retained work. Keep unpublished allocation rollback distinct from ordinary
+revocation: retain exact cleanup custody and quota on failure, and preserve
+supplied, inherited, winning and used namespaces. MCP OPEN remains unchanged.
+
 Use a private SQLite auxiliary journal for atomic acceptance, monotonic sequence
 high-water marks and original receipt selectors. Commit the owner binding and
 invocation mapping before allowing dispatch. A retained duplicate never executes

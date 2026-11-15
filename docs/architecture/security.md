@@ -287,6 +287,23 @@ terminal; an unrelated wrong bearer cannot revoke it. Global owner bookkeeping
 does not hold its lock during credential/configuration I/O. Close drains real
 reservations, and incomplete private-pin cleanup remains explicit and bounded.
 
+CLI owner OPEN selects its holder through the canonical CLI-job selection path,
+without invoking `session.start` or discovery or granting extra permissions.
+A new holder is returned once; an existing supplied holder is authenticated and
+not re-exported. The client must persist that private state before retained work.
+MCP owner OPEN keeps ordinary explicit result-session behaviour. Only a proven
+new-allocation capacity/busy refusal may leave an owner available for
+storage-optional diagnostics; invalid supplied holders and unsafe or corrupt
+storage fail closed.
+
+Result issuance keeps custody of its own unpublished allocation across directory
+creation and accounting finalisation. Setup rollback accepts no caller path or
+namespace selector and refuses a namespace with source tickets. Supplied,
+inherited and concurrent-winning namespaces are preserved. Failed cleanup keeps
+its exact private endpoints and lifecycle quota; charged orphan bytes do not
+count as completed cleanup. Ordinary explicit result revocation retains its
+existing contract.
+
 An auxiliary private SQLite journal records accepted invocation selectors and
 sequence high-water marks atomically before dispatch. It stores no request or
 result bodies and grants no permission. Recovery proof selects only the original
