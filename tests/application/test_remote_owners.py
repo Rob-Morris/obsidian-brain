@@ -512,3 +512,155 @@ def test_external_owner_state_closure_is_not_reported_as_verified_cleanup(hosted
     assert entry.authority.owner.private_directory.exists()
     assert hosted.close(opened).state == "cleanup_required"
     assert not hosted.manager.wait_drained(0)
+
+
+def test_busy_retained_duplicate_can_borrow_only_metadata(hosted):
+    from _command_interface.remote_owners import OwnerBorrow
+    opened = hosted.open()
+    directory = hosted.tmp / "borrow-journal"
+    private_files.create_dir(directory)
+    journal = RemoteOperationJournal(directory, hosted.resource, hosted.generation)
+    command = "document.write-body"
+    version = next(entry.command_version for entry in hosted.resolver._catalogue.entries if entry.command_id == command)
+    digest = content_digest(canonical_json({"fixture": "first effect"}))
+    try:
+        with hosted.reserve(opened, command) as actual:
+            original = JournalOwner(actual.receipt_ownership, actual.service_generation, actual.recovery_digest)
+            accepted = journal.accept(original, 1, command, version, digest)
+            with pytest.raises(OwnerLifecycleError) as caught:
+                with hosted.reserve(opened, command):
+                    pytest.fail("second effectful admission entered")
+            assert caught.value.code == "busy"
+            before = (directory / "journal.sqlite3").read_bytes()
+            with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+                    bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP,
+                    command_id=command) as borrowed:
+                assert isinstance(borrowed, OwnerBorrow) and not hasattr(borrowed, "composer")
+                assert borrowed.receipt_ownership == actual.receipt_ownership
+                entry = hosted.manager._owners[opened.owner_id]
+                assert entry.active == 2 and entry.effectful
+                selected = JournalOwner(borrowed.receipt_ownership, borrowed.service_generation, borrowed.recovery_digest)
+                assert journal.lookup(selected, 1, command, version, digest) == accepted.record
+                assert journal.lookup(selected, 2, command, version, digest) is None
+                # Outcome disclosure requires its own current fixed STATUS
+                # reservation; metadata borrowing provides no composer bypass.
+                with hosted.reserve(opened, "invocation.read") as status:
+                    assert status.receipt_ownership == actual.receipt_ownership
+            assert entry.active == 1 and entry.effectful
+            assert (directory / "journal.sqlite3").read_bytes() == before
+    finally:
+        journal.close()
+
+
+def test_borrow_does_not_claim_effectful_slot_or_construct_another_owner(hosted):
+    opened = hosted.open()
+    entry = hosted.manager._owners[opened.owner_id]
+    directory = entry.authority.owner.private_directory
+    with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+            bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP,
+            command_id="document.write-body"):
+        assert entry.active == 1 and not entry.effectful
+        with hosted.reserve(opened, "document.write-body"):
+            assert entry.active == 2 and entry.effectful
+        assert entry.active == 1 and not entry.effectful
+        assert len(hosted.manager._owners) == 1
+        assert entry.authority.owner.private_directory == directory
+    assert entry.active == 0 and not entry.effectful
+
+
+def test_close_drains_existing_borrow_and_refuses_new_borrows(hosted):
+    opened = hosted.open()
+    entry = hosted.manager._owners[opened.owner_id]
+    assert hosted.manager.is_accepting(opened.owner_id)
+    with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+            bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP,
+            command_id="document.write-body"):
+        assert hosted.close(opened).state == "draining"
+        assert not hosted.manager.is_accepting(opened.owner_id)
+        assert entry.authority.owner.store.snapshot(()) is not None
+        with pytest.raises(OwnerLifecycleError) as caught:
+            with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+                    bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP,
+                    command_id="document.write-body"):
+                pytest.fail("closing owner admitted a new metadata borrow")
+        assert caught.value.code == "closing"
+        assert entry.active == 1
+    assert not hosted.manager.is_accepting(opened.owner_id)
+    assert opened.owner_id not in hosted.manager._owners
+    with pytest.raises(StoreClosedError):
+        entry.authority.owner.store.snapshot(())
+
+
+def test_borrow_uses_current_credential_scope_and_actual_command_permissions(hosted):
+    opened = hosted.open()
+    entry = hosted.manager._owners[opened.owner_id]
+    with pytest.raises(RemoteAuthorityError) as caught:
+        with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+                bearer=hosted.credentials["two"].bearer, surface=EntrySurface.MCP,
+                command_id="document.write-body"):
+            pytest.fail("foreign credential borrowed another owner's metadata")
+    assert caught.value.reason == "authentication"
+    with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+            bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP,
+            command_id="document.write-body"):
+        pass  # A wrong presenter cannot revoke this owner's valid authority.
+    with pytest.raises(RemoteAuthorityError) as caught:
+        with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+                bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP,
+                command_id="maintenance.list"):
+            pytest.fail("MCP borrow reached a CLI-only command")
+    assert caught.value.reason == "unsupported_remote"
+    changed = deepcopy(hosted.raw)
+    changed["vault"]["profiles"]["remote-full"]["allow"].remove("document.write-body")
+    hosted.path.write_text(dump_mapping_text(changed))
+    with pytest.raises(RemoteAuthorityError) as caught:
+        with hosted.manager.borrow(owner_id=opened.owner_id, live_proof=opened.live_proof,
+                bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP,
+                command_id="document.write-body"):
+            pytest.fail("borrow ignored current command permission")
+    assert caught.value.reason == "permission"
+    assert entry.active == 0 and not entry.effectful
+    # Lifecycle observation is deliberately not a current permission grant.
+    assert hosted.manager.is_accepting(opened.owner_id)
+
+
+def test_is_accepting_is_only_manager_metadata_without_policy_io(hosted, monkeypatch):
+    opened = hosted.open()
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("metadata observation performed authentication/configuration I/O")
+    with monkeypatch.context() as patch:
+        patch.setattr(hosted.manager, "_current_entry_authority", forbidden)
+        patch.setattr(hosted.manager, "_check_presented_credential", forbidden)
+        patch.setattr(hosted.resolver, "resolve", forbidden)
+        assert hosted.manager.is_accepting(opened.owner_id)
+        assert not hosted.manager.is_accepting("absent-owner")
+        hosted.manager.stop()
+        assert not hosted.manager.is_accepting(opened.owner_id)
+
+
+def test_late_first_journal_row_is_closed_after_preclose_reservation_releases(hosted):
+    opened = hosted.open()
+    directory = hosted.tmp / "late-first-row"
+    private_files.create_dir(directory)
+    journal = RemoteOperationJournal(directory, hosted.resource, hosted.generation)
+    command, digest = "document.write-body", content_digest("late first invocation")
+    version = next(entry.command_version for entry in hosted.resolver._catalogue.entries if entry.command_id == command)
+    try:
+        with hosted.reserve(opened, command) as admitted:
+            selected = JournalOwner(admitted.receipt_ownership, admitted.service_generation, admitted.recovery_digest)
+            assert hosted.close(opened).state == "draining"
+            journal.close_owner(opened.owner_id)  # No row exists yet.
+            accepted = journal.accept(selected, 1, command, version, digest)
+            assert accepted.dispatch
+        # This is host finalisation, not a callback held under the manager lock.
+        if not hosted.manager.is_accepting(opened.owner_id):
+            journal.close_owner(opened.owner_id)
+        from _command_interface.remote_journal import JournalError
+        with pytest.raises(JournalError) as caught:
+            journal.lookup(selected, 1, command, version, digest)
+        assert caught.value.code == "closed"
+        recovered = journal.recover(opened.owner_id, opened.recovery_proof,
+                                    admitted.receipt_ownership.principal, sequence=1)
+        assert recovered == accepted.record
+    finally:
+        journal.close()
