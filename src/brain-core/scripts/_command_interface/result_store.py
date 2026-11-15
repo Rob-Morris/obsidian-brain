@@ -20,6 +20,7 @@ from threading import RLock
 
 from _common._file_lock import MutationLockError, exclusive_file_lock
 from _bootstrap.private_files import protect_dir
+from _bootstrap.result_metadata import MAX_RETAINED_INVOCATION_BYTES
 from .result_accounting import COUNTER, COUNTER_TEMP, FileResultAccounting, ResultAccountingError
 
 RESULT_DIRECTORY = Path('.brain/local/results')
@@ -339,7 +340,8 @@ class FileResultStore:
         Return the ticket unchanged to publish; late completions cannot replace
         a newer admission, and unrelated command slots remain independent.
         """
-        if not all(_bounded_text(v) for v in (command_id, invocation_id)):
+        if (not _bounded_text(command_id)
+                or not _bounded_text(invocation_id, limit=MAX_RETAINED_INVOCATION_BYTES)):
             raise ResultStoreError('invalid_input', 'Bounded command and invocation IDs are required.')
         with self._locked():
             owner = self._owner(owner_id)
@@ -355,6 +357,29 @@ class FileResultStore:
             if previous:
                 self._remove(owner / previous['result_id'])
             return ticket
+
+    def result_id_for_invocation(self, owner_id: str, invocation_id: str) -> str:
+        """Resolve one exact published invocation in this authenticated namespace.
+
+        Read only the existing bounded slot metadata, never bodies or another
+        owner's namespace. A replaced slot cannot resolve an older invocation;
+        pending, absent and ambiguous identities never fall back to latest.
+        Ordinary result reads recheck the returned ID against current slots.
+        """
+        if not _bounded_text(invocation_id, limit=MAX_RETAINED_INVOCATION_BYTES):
+            raise ResultStoreError('invalid_input', 'A bounded invocation ID is required.')
+        with self._locked():
+            owner = self._owner(owner_id)
+            slots = self._slots(owner).get('slots')
+            if not isinstance(slots, dict) or any(not isinstance(slot, dict) for slot in slots.values()):
+                raise ResultStoreError('unavailable', 'Retained output is unavailable.')
+            matches = [slot for slot in slots.values() if slot.get('invocation_id') == invocation_id]
+            if len(matches) != 1 or matches[0].get('state') != 'published':
+                raise ResultStoreError('unavailable', 'Retained output is pending or unavailable.')
+            result_id = matches[0].get('result_id')
+            if not isinstance(result_id, str):
+                raise ResultStoreError('unavailable', 'Retained output is unavailable.')
+            return _identifier(result_id)
 
     def _remove(self, path):
         self._accounting.remove(path)

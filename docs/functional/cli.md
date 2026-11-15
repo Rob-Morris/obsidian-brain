@@ -79,6 +79,12 @@ their private result context through the owner channel. Conflicting explicit
 credentials are refused. Launcher-owned machine commands do not accept this
 flag; it selects selected-Brain application output, not machine policy.
 
+When an originating invocation ID is already known but its response was lost,
+`brain result read --result-session-file <private-file> --request-json '{"invocation_id":"<originating-invocation-id>"}'` selects its retained output.
+Pass exactly one result ID or invocation ID. Keep the same private holder file;
+invocation IDs do not recover a lost credential or make unavailable output safe
+to regenerate. Successful recovery returns the concrete `delivery.result_id`.
+
 `result.read`, `result.search` and `result.clear` require an existing private
 credential file or a managed job's already selected owner-channel namespace.
 They never create a new namespace when selection is omitted. Initialise a job's

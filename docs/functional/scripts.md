@@ -273,6 +273,13 @@ Trusted integrations can implement the `ResultDeliveryPort` contract exported by
 execution authority. The transport-neutral kernel and typed domain schemas
 remain independent of the concrete file store.
 
+`ResultReadRequest` v3 accepts exactly one `result_id` or keyword-only
+`invocation_id`, with the same authenticated result session. Existing positional
+result-ID navigation parameters retain their order. Invocation selection resolves
+only that namespace's current published slot, then uses ordinary navigation and
+source-disclosure checks. A custom port may refuse unsupported invocation
+selection with `DeliveryFailure`; unresolved navigation has no concrete result ID.
+
 Custom ports may raise `brain_application.results.DeliveryFailure(reason, message)`
 from `begin` or `finish` for known delivery failures. Reasons must be stable and
 messages bounded and content-safe: never include credentials, private paths or

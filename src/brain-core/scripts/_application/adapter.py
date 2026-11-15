@@ -175,7 +175,8 @@ class ApplicationAdapter:
             failure = result.failure
             envelope = unavailable_delivery_envelope(canonical_result_envelope(result),
                 failure.message, reason=failure.reason)
-            envelope["delivery"]["result_id"] = result.result_id
+            if result.result_id is not None:
+                envelope["delivery"]["result_id"] = result.result_id
             if failure.capacity_limits is not None:
                 envelope["delivery"]["capacity_limits"] = failure.capacity_limits
         elif command_id == "result.read" and isinstance(result, Ok):

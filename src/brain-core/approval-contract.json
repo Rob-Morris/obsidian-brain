@@ -771,7 +771,7 @@
     },
     {
       "command_id": "result.read",
-      "version": 2,
+      "version": 3,
       "owner": "application",
       "classification": "observation",
       "mcp": "result_read",
@@ -1349,5 +1349,5 @@
       "authority": "reader"
     }
   ],
-  "fingerprint": "sha256:2e7e118066ffbfb3aecf081571a9323f3839a278357abbe544c6f625fd13e493"
+  "fingerprint": "sha256:826f9560bcd64aa243b411fd3f25000e2402a0a388a65c561434bdabe25aed41"
 }
