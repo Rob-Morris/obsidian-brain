@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 import logging
 from threading import Condition, Event, Lock, RLock
+from time import monotonic
 from uuid import uuid4
 
 from brain_connection import EntrySurface
@@ -33,6 +34,8 @@ from _command_interface.result_store import ResultStoreError
 
 
 _LOG = logging.getLogger(__name__)
+_JOURNAL_PRUNE_SECONDS = 60.0
+_JOURNAL_PRUNE_BATCH = 256
 _NORMAL = frozenset({ConnectionOperation.OPEN_OWNER, ConnectionOperation.CATALOGUE, ConnectionOperation.INVOKE})
 _CONTROL = frozenset({ConnectionOperation.STATUS, ConnectionOperation.CLOSE_OWNER,
                      ConnectionOperation.LIST_OWNERS, ConnectionOperation.RECLAIM_OWNER})
@@ -153,10 +156,18 @@ class RemoteService:
         self._used = {"normal": 0, "control": 0}
         self._principal_used = {}
         self._stopping = False
+        self._journal_prune_after = 0.0
+        self._journal_prune_running = False
 
     def resource(self) -> WireReply:
         """Static public protocol/resource/limits only; no filesystem or policy I/O."""
         return self._resource_reply
+
+    @property
+    def is_stopping(self) -> bool:
+        """Report canonical admission state for a late native network connection."""
+        with self._lock:
+            return self._stopping
 
     def submit(self, request: DecodedRequest) -> ServiceCall:
         """Bound admission before submission; credentials and filesystem I/O run on workers."""
@@ -361,6 +372,23 @@ class RemoteService:
                 projection = self._adapter.invoke(context, "command.list", {})
                 return self._result_reply("command.list", self._entries["command.list"].command_version, projection)
 
+    def _prune_journal_if_due(self):
+        # The admitted INVOKE worker owns this step until actual return. Claim
+        # only scheduling metadata under the service mutex, never database or
+        # policy work. A slow pass cannot overlap another scheduled pass.
+        with self._lock:
+            now = monotonic()
+            if self._journal_prune_running or now < self._journal_prune_after:
+                return
+            self._journal_prune_running = True
+            self._journal_prune_after = now + _JOURNAL_PRUNE_SECONDS
+        try:
+            self._journal.prune_live(self._owners.retained_owner_ids,
+                                     max_items=_JOURNAL_PRUNE_BATCH)
+        finally:
+            with self._lock:
+                self._journal_prune_running = False
+
     def _invoke(self, call, request, verified):
         payload, authority = request.payload, request.authority
         if not isinstance(payload, InvocationRequest):
@@ -389,6 +417,8 @@ class RemoteService:
                     self._remember_acceptance(call, Acceptance(record, False))
                 return self._operation_reply(record, "pending" if self._is_pending(record) else "unknown")
             self._require_contract(payload, verified)
+            self._check_cancelled(call)
+            self._prune_journal_if_due()
             self._check_cancelled(call)
             selected = JournalOwner(reservation.receipt_ownership, reservation.service_generation,
                                     reservation.recovery_digest)
@@ -524,6 +554,13 @@ class RemoteService:
             raise ValueError("Worker drain wait must be between zero and 60 seconds.")
         with self._changed:
             return self._changed.wait_for(lambda: all(call._worker_done for call in self._calls), timeout)
+
+    def wait_drained(self, timeout: float) -> bool:
+        """Host wait for both real workers and attached response ownership to end."""
+        if type(timeout) not in (int, float) or not 0 <= timeout <= 60:
+            raise ValueError("Service drain wait must be between zero and 60 seconds.")
+        with self._changed:
+            return self._changed.wait_for(lambda: not self._calls, timeout)
 
     def shutdown_executors(self):
         """Join only after real workers finish; host separately drains native idle owners."""

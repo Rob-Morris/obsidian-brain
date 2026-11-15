@@ -862,3 +862,17 @@ def test_trusted_owner_instance_limits_are_actual_and_reportable(hosted):
 def test_trusted_owner_limits_refuse_invalid_or_above_foundation_configuration(hosted, limits):
     with pytest.raises(ValueError, match="owner limits"):
         RemoteOwners(resolver=hosted.resolver, private_parent=hosted.parent, **limits)
+
+
+
+
+def test_retained_owner_metadata_keeps_closing_lifetime_until_real_reservation_releases(hosted, monkeypatch):
+    opened = hosted.open()
+    with hosted.reserve(opened, "vault.read-config"):
+        assert hosted.close(opened).state == "draining"
+        entry = hosted.manager._owners[opened.owner_id]
+        with monkeypatch.context() as patch:
+            patch.setattr(entry.authority, "current", lambda: pytest.fail("metadata read policy I/O"))
+            retained = hosted.manager.retained_owner_ids()
+            assert isinstance(retained, frozenset) and opened.owner_id in retained
+    assert opened.owner_id not in hosted.manager.retained_owner_ids()

@@ -112,6 +112,16 @@ receive bounds. Ownerless CLI lifecycle controls reuse current principal and
 registered-administrator rules, so exhausted owner capacity needs no temporary
 approval owner or target credential to reclaim safely.
 
+Keep generated certificate pairs immutable and validate them against the pinned
+public profile. Ordinary host startup never needs the CA signer. Bind service
+state to the canonical Brain path/inode and retain the process lock until native
+connections, receivers, real workers and native owners finish. A graceful network
+timeout is not that proof: close late protocols and await actual native closure,
+including pre-TLS transports. Preserve unmarked or unknown generations for
+explicit reconciliation. Cleanup of expired journal metadata runs as bounded
+already-admitted INVOKE work with a transaction-fenced owner snapshot; controls
+do not acquire a background maintenance obligation.
+
 ## Alternatives
 
 Using local keyless composition remotely would inherit privileges that were

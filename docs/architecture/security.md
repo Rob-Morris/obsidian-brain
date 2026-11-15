@@ -402,9 +402,37 @@ Failed cleanup remains charged. Inventory discloses bounded lifecycle metadata
 only, and current authority is rechecked after the snapshot. These controls
 allocate no temporary consent owner and expose no arbitrary command bypass.
 
+Generated certificates use a private per-service Ed25519 CA and separate leaf
+key, with only operator-confirmed DNS/IP SANs. Authority and leaf generations are
+create-once; renewal stages a new pair under the pinned CA and leaves the old
+pair unchanged. Ordinary loading validates constraints, keys, names and expiry
+without reading the CA signer. Health derives renewal/replacement dates from
+immutable certificates. Selecting a staged generation remains a controlled
+host/setup operation, requiring fresh consent after a full restart.
+
+The private host binds configuration to the Brain's canonical path and filesystem
+identity and holds an exclusive process lock through real network, worker,
+receiver and native owner drain. Its scoped TLS context requires TLS 1.2+, and
+Host/Origin must match the configured HTTPS authority before body or domain
+admission. Shutdown closes late protocols and awaits native listener closure
+even when Uvicorn's graceful wait expires; pending TLS handshakes cannot outlive
+claimed cleanup. Hosting requires Python 3.12.1+ for those native wait semantics.
+Idle-owner cleanup makes progress without artificial inter-owner waits. Unknown
+or undrained generation state is preserved and startup refuses it; this is a
+safe refusal, not an implemented crash-repair workflow.
+
+After current owner, command and contract admission, INVOKE may perform one
+bounded expired-journal cleanup per minute, at most 256 items. Its actual worker
+owns this maintenance through shutdown. The retained-owner snapshot is taken
+inside the SQLite write fence, preserving live/closing high-water state even
+against another journal instance. No owner mutex spans SQLite I/O. Controls do
+not initiate cleanup; failures stop that request before acceptance/effects.
+Expired backlog can temporarily consume capacity, and unexpired recovery
+evidence is never evicted to make a new invocation succeed.
+
 These are private integrated foundations, not enabled remote selection or a
-deployed managed service. Secure host lifecycle, client selection and durable
-client recovery, setup and native Ubuntu acceptance remain pending. See
+deployed managed service. Public host/setup and crash-repair workflows, installed
+CLI/MCP selection, certificate activation and native Ubuntu acceptance remain pending. See
 [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
 
 ---

@@ -206,7 +206,9 @@ remote wrappers share trusted application composition, including providers,
 consent, owned receipts and result sessions. Remote composition requires a
 retained verified service authority; it cannot inherit local default identity
 or select caller-local maintenance/workspace ports. These internal foundations
-do not yet enable remote CLI selection or a hosted service. See
+include an integrated generated-CA private host and common client, with real TLS,
+recovery and shutdown tests. Public CLI/MCP remote selection, managed setup and
+native Ubuntu certification remain separate unfinished gates. See
 [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
 
 The Brain CLI is a small platform bootloader plus a versioned distribution. A fresh install writes a matching Brain Core, catalogue, launcher, CLI, proxy and installer set.
