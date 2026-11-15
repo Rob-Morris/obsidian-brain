@@ -270,6 +270,22 @@ ownership/mode/no-follow checks. Scoped CA contexts and system trust ignore
 ambient CA/proxy overrides, reject redirects and never replay an interrupted
 invocation. A detected service-identity mismatch invalidates that connection.
 
+The shared protocol codec accepts bounded, unambiguous UTF-8 JSON and closed
+control frames. Authenticated routes carry a credential-surface audience hint;
+only credential verification establishes the surface used for admission. Live
+routes require the owner selector and proof together. Recovery STATUS also
+requires its separate original-owner selector and recovery proof. No request
+field supplies a principal or profile.
+
+Acceptance is a complete sequence, server invocation ID and request-digest tuple.
+The digest binds the actual command contract, arguments, dry run and invocation
+transport controls. An unknown response echoing a lookup selector establishes no
+acceptance. Result frames preserve the canonical application projection, its
+actual adapter flags and concise text, including withheld output after disclosure
+ends. A successful navigation command can carry an originating error envelope.
+Known pre-dispatch refusals use closed codes and fixed local diagnostics; a
+refusal now cannot settle an earlier lost invocation response or permit replay.
+
 Private hosted composition requires a verified registered identity and explicit
 current profile even for reads. A server-issued MCP/CLI ceiling, canonical
 projection, supported locality and current Brain permissions jointly constrain

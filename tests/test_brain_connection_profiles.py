@@ -73,6 +73,22 @@ def test_duplicate_fields_invalid_json_and_oversize_are_refused():
             ConnectionProfile.from_json(data)
 
 
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-32", "utf-32-be"])
+def test_profile_bytes_require_utf8_even_when_json_can_autodetect_another_encoding(encoding):
+    with pytest.raises(ProfileError):
+        ConnectionProfile.from_json(json.dumps(public_profile()).encode(encoding))
+
+
+def test_non_utf8_profile_string_uses_the_profile_error_boundary():
+    with pytest.raises(ProfileError):
+        ConnectionProfile.from_json('\ud800')
+
+
+def test_profile_byte_limit_precedes_text_decoding():
+    with pytest.raises(ProfileError, match="exceeds"):
+        ConnectionProfile.from_json(b'\xff' * 32769)
+
+
 def test_generated_ca_fingerprint_must_match_valid_ca_and_export_contains_no_secret(tmp_path):
     ca = TestAuthority.create()
     profile = ConnectionProfile.from_json(json.dumps(public_profile(method="generated-ca", trust={

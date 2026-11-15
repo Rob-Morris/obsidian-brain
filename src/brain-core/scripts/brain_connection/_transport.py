@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from enum import StrEnum
 import json
 import os
 import ssl
@@ -13,29 +12,22 @@ import httpx2
 from httpx2 import AsyncClient, AsyncHTTPTransport
 
 from ._credentials import RemoteCredential
-from ._profile import ConnectionProfile, _object
-from ._secrets import validate_secret
+from ._profile import ConnectionProfile
+from ._protocol import (CommandContract, ConnectionOperation, MAX_ENVELOPE_BYTES,
+                        WireError, decode_object, decode_refusal, owner_headers)
 
-MAX_ENVELOPE_BYTES = 1024 * 1024
 RESPONSE_DEADLINE_SECONDS = 30
-
-
-class ConnectionOperation(StrEnum):
-    RESOURCE = "v1/resource"
-    OPEN_OWNER = "v1/owners"
-    CATALOGUE = "v1/catalogue"
-    INVOKE = "v1/invocations"
-    STATUS = "v1/status"
-    CLOSE_OWNER = "v1/owners/close"
 
 
 class ConnectionFailure(RuntimeError):
     """Safe transport facts; uncertainty never implies permission to replay."""
 
-    def __init__(self, code: str, message: str, *, outcome_unknown: bool = False):
+    def __init__(self, code: str, message: str, *, outcome_unknown: bool = False,
+                 expected_contract: CommandContract | None = None):
         super().__init__(message)
         self.code = code
         self.outcome_unknown = outcome_unknown
+        self.expected_contract = expected_contract
 
 
 def _tls_context(profile):
@@ -71,10 +63,6 @@ def _tls_error(error):
         seen.add(id(error))
         error = error.__cause__ or error.__context__
     return False
-
-
-def _invalid_constant(_value):
-    raise ValueError("Non-finite JSON values are not supported.")
 
 
 class EndpointConnection:
@@ -121,7 +109,8 @@ class EndpointConnection:
         await self._client.aclose()
 
     async def request(self, operation: ConnectionOperation, payload: dict | None = None,
-                      *, owner_proof: str | None = None, recovery_proof: str | None = None) -> dict:
+                      *, owner_id: str | None = None, owner_proof: str | None = None,
+                      recovery_proof: str | None = None) -> dict:
         """Send only named protocol operations to the fixed endpoint, never replaying.
 
         Failures after an invocation may have been sent carry outcome_unknown.
@@ -143,16 +132,11 @@ class EndpointConnection:
                 raise ConnectionFailure("invalid_request", "Connection payload is not valid JSON.") from None
             if len(data) > MAX_ENVELOPE_BYTES:
                 raise ConnectionFailure("capacity", "Connection payload exceeds the envelope limit.")
-        headers = {}
-        for name, proof in (("Brain-Owner-Proof", owner_proof), ("Brain-Recovery-Proof", recovery_proof)):
-            if proof is not None:
-                try:
-                    validate_secret(proof)
-                except ValueError:
-                    raise ConnectionFailure("invalid_request", "Owner or recovery proof is invalid.") from None
-                headers[name] = proof
-        if owner_proof is not None and recovery_proof is not None:
-            raise ConnectionFailure("invalid_request", "Select live-owner or recovery authority.")
+        try:
+            headers = owner_headers(operation, owner_id=owner_id, owner_proof=owner_proof,
+                                    recovery_proof=recovery_proof, payload=payload)
+        except WireError as error:
+            raise ConnectionFailure(error.code, str(error)) from None
         # Serialise only the initial identity check, not independent commands.
         try:
             async with asyncio.timeout(RESPONSE_DEADLINE_SECONDS), self._verify_lock:
@@ -165,7 +149,8 @@ class EndpointConnection:
         if operation == ConnectionOperation.RESOURCE:
             return resource
         headers.update({"Authorization": "Bearer " + self._credential.bearer,
-                        "Brain-Resource-ID": self.profile.resource_id})
+                        "Brain-Resource-ID": self.profile.resource_id,
+                        "Brain-Credential-Surface": self._credential.surface.value})
         return await self._exchange(operation, data, headers)
 
     async def _resource(self):
@@ -185,32 +170,58 @@ class EndpointConnection:
         if data is not None:
             headers["Content-Type"] = "application/json"
         uncertain = operation == ConnectionOperation.INVOKE
+        http_failure = None
         try:
             async with asyncio.timeout(RESPONSE_DEADLINE_SECONDS), self._client.stream(
                     method, self.profile.endpoint + "/" + operation.value, content=data, headers=headers) as response:
                 if 300 <= response.status_code < 400:
                     raise ConnectionFailure("redirect", "Connection redirects are refused.", outcome_unknown=uncertain)
                 if not 200 <= response.status_code < 300:
-                    raise ConnectionFailure("http", f"Connection returned HTTP {response.status_code}.",
-                                            outcome_unknown=uncertain)
-                if response.headers.get("content-encoding", "identity") != "identity":
+                    http_failure = ConnectionFailure("http", f"Connection returned HTTP {response.status_code}.",
+                                                     outcome_unknown=uncertain)
+                    # A foreign intermediary's body must never become an actionable
+                    # Brain diagnostic. Do not decode compression, duplicate framing
+                    # metadata, arbitrary media types or oversized declared bodies.
+                    encodings = response.headers.get_list("content-encoding")
+                    lengths = response.headers.get_list("content-length")
+                    if (response.headers.get_list("content-type") != ["application/json"]
+                            or encodings not in ([], ["identity"])
+                            or len(lengths) > 1):
+                        raise http_failure
+                    if lengths and (not lengths[0].isascii() or not lengths[0].isdigit()
+                            or len(lengths[0]) > 20 or int(lengths[0]) > MAX_ENVELOPE_BYTES):
+                        raise http_failure
+                elif response.headers.get("content-encoding", "identity") != "identity":
                     raise ConnectionFailure("protocol", "Compressed connection responses are refused.",
                                             outcome_unknown=uncertain)
                 body = bytearray()
                 async for chunk in response.aiter_raw():
                     if len(body) + len(chunk) > MAX_ENVELOPE_BYTES:
+                        if http_failure is not None:
+                            raise http_failure
                         raise ConnectionFailure("capacity", "Connection response exceeds the envelope limit.",
                                                 outcome_unknown=uncertain)
                     body.extend(chunk)
+                if http_failure is not None:
+                    if lengths and int(lengths[0]) != len(body):
+                        raise http_failure
+                    try:
+                        refusal = decode_refusal(operation, response.status_code, bytes(body))
+                    except WireError:
+                        raise http_failure from None
+                    # This attempt's refusal cannot settle any earlier lost response
+                    # using the same sequence. Never authorise retry from this flag.
+                    raise ConnectionFailure(refusal.code.value, refusal.message,
+                        outcome_unknown=uncertain, expected_contract=refusal.expected_contract)
         except (httpx2.TransportError, TimeoutError) as error:
             self._verified = False
+            if http_failure is not None:
+                raise http_failure from None
             code = "tls" if _tls_error(error) else "transport"
             raise ConnectionFailure(code, "TLS verification failed." if code == "tls" else "Connection interrupted.",
                                     outcome_unknown=uncertain) from None
         try:
-            value = json.loads(body, object_pairs_hook=_object, parse_constant=_invalid_constant)
-        except (ValueError, UnicodeError, RecursionError):
-            raise ConnectionFailure("protocol", "Connection response is not JSON.", outcome_unknown=uncertain) from None
-        if not isinstance(value, dict):
-            raise ConnectionFailure("protocol", "Connection response must be an object.", outcome_unknown=uncertain)
-        return value
+            return decode_object(bytes(body))
+        except WireError:
+            raise ConnectionFailure("protocol", "Connection response must be an unambiguous UTF-8 JSON object.",
+                                    outcome_unknown=uncertain) from None

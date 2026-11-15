@@ -33,10 +33,17 @@ def _object(pairs):
 def _json(data: str | bytes):
     if not isinstance(data, (str, bytes)):
         raise ProfileError("Connection data must be UTF-8 JSON.")
-    if len(data.encode("utf-8") if isinstance(data, str) else data) > MAX_PROFILE_BYTES:
+    if len(data) > MAX_PROFILE_BYTES:
         raise ProfileError("Connection data exceeds its size limit.")
     try:
-        return json.loads(data, object_pairs_hook=_object)
+        raw = data.encode("utf-8") if isinstance(data, str) else data
+        text = data if isinstance(data, str) else raw.decode("utf-8")
+    except UnicodeError:
+        raise ProfileError("Connection data must be UTF-8 JSON.") from None
+    if len(raw) > MAX_PROFILE_BYTES:
+        raise ProfileError("Connection data exceeds its size limit.")
+    try:
+        return json.loads(text, object_pairs_hook=_object)
     except (ValueError, UnicodeError, RecursionError):
         raise ProfileError("Connection data is not an unambiguous JSON object.") from None
 
