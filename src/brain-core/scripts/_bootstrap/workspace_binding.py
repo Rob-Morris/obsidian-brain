@@ -12,6 +12,8 @@ import re
 import unicodedata
 from typing import Any
 
+from .connection_reference import ConnectionReference
+
 from _common._filesystem import safe_write
 from _common._vault import is_brain_vault
 from _common._slugs import is_valid_key
@@ -100,6 +102,31 @@ class BrainTarget:
     source: str
 
 
+@dataclass(frozen=True)
+class RemoteBrainTarget:
+    """Private typed route to an installed profile; never exposes a vault path."""
+
+    connection: ConnectionReference
+    workspace_dir: str | None
+    source: str
+
+
+def _location_target(location, *, workspace_dir, source):
+    if isinstance(location, ConnectionReference):
+        return RemoteBrainTarget(location, workspace_dir, source)
+    return BrainTarget(str(location), workspace_dir, source)
+
+
+def _registered_connection_location(brain_id):
+    try:
+        return vault_registry._resolve_installed_location(brain_id)
+    except vault_registry.RegistryReadError as exc:
+        raise WorkspaceBindingError("Registered Brain location could not be read.",
+            code=WORKSPACE_ERROR_FILESYSTEM_ACCESS) from exc
+    except vault_registry.StaleRowError as exc:
+        raise WorkspaceBindingError(str(exc), code="stale_binding") from exc
+
+
 # The ladder's rungs, in order; ``BrainTarget.source`` names the one that resolved a Brain
 # (``vault_self`` is the first rung's short-circuit) and ``WorkspaceBindingError.rung`` the one that failed.
 RUNG_VAULT_SELF = "vault_self"
@@ -130,7 +157,7 @@ _STATE_STALE = "stale"
 _STATE_MISSING = "missing"
 
 
-def _classify_workspace_binding(ws_dir: Path) -> tuple[str, Path | None, str | None]:
+def _classify_workspace_binding(ws_dir: Path, *, registry_location=None) -> tuple[str, Path | ConnectionReference | None, str | None]:
     """Classify a workspace directory's Brain binding state.
 
     Returns a ``(state, vault, brain_id)`` tuple where ``state`` is one of the
@@ -146,7 +173,7 @@ def _classify_workspace_binding(ws_dir: Path) -> tuple[str, Path | None, str | N
 
     Returns:
         - ``(_STATE_VALID, <vault_path>, <brain_id>)`` — brain key present and
-          resolves to a live vault root.
+          resolves to a live vault root (or, for the private typed caller, an installed connection reference).
         - ``(_STATE_STALE, None, <brain_id>)`` — brain key present but cannot be
           resolved to a live vault root.
         - ``(_STATE_MISSING, None, None)`` — no manifest or no declared link.
@@ -164,7 +191,8 @@ def _classify_workspace_binding(ws_dir: Path) -> tuple[str, Path | None, str | N
                 code=WORKSPACE_ERROR_INVALID_BINDING,
             )
         return _STATE_MISSING, None, None
-    vault = resolve_local_brain_vault(brain)
+    lookup = resolve_local_brain_vault if registry_location is None else registry_location
+    vault = lookup(brain)
     if vault is None:
         return _STATE_STALE, None, brain
     return _STATE_VALID, vault, brain
@@ -179,6 +207,12 @@ def _stale_binding_detail(brain: str) -> str:
     except vault_registry.RegistryReadError:
         registered = None
     if registered is None:
+        try:
+            entry = vault_registry.load_registry_entries().get(brain)
+        except vault_registry.RegistryReadError:
+            return "the Brain registry could not be read"
+        if entry is not None and entry.kind == vault_registry.TYPE_REMOTE:
+            return f"Brain '{brain}' selects a remote connection; this route requires an installed local Brain"
         return f"Brain id '{brain}' is not in the registry"
     if not vault_registry.is_canonical_value(registered):
         entries = vault_registry.load_registry_entries()
@@ -186,9 +220,9 @@ def _stale_binding_detail(brain: str) -> str:
     return f"Brain '{brain}' is registered but its vault at {registered} is missing or moved"
 
 
-def _walk_for_nearest_marker(start_dir: Path) -> BrainTarget | None:
+def _walk_for_nearest_marker(start_dir: Path, *, registry_location=None) -> BrainTarget | RemoteBrainTarget | None:
     """Walk upward from *start_dir* for the nearest Brain marker and return a
-    ``BrainTarget`` when found, or raise ``WorkspaceBindingError`` when stale.
+    local target or private installed-reference target when found, or raise ``WorkspaceBindingError`` when stale.
 
     Marker detection per directory:
 
@@ -209,7 +243,7 @@ def _walk_for_nearest_marker(start_dir: Path) -> BrainTarget | None:
     same directory.
 
     Returns:
-        A ``BrainTarget`` on success, or ``None`` when no marker was found or
+        A typed target on success, or ``None`` when no marker was found or
         when a marker with a MISSING state was found (fall through to rung 3).
 
     Raises:
@@ -232,14 +266,11 @@ def _walk_for_nearest_marker(start_dir: Path) -> BrainTarget | None:
         state = load_workspace_manifest_state(candidate)
         if state.source_path is not None:
             # A manifest exists — classify by the brain key.
-            binding_state, vault, brain = _classify_workspace_binding(candidate)
+            binding_state, vault, brain = _classify_workspace_binding(candidate, registry_location=registry_location)
             if binding_state == _STATE_VALID:
                 assert vault is not None
-                return BrainTarget(
-                    vault_root=str(vault),
-                    workspace_dir=str(candidate),
-                    source=RUNG_WORKSPACE_BINDING,
-                )
+                return _location_target(vault, workspace_dir=str(candidate),
+                                        source=RUNG_WORKSPACE_BINDING)
             if binding_state == _STATE_STALE:
                 assert brain is not None
                 raise WorkspaceBindingError(
@@ -263,6 +294,29 @@ def resolve_brain_target(
     vault_root_env: str | None,
     start_dir: Path,
 ) -> BrainTarget:
+    """Preserve the established local-only contract over the shared resolution ladder."""
+    return _resolve_target(workspace_env=workspace_env, vault_root_env=vault_root_env,
+        start_dir=start_dir, registry_location=resolve_local_brain_vault)
+
+
+def _resolve_installed_target(
+    *,
+    workspace_env: str | None,
+    vault_root_env: str | None,
+    start_dir: Path,
+) -> BrainTarget | RemoteBrainTarget:
+    """Private typed route, unactivated until actual CLI/MCP consumers can use it."""
+    return _resolve_target(workspace_env=workspace_env, vault_root_env=vault_root_env,
+        start_dir=start_dir, registry_location=_registered_connection_location)
+
+
+def _resolve_target(
+    *,
+    workspace_env: str | None,
+    vault_root_env: str | None,
+    start_dir: Path,
+    registry_location,
+) -> BrainTarget | RemoteBrainTarget:
     """Resolve the active Brain target using the unified precedence ladder.
 
     PURITY GUARANTEE: this function is free of side effects.  It performs
@@ -295,7 +349,7 @@ def resolve_brain_target(
                          (typically ``Path.cwd()`` in production callers).
 
     Returns:
-        A ``BrainTarget`` describing the resolved vault.
+        A local BrainTarget or private RemoteBrainTarget carrying an installed reference.
 
     Raises:
         ``WorkspaceBindingError`` on stale bindings, dangling defaults, or when
@@ -316,14 +370,11 @@ def resolve_brain_target(
                 source=RUNG_VAULT_SELF,
             )
         with _rung(RUNG_WORKSPACE_ENV):
-            state, vault, brain = _classify_workspace_binding(ws_dir)
+            state, vault, brain = _classify_workspace_binding(ws_dir, registry_location=registry_location)
         if state == _STATE_VALID:
             assert vault is not None
-            return BrainTarget(
-                vault_root=str(vault),
-                workspace_dir=str(ws_dir),
-                source=RUNG_WORKSPACE_ENV,
-            )
+            return _location_target(vault, workspace_dir=str(ws_dir),
+                                    source=RUNG_WORKSPACE_ENV)
         if state == _STATE_STALE:
             assert brain is not None
             raise WorkspaceBindingError(
@@ -346,7 +397,7 @@ def resolve_brain_target(
         # Rung 2: cwd walk (only when workspace_env is unset)
         # ------------------------------------------------------------------
         with _rung(RUNG_WORKSPACE_BINDING):
-            target = _walk_for_nearest_marker(start_dir)
+            target = _walk_for_nearest_marker(start_dir, registry_location=registry_location)
         if target is not None:
             return target
         # target is None → MISSING marker or no marker found; continue to rung 3.
@@ -355,6 +406,10 @@ def resolve_brain_target(
     # Rung 3: BRAIN_VAULT_ROOT env var
     # ------------------------------------------------------------------
     if vault_root_env:
+        if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", vault_root_env) or vault_root_env.startswith("connection:"):
+            raise WorkspaceBindingError(
+                "BRAIN_VAULT_ROOT requires a local filesystem path; select a remote Brain by its registered alias.",
+                code=WORKSPACE_ERROR_INVALID_BINDING, rung=RUNG_VAULT_ROOT_ENV)
         vault_path = Path(vault_root_env)
         if is_brain_vault(vault_path):
             return BrainTarget(
@@ -393,13 +448,10 @@ def resolve_brain_target(
 
     if default_id:
         with _rung(RUNG_REGISTRY_DEFAULT):
-            vault = resolve_local_brain_vault(default_id)
+            vault = registry_location(default_id)
         if vault is not None:
-            return BrainTarget(
-                vault_root=str(vault),
-                workspace_dir=None,
-                source=RUNG_REGISTRY_DEFAULT,
-            )
+            return _location_target(vault, workspace_dir=None,
+                                    source=RUNG_REGISTRY_DEFAULT)
         raise WorkspaceBindingError(
             f"the machine default Brain cannot be resolved: "
             f"{_stale_binding_detail(default_id)} — re-register it or clear the "
