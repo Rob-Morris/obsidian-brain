@@ -1,14 +1,11 @@
 """Service-owned lifetimes, canonical composition and journal recovery."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
 from threading import Event
-from types import SimpleNamespace
 from uuid import uuid4
-import shutil
 
 import pytest
 
@@ -17,70 +14,20 @@ from brain_connection import EntrySurface, RemoteCredential
 from brain_connection._secrets import generate_secret, secret_digest
 from _application.adapter import ApplicationAdapter
 from _application.preparation import canonical_json, content_digest
-from _application.registry import current_application_catalogue, current_request_resolver
+from _application.registry import current_request_resolver
 from _application.results import Ok
 from _bootstrap import private_files
 from _bootstrap.consent_owner import ConsentOwner, validate_private_parent
 from _bootstrap.consent_state import StoreClosedError
 from _bootstrap.file_lock import exclusive_file_lock
-from _command_interface.remote_authorisation import RemoteAuthorisationResolver, RemoteAuthorityError
-from _command_interface.remote_credentials import CredentialRegistry
+from _command_interface.remote_authorisation import RemoteAuthorityError
 from _command_interface.remote_journal import JournalOwner, RemoteOperationJournal
 from _command_interface import remote_owners
 from _command_interface.remote_owners import RemoteOwners, OwnerLifecycleError
-from _common import hash_key
 from _common._yaml import dump_mapping_text
 
 
-@pytest.fixture
-def hosted(command_vault_clone, tmp_path):
-    tmp_path = tmp_path.resolve()
-    root = command_vault_clone.vault_root
-    catalogue = current_application_catalogue()
-    raw = {"vault": {"profiles": {"remote-full": {"allow": [e.command_id for e in catalogue.entries]}},
-        "operators": [{"id": name, "profile": "remote-full", "auth": {"type": "key", "hash": hash_key("local-" + name)}}
-                      for name in ("one", "two")]}}
-    path = root / ".brain/config.yaml"
-    path.write_text(dump_mapping_text(raw))
-    credentials_dir = tmp_path / "credentials"
-    private_files.create_dir(credentials_dir)
-    registry = CredentialRegistry(credentials_dir)
-    resource, generation = str(uuid4()), str(uuid4())
-    credentials = {}
-    for name in ("one", "two"):
-        credential = RemoteCredential.generate(resource, EntrySurface.MCP)
-        _, binding = config.authenticate_operator_binding("local-" + name, raw)
-        registry.issue(credential, binding)
-        credentials[name] = credential
-    private_parent = tmp_path / generation
-    private_files.create_dir(private_parent)
-    resolver = RemoteAuthorisationResolver(vault_root=root, resource_id=resource,
-        service_generation=generation, catalogue=catalogue, credentials=registry)
-    manager = RemoteOwners(resolver=resolver, private_parent=private_parent)
-    def open_owner(name="one"):
-        return manager.open(bearer=credentials[name].bearer, surface=EntrySurface.MCP)
-    @contextmanager
-    def reserve(opened, command="vault.read-file", *, name="one", bearer=None):
-        with manager.reserve(owner_id=opened.owner_id, live_proof=opened.live_proof,
-                bearer=credentials[name].bearer if bearer is None else bearer,
-                surface=EntrySurface.MCP, command_id=command) as reservation:
-            yield reservation
-    def close_owner(opened, name="one"):
-        return manager.close(owner_id=opened.owner_id, live_proof=opened.live_proof,
-            bearer=credentials[name].bearer, surface=EntrySurface.MCP)
-    yield SimpleNamespace(root=root, raw=raw, path=path, resource=resource, generation=generation,
-        resolver=resolver, manager=manager, credentials=credentials, parent=private_parent,
-        registry=registry, open=open_owner, reserve=reserve, close=close_owner, tmp=tmp_path)
-    manager.stop()
-    manager.drain_idle(limit=128)
-    # Tests of honest cleanup failure deliberately retain evidence. Remove only
-    # their captured fixture-owned exact paths; never scan other temp owners.
-    for entry in tuple(manager._owners.values()):
-        entry.authority.owner.close(lock_timeout=1)
-        shutil.rmtree(entry.authority.owner.private_directory, ignore_errors=True)
-    for entry in tuple(manager._cleanup.values()):
-        entry.owner.close(lock_timeout=1)
-        shutil.rmtree(entry.owner.private_directory, ignore_errors=True)
+from remote_test_support import hosted
 
 
 def invoke(reservation, command, payload):
@@ -664,3 +611,254 @@ def test_late_first_journal_row_is_closed_after_preclose_reservation_releases(ho
         assert recovered == accepted.record
     finally:
         journal.close()
+
+
+
+
+def owner_admin_cli(hosted, name="one"):
+    credential = RemoteCredential.generate(hosted.resource, EntrySurface.CLI)
+    _, binding = config.authenticate_operator_binding("local-" + name, hosted.raw)
+    hosted.registry.issue(credential, binding)
+    verified = hosted.resolver.verify_credential(credential.bearer, surface=EntrySurface.CLI)
+    return credential, verified
+
+
+def owner_admin_promote(hosted, name="one"):
+    changed = deepcopy(hosted.raw)
+    changed["vault"]["profiles"]["administrator"] = {
+        "allow": [entry.command_id for entry in hosted.resolver._catalogue.entries]}
+    for operator in changed["vault"]["operators"]:
+        if operator["id"] == name:
+            operator["profile"] = "administrator"
+    hosted.path.write_text(dump_mapping_text(changed))
+    return changed
+
+
+def test_ownerless_own_inventory_and_reclaim_work_at_owner_capacity_without_open(hosted, monkeypatch):
+    _credential, actor = owner_admin_cli(hosted)
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_owners, "_MAX_OWNERS", 3)
+        patch.setattr(remote_owners, "_MAX_PRINCIPAL_OWNERS", 2)
+        first, second, other = hosted.open(), hosted.open(), hosted.open("two")
+        before = set(hosted.parent.iterdir())
+        with pytest.raises(OwnerLifecycleError) as caught:
+            hosted.open()
+        assert caught.value.code == "capacity"
+        listed = hosted.manager.list_owners(actor)
+        assert {owner.owner_id for owner in listed.owners} == {first.owner_id, second.owner_id}
+        assert listed.opening_count == 0
+        assert {owner.owner_kind for owner in listed.owners} == {"mcp-instance"}
+        assert {owner.state for owner in listed.owners} == {"open"}
+        assert set(hosted.parent.iterdir()) == before  # No transient approval owner/CLI holder.
+        assert hosted.manager.reclaim(actor, owner_id=first.owner_id).state == "closed"
+        assert other.owner_id in hosted.manager._owners
+        replacement = hosted.open()
+        assert replacement.owner_id != first.owner_id
+
+
+def test_ownerless_scope_is_principal_wide_and_other_principals_need_current_admin(hosted):
+    _credential, actor = owner_admin_cli(hosted)
+    own, other = hosted.open(), hosted.open("two")
+    with pytest.raises(OwnerLifecycleError) as caught:
+        hosted.manager.reclaim(actor, owner_id=other.owner_id)
+    assert caught.value.code == "invalid_owner"
+    assert hosted.manager.is_accepting(other.owner_id)
+    for operation in (
+        lambda: hosted.manager.list_owners(actor, include_other_principals=True),
+        lambda: hosted.manager.reclaim(actor, owner_id=other.owner_id, include_other_principals=True),
+    ):
+        with pytest.raises(RemoteAuthorityError) as caught:
+            operation()
+        assert caught.value.reason == "permission"
+    promoted = owner_admin_promote(hosted)
+    listed = hosted.manager.list_owners(actor, include_other_principals=True)
+    assert {owner.owner_id for owner in listed.owners} == {own.owner_id, other.owner_id}
+    # Raw command allow-list equality is not administrator identity. Removing the
+    # exact current administrator profile immediately removes cross-principal scope.
+    promoted["vault"]["operators"][0]["profile"] = "remote-full"
+    hosted.path.write_text(dump_mapping_text(promoted))
+    with pytest.raises(RemoteAuthorityError) as caught:
+        hosted.manager.reclaim(actor, owner_id=other.owner_id, include_other_principals=True)
+    assert caught.value.reason == "permission"
+    assert hosted.manager.is_accepting(other.owner_id)
+
+
+def test_ownerless_reclaim_drains_real_work_without_its_live_proof(hosted):
+    _credential, actor = owner_admin_cli(hosted)
+    opened = hosted.open()  # Its MCP credential differs from the actor's CLI credential.
+    entry = hosted.manager._owners[opened.owner_id]
+    with hosted.reserve(opened, "document.write-body"):
+        assert hosted.manager.reclaim(actor, owner_id=opened.owner_id).state == "draining"
+        listed = hosted.manager.list_owners(actor)
+        assert len(listed.owners) == 1
+        state = listed.owners[0]
+        assert state.state == "draining" and state.active_operations == 1 and state.effectful
+        assert entry.authority.owner.store.snapshot(()) is not None
+        with pytest.raises(OwnerLifecycleError):
+            with hosted.reserve(opened):
+                pytest.fail("reclaimed owner admitted more work")
+    assert opened.owner_id not in hosted.manager._owners
+    assert not entry.authority.owner.private_directory.exists()
+    assert hosted.manager.reclaim(actor, owner_id=opened.owner_id).state == "closed"
+
+
+def test_current_admin_can_reclaim_a_target_with_a_revoked_credential(hosted):
+    _credential, actor = owner_admin_cli(hosted)
+    target = hosted.open("two")
+    owner_admin_promote(hosted)
+    hosted.registry.revoke(hosted.credentials["two"].credential_id)
+    # Target authentication cannot be required: lost/revoked credentials are why
+    # this independent, current-principal lifecycle control exists.
+    assert hosted.manager.reclaim(actor, owner_id=target.owner_id,
+                                  include_other_principals=True).state == "closed"
+    assert target.owner_id not in hosted.manager._owners
+
+
+def test_ownerless_controls_revalidate_cli_credential_and_explicit_profile(hosted):
+    credential, actor = owner_admin_cli(hosted)
+    opened = hosted.open()
+    mcp = hosted.resolver.verify_credential(hosted.credentials["one"].bearer, surface=EntrySurface.MCP)
+    for operation in (
+        lambda: hosted.manager.list_owners(mcp),
+        lambda: hosted.manager.reclaim(mcp, owner_id=opened.owner_id),
+    ):
+        with pytest.raises(RemoteAuthorityError) as caught:
+            operation()
+        assert caught.value.reason == "unsupported_remote"
+    no_profile = deepcopy(hosted.raw)
+    del no_profile["vault"]["operators"][0]["profile"]
+    hosted.path.write_text(dump_mapping_text(no_profile))
+    with pytest.raises(RemoteAuthorityError):
+        hosted.manager.reclaim(actor, owner_id=opened.owner_id)
+    assert hosted.manager.is_accepting(opened.owner_id)
+    hosted.path.write_text(dump_mapping_text(hosted.raw))
+    hosted.registry.revoke(credential.credential_id)
+    with pytest.raises(RemoteAuthorityError) as caught:
+        hosted.manager.list_owners(actor)
+    assert caught.value.reason == "authentication"
+    assert hosted.manager.is_accepting(opened.owner_id)
+
+
+def test_ownerless_inventory_revalidates_after_metadata_snapshot(hosted, monkeypatch):
+    credential, actor = owner_admin_cli(hosted)
+    hosted.open()
+    native, calls = hosted.resolver.resolve, []
+    def revoke_on_second(selected):
+        calls.append(selected)
+        if len(calls) == 2:
+            hosted.registry.revoke(credential.credential_id)
+        return native(selected)
+    monkeypatch.setattr(hosted.resolver, "resolve", revoke_on_second)
+    with pytest.raises(RemoteAuthorityError) as caught:
+        hosted.manager.list_owners(actor)
+    assert caught.value.reason == "authentication" and len(calls) == 2
+
+
+def test_ownerless_inventory_reports_pending_construction_at_cap(hosted, monkeypatch):
+    _credential, actor = owner_admin_cli(hosted)
+    entered, release = Event(), Event()
+    native = remote_owners.ConsentOwner
+    def paused(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return native(*args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_owners, "_MAX_OWNERS", 1)
+        patch.setattr(remote_owners, "ConsentOwner", paused)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            opening = pool.submit(hosted.open)
+            try:
+                assert entered.wait(3)
+                inventory = hosted.manager.list_owners(actor)
+                assert inventory.owners == () and inventory.opening_count == 1
+                with pytest.raises(OwnerLifecycleError) as caught:
+                    hosted.open()
+                assert caught.value.code == "capacity"
+            finally:
+                release.set()
+            opening.result(timeout=5)
+
+
+def test_ownerless_unpublished_cleanup_stays_visible_and_does_not_free_capacity(hosted, monkeypatch):
+    _credential, actor = owner_admin_cli(hosted)
+    def fail_composer(**_kwargs):
+        raise RuntimeError("fixture composer initialisation failure")
+    def fail_delete(_path):
+        raise PermissionError("fixture pin cleanup failure")
+    import _bootstrap.consent_owner as consent_module
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_owners, "_MAX_PRINCIPAL_OWNERS", 1)
+        patch.setattr(remote_owners, "RemoteContextComposer", fail_composer)
+        patch.setattr(consent_module.shutil, "rmtree", fail_delete)
+        with pytest.raises(RuntimeError, match="composer initialisation"):
+            hosted.open()
+        inventory = hosted.manager.list_owners(actor)
+        assert len(inventory.owners) == 1 and inventory.opening_count == 0
+        failed = inventory.owners[0]
+        assert failed.owner_kind == "mcp-instance" and failed.state == "cleanup_required"
+        assert hosted.manager.reclaim(actor, owner_id=failed.owner_id).state == "cleanup_required"
+        with pytest.raises(OwnerLifecycleError) as caught:
+            hosted.open()
+        assert caught.value.code == "capacity"
+    assert not hosted.manager.wait_drained(0)
+
+
+def test_ownerless_concurrent_reclaim_uses_one_real_native_cleanup(hosted, monkeypatch):
+    _credential, actor = owner_admin_cli(hosted)
+    opened = hosted.open()
+    owner = hosted.manager._owners[opened.owner_id].authority.owner
+    native, calls = owner.close, []
+    entered, release = Event(), Event()
+    def paused(*, lock_timeout):
+        calls.append(lock_timeout)
+        entered.set()
+        assert release.wait(5)
+        return native(lock_timeout=lock_timeout)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "close", paused)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(hosted.manager.reclaim, actor, owner_id=opened.owner_id)
+            try:
+                assert entered.wait(3)
+                second = pool.submit(hosted.manager.reclaim, actor, owner_id=opened.owner_id)
+                assert second.result(timeout=3).state == "draining"
+                inventory = hosted.manager.list_owners(actor)
+                assert inventory.owners[0].state == "finalising"
+            finally:
+                release.set()
+            assert first.result(timeout=5).state == "closed"
+    assert len(calls) == 1
+
+
+def test_trusted_owner_instance_limits_are_actual_and_reportable(hosted):
+    _credential, actor = owner_admin_cli(hosted)
+    hosted.manager.stop()  # Only the newly configured manager owns work in this fixture.
+    configured = RemoteOwners(resolver=hosted.resolver, private_parent=hosted.parent,
+                              max_owners=2, max_principal_owners=1)
+    try:
+        assert (configured.max_owners, configured.max_principal_owners) == (2, 1)
+        first = configured.open(bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP)
+        with pytest.raises(OwnerLifecycleError) as own_cap:
+            configured.open(bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP)
+        assert own_cap.value.code == "capacity"  # The service still has an unused slot.
+        second = configured.open(bearer=hosted.credentials["two"].bearer, surface=EntrySurface.MCP)
+        with pytest.raises(OwnerLifecycleError) as caught:
+            configured.open(bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP)
+        assert caught.value.code == "capacity"
+        assert {owner.owner_id for owner in configured.list_owners(actor).owners} == {first.owner_id}
+        assert configured.reclaim(actor, owner_id=first.owner_id).state == "closed"
+        replacement = configured.open(bearer=hosted.credentials["one"].bearer, surface=EntrySurface.MCP)
+        assert replacement.owner_id != first.owner_id and second.owner_id in configured._owners
+    finally:
+        configured.stop()
+        configured.drain_idle(limit=128)
+        assert configured.wait_drained(0)
+
+
+@pytest.mark.parametrize("limits", [
+    {"max_owners": 0}, {"max_owners": False}, {"max_owners": 129},
+    {"max_principal_owners": 0}, {"max_principal_owners": 17},
+])
+def test_trusted_owner_limits_refuse_invalid_or_above_foundation_configuration(hosted, limits):
+    with pytest.raises(ValueError, match="owner limits"):
+        RemoteOwners(resolver=hosted.resolver, private_parent=hosted.parent, **limits)

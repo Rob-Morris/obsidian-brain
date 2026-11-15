@@ -166,7 +166,7 @@ class EndpointConnection:
         return value
 
     async def _exchange(self, operation, data, headers):
-        method = "GET" if operation in {ConnectionOperation.RESOURCE, ConnectionOperation.CATALOGUE} else "POST"
+        method = operation.http_method
         if data is not None:
             headers["Content-Type"] = "application/json"
         uncertain = operation == ConnectionOperation.INVOKE

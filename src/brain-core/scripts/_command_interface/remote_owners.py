@@ -23,6 +23,7 @@ from brain_connection._secrets import generate_secret, secret_digest
 from _command_interface.remote import RemoteContextComposer
 from _command_interface.direct import CliJobResultSelection, InvalidResultSession
 from _command_interface.result_store import ResultStoreError
+from _command_interface.authorisation_config import is_registered_administrator
 from _command_interface.remote_authorisation import (
     RemoteAuthorisationResolver, RemoteAuthorityError, RemoteOwnerAuthority,
 )
@@ -79,6 +80,23 @@ class CloseOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class OwnerStatus:
+    """Lifecycle metadata for a real retained owner, without proofs or private paths."""
+    owner_id: str
+    owner_kind: str
+    state: str
+    active_operations: int
+    effectful: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerInventory:
+    """Bounded published lifetimes plus pending constructors with no reclaimable ID."""
+    owners: tuple[OwnerStatus, ...]
+    opening_count: int
+
+
+@dataclass(frozen=True, slots=True)
 class OwnerBorrow:
     """Pin live metadata only; no composer or application dispatch capability.
 
@@ -129,13 +147,21 @@ class _Owner:
 class _UnpublishedCleanup:
     owner: ConsentOwner
     principal: str
+    kind: str
     result_selection: CliJobResultSelection | None = None
 
 
 class RemoteOwners:
     """Bound active owners; reuse canonical authority and consent, never grants."""
 
-    def __init__(self, *, resolver: RemoteAuthorisationResolver, private_parent):
+    def __init__(self, *, resolver: RemoteAuthorisationResolver, private_parent,
+                 max_owners: int | None = None, max_principal_owners: int | None = None):
+        for configured, ceiling in ((max_owners, _MAX_OWNERS),
+                                    (max_principal_owners, _MAX_PRINCIPAL_OWNERS)):
+            if configured is not None and (type(configured) is not int or not 1 <= configured <= ceiling):
+                raise ValueError("Configured owner limits must be positive and within foundation ceilings.")
+        self._max_owners = max_owners
+        self._max_principal_owners = max_principal_owners
         self._resolver = resolver
         # Resolver currently owns these fixed package-private service facts.
         # No request may override them; no environment/vault discovery occurs.
@@ -155,6 +181,17 @@ class RemoteOwners:
         self._opening = 0
         self._principal_opening = {}
 
+    @property
+    def max_owners(self) -> int:
+        """Actual instance ceiling; absent configuration retains module defaults."""
+        return _MAX_OWNERS if self._max_owners is None else self._max_owners
+
+    @property
+    def max_principal_owners(self) -> int:
+        """Report the effective per-principal ceiling within the service owner cap."""
+        configured = _MAX_PRINCIPAL_OWNERS if self._max_principal_owners is None else self._max_principal_owners
+        return min(self.max_owners, configured)
+
     def open(self, *, bearer: str, surface: EntrySurface,
              result_session: str | None = None) -> OpenedOwner:
         authenticated = self._resolver.authenticate(bearer, surface=surface)
@@ -168,8 +205,8 @@ class RemoteOwners:
                 raise OwnerLifecycleError("stopping")
             pending = self._principal_opening.get(principal, 0)
             failed = sum(item.principal == principal for item in self._cleanup.values())
-            if (len(self._owners) + self._opening + len(self._cleanup) >= _MAX_OWNERS
-                    or self._principal_counts.get(principal, 0) + pending + failed >= _MAX_PRINCIPAL_OWNERS):
+            if (len(self._owners) + self._opening + len(self._cleanup) >= self.max_owners
+                    or self._principal_counts.get(principal, 0) + pending + failed >= self.max_principal_owners):
                 raise OwnerLifecycleError("capacity")
             self._opening += 1
             self._principal_opening[principal] = pending + 1
@@ -235,7 +272,8 @@ class RemoteOwners:
                     if rollback_failed:
                         with self._lock:
                             self._cleanup[owner.identity.context_id] = _UnpublishedCleanup(
-                                owner, principal, selection if selection is not None and selection.cleanup_required else None)
+                                owner, principal, self._resolver._owner_kind(authenticated.credential),
+                                selection if selection is not None and selection.cleanup_required else None)
             finally:
                 with self._lock:
                     self._opening -= 1
@@ -436,6 +474,86 @@ class RemoteOwners:
                 return CloseOutcome("cleanup_required")
             destroy = self._claim_destruction(entry)
         return self._destroy(owner_id, entry) if destroy else CloseOutcome("draining")
+
+    def _administration_actor(self, credential, *, include_other_principals):
+        # This is an ownerless recovery control. It cannot allocate a temporary
+        # approval/consent owner, and an MCP credential cannot adopt CLI scope.
+        if (not isinstance(credential, VerifiedRemoteCredential)
+                or credential.surface is not EntrySurface.CLI):
+            raise RemoteAuthorityError("unsupported_remote", "Owner administration requires a CLI credential.")
+        if type(include_other_principals) is not bool:
+            raise ValueError("Owner administration scope must be explicit.")
+        authority = self._resolver.resolve(credential)
+        if include_other_principals and not is_registered_administrator(authority.resolved):
+            raise RemoteAuthorityError("permission", "Current registered administrator authority is required.")
+        return authority
+
+    def list_owners(self, credential: VerifiedRemoteCredential, *,
+                    include_other_principals: bool = False) -> OwnerInventory:
+        """Read a bounded current lifecycle inventory without opening an owner.
+
+        Current CLI registration/profile comes from the canonical resolver. Own
+        scope is principal-wide, not restricted to one lost credential/proof.
+        The second resolve guards disclosure after taking the metadata snapshot.
+        """
+        opening = self._administration_actor(credential,
+            include_other_principals=include_other_principals)
+        principal = opening.resolved.principal
+        with self._lock:
+            entries = []
+            for owner_id, entry in self._owners.items():
+                if not include_other_principals and entry.principal != principal:
+                    continue
+                state = ("cleanup_required" if entry.cleanup_required else
+                         "finalising" if entry.finalising else
+                         "draining" if entry.closing else "open")
+                entries.append(OwnerStatus(owner_id, entry.authority.kind, state,
+                                           entry.active, entry.effectful))
+            for owner_id, failed in self._cleanup.items():
+                if include_other_principals or failed.principal == principal:
+                    entries.append(OwnerStatus(owner_id, failed.kind, "cleanup_required", 0, False))
+            pending = self._opening if include_other_principals else self._principal_opening.get(principal, 0)
+            inventory = OwnerInventory(tuple(sorted(entries, key=lambda item: item.owner_id)), pending)
+        current = self._administration_actor(credential,
+            include_other_principals=include_other_principals)
+        if (current.resolved.principal != principal
+                or current.resolved.permission_generation != opening.resolved.permission_generation):
+            raise RemoteAuthorityError("authority_unavailable", "Owner inventory authority changed during lookup.")
+        return inventory
+
+    def reclaim(self, credential: VerifiedRemoteCredential, *, owner_id: str,
+                include_other_principals: bool = False) -> CloseOutcome:
+        """Stop admission and drain one authorised owner without its lost proof.
+
+        This private host control does not adopt the target's authority or run a
+        command. The current actor is independently authenticated; an ended or
+        revoked target credential cannot prevent its authorised owner closing.
+        Cleanup-required evidence retains capacity until actual cleanup is proven.
+        """
+        _owner_selector(owner_id)
+        actor = self._administration_actor(credential,
+            include_other_principals=include_other_principals).resolved
+        with self._lock:
+            entry = self._owners.get(owner_id)
+            if entry is None:
+                failed = self._cleanup.get(owner_id)
+                if failed is None:
+                    return CloseOutcome("closed")
+                if not include_other_principals and failed.principal != actor.principal:
+                    raise OwnerLifecycleError("invalid_owner")
+                # Native failed pin deletion is not retryable by close(); do not
+                # hide evidence or pretend this frees an allocation slot.
+                return CloseOutcome("cleanup_required")
+            if not include_other_principals and entry.principal != actor.principal:
+                raise OwnerLifecycleError("invalid_owner")
+            entry.closing = True
+            self._changed.notify_all()
+            if entry.cleanup_required:
+                return CloseOutcome("cleanup_required")
+            destroy = self._claim_destruction(entry)
+        # Actual native cleanup never runs with the global metadata lock held.
+        return self._destroy(owner_id, entry) if destroy else CloseOutcome("draining")
+
 
     def reconcile_authority(self):
         """Trusted host revocation check; no timers, expiry-based eviction or grants.
