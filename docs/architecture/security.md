@@ -240,10 +240,10 @@ MCP accepts `BRAIN_OPERATOR_KEY` as trusted server configuration and CLI accepts
 3. Returns `(profile_name, operator_id)` on match; raises `ValueError` on mismatch.
 4. If no key is supplied, returns the configured default profile with no operator id.
 
-**Key generation:** The `generate_key.py` script wraps `hash_key()` for operators who
+**Local key generation:** The `generate_key.py` script wraps `hash_key()` for operators who
 need to create and register a new key. It prints the plaintext key (shown once, to be
 passed to the agent) and the `sha256:` hash (to be stored in config). No plaintext
-keys are ever stored.
+keys are stored in the Brain operator registration.
 
 **Operator registration example (config):**
 
@@ -251,13 +251,38 @@ keys are ever stored.
 vault:
   operators:
     - id: my-agent
-      key_hash: "sha256:<hexdigest>"
+      auth:
+        type: key
+        hash: "sha256:<hexdigest>"
       profile: contributor
 ```
 
 SHA-256 hashing means a compromised config file does not expose raw keys.
 
 See: [DD-033: Operator profiles](decisions/dd-033-operator-profiles.md)
+
+### Remote connection and composition foundations
+
+The development connection layer uses explicit 32-byte remote credentials,
+separate from friendly local keys. Public profiles contain endpoint/resource
+identity and TLS trust only; private client credential files use canonical
+ownership/mode/no-follow checks. Scoped CA contexts and system trust ignore
+ambient CA/proxy overrides, reject redirects and never replay an interrupted
+invocation. A detected service-identity mismatch invalidates that connection.
+
+Private hosted composition requires a verified registered identity and explicit
+current profile even for reads. A server-issued MCP/CLI ceiling, canonical
+projection, supported locality and current Brain permissions jointly constrain
+both ordinary calls and nested consent targets. The strict remote wrapper uses
+the same application/consent/receipt/result owners as local tooling; remote
+requests cannot supply their principal, profile, root or local maintenance ports.
+Retain one bound authority per logical owner across channel replacement, checking
+revocation/current grants at effects and disclosure. New client owners and full
+service restarts start fresh exceptional approvals.
+
+These are internal foundations, not enabled remote selection or a deployed HTTP
+service. Hosted transport ownership, durable recovery, setup and native Ubuntu
+acceptance remain pending. See [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
 
 ---
 
