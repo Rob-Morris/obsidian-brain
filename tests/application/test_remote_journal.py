@@ -479,3 +479,134 @@ def test_malformed_rows_or_wrong_schema_refuse_reopen_without_reset(state, chang
         state.open()
     assert caught.value.code == "unavailable"
     assert path.read_bytes() == before
+
+
+def lookup_operation(state, sequence=1, **changes):
+    arguments = {"owner": state.owner, "sequence": sequence, "command_id": "artefact.create",
+                 "command_version": 1, "request_digest": REQUEST}
+    arguments.update(changes)
+    return state.journal.lookup(**arguments)
+
+
+def test_lookup_of_next_sequence_allocates_nothing_and_mints_no_identity(state, monkeypatch):
+    from _command_interface import remote_journal
+    def forbidden():
+        pytest.fail("read-only lookup minted a server invocation identity")
+    before = (state.directory / "journal.sqlite3").read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_journal, "uuid4", forbidden)
+        assert lookup_operation(state) is None
+        assert lookup_operation(state) is None
+    assert inventory(state) == (0, 0)
+    assert (state.directory / "journal.sqlite3").read_bytes() == before
+    accepted = accept(state)
+    assert accepted.dispatch  # Lookup was not acceptance or a sequence claim.
+
+
+def test_lookup_retains_original_identity_expiry_and_never_advances_highwater(state):
+    first = accept(state).record
+    state.now[0] += timedelta(hours=1)
+    before = (state.directory / "journal.sqlite3").read_bytes()
+    assert lookup_operation(state) == first
+    assert lookup_operation(state, sequence=2) is None
+    assert inventory(state) == (1, 1)
+    assert (state.directory / "journal.sqlite3").read_bytes() == before
+    with pytest.raises(JournalError) as caught:
+        accept(state, sequence=3)
+    assert caught.value.code == "sequence"
+    assert accept(state, sequence=2).dispatch
+
+
+@pytest.mark.parametrize("changes", [
+    {"command_id": "artefact.read"}, {"command_version": 2},
+    {"request_digest": content_digest("different request")},
+])
+def test_lookup_uses_acceptance_conflict_rules_without_mutation(state, changes):
+    first = accept(state).record
+    before = (state.directory / "journal.sqlite3").read_bytes()
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state, **changes)
+    assert caught.value.code == "conflict"
+    assert lookup_operation(state) == first
+    assert (state.directory / "journal.sqlite3").read_bytes() == before
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("principal", "conflict"), ("kind", "conflict"), ("proof-digest", "conflict"),
+    ("resource", "invalid"), ("generation", "closed"),
+])
+def test_lookup_refuses_wrong_live_owner_binding(state, case, expected):
+    from dataclasses import replace
+    accept(state)
+    selected = state.owner
+    if case == "principal":
+        selected = replace(selected, ownership=replace(selected.ownership, principal="operator:other"))
+    elif case == "kind":
+        selected = replace(selected, ownership=replace(selected.ownership, kind="cli-job"))
+    elif case == "proof-digest":
+        selected = replace(selected, recovery_digest=secret_digest(generate_secret()))
+    elif case == "resource":
+        selected = replace(selected, ownership=replace(selected.ownership, brain_id="other-brain"))
+    elif case == "generation":
+        selected = replace(selected, service_generation="old-service")
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state, owner=selected)
+    assert caught.value.code == expected
+    assert inventory(state) == (1, 1)
+
+
+def test_lookup_gaps_pruning_and_expiry_match_accept_without_cleanup_or_renewal(state):
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state, sequence=2)
+    assert caught.value.code == "sequence" and inventory(state) == (0, 0)
+    first = accept(state).record
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state, sequence=3)
+    assert caught.value.code == "sequence"
+    state.now[0] = first.expires_at
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state)
+    assert caught.value.code == "expired"
+    assert inventory(state) == (1, 1)  # Lookup does not even prune expired data.
+    state.journal.prune({state.owner.owner_id})
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state)
+    assert caught.value.code == "expired"  # A pruned sequence is not new work.
+    assert lookup_operation(state, sequence=2) is None
+    assert inventory(state) == (1, 0)
+
+
+def test_live_lookup_refuses_closed_or_old_generation_but_proof_recovery_remains_readonly(state):
+    first = accept(state).record
+    state.journal.close_owner(state.owner.owner_id)
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state)
+    assert caught.value.code == "closed"
+    assert recover(state) == first
+    state.journal.close()
+    state.journal = state.open(generation="service-two")
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state)
+    assert caught.value.code == "closed"
+    assert recover(state) == first
+
+
+@pytest.mark.parametrize("field,value", [
+    ("sequence", True), ("sequence", 0), ("command_id", "artefact-.create"),
+    ("command_id", chr(0xD800)), ("command_version", 0),
+    ("request_digest", "a" * 64),
+])
+def test_lookup_validates_same_request_identity_before_any_state_change(state, field, value):
+    with pytest.raises(JournalError) as caught:
+        lookup_operation(state, **{field: value})
+    assert caught.value.code == "invalid"
+    assert inventory(state) == (0, 0)
+
+
+def test_lookup_next_observation_is_rechecked_by_acceptance(state):
+    assert lookup_operation(state) is None
+    winner = accept(state)
+    duplicate = accept(state)
+    assert winner.dispatch and not duplicate.dispatch
+    assert duplicate.record == winner.record
+    assert inventory(state) == (1, 1)

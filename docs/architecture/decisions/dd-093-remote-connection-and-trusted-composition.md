@@ -84,6 +84,13 @@ missing receipts never prove no effects. No payload, result body, raw proof or
 consent grant belongs in this journal. Logical quotas and physical database
 limits bound retention; corrupt state refuses rather than recreating silently.
 
+For in-flight duplicates, pin only owner metadata and use read-only exact journal
+lookup without claiming another effectful slot. Share acceptance identity and
+expiry rules, then recheck independently inside the acceptance transaction for
+new work. Metadata borrowing exposes no composer. The host separately acquires
+the fixed receipt-control reservation and finalizes late journal closure after
+real reservations end; lifecycle observation does not grant authority.
+
 ## Alternatives
 
 Using local keyless composition remotely would inherit privileges that were

@@ -79,6 +79,21 @@ class CloseOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class OwnerBorrow:
+    """Pin live metadata only; no composer or application dispatch capability.
+
+    Private host use: resolve an exact retained duplicate, then acquire the
+    separate fixed invocation.read reservation before any receipt disclosure.
+    """
+
+    owner_id: str
+    receipt_ownership: ReceiptOwnership = field(repr=False)
+    recovery_digest: str = field(repr=False)
+    credential: VerifiedRemoteCredential = field(repr=False)
+    service_generation: str
+
+
+@dataclass(frozen=True, slots=True)
 class OwnerReservation:
     """Retain live admission through actual execution, finalisation and projection."""
 
@@ -276,18 +291,13 @@ class RemoteOwners:
         return entry
 
     @contextmanager
-    def reserve(self, *, owner_id: str, live_proof: str, bearer: str,
-                surface: EntrySurface, command_id: str):
-        """Accept work until its actual execution, finalisation and delivery end.
-
-        Already accepted reservations drain on close; no new reservation can
-        enter. HTTP must acquire this inside its shielded real-worker lifetime,
-        never around a cancellable await that can abandon the synchronous work.
-        """
+    def _retain(self, *, owner_id: str, live_proof: str, bearer: str,
+                surface: EntrySurface, command_id: str, claim_effectful: bool):
+        """Share live scope checks and lifetime bookkeeping, never filesystem I/O under the mutex."""
         entry = self._attach(owner_id, live_proof, bearer, surface)
         authority = self._admission_authority(owner_id, entry)
         entry.authority.require_command(authority, command_id)
-        effectful = self._entries[command_id].effect_class is not EffectClass.NONE
+        effectful = claim_effectful and self._entries[command_id].effect_class is not EffectClass.NONE
         with self._lock:
             if self._stopping:
                 raise OwnerLifecycleError("stopping")
@@ -299,9 +309,7 @@ class RemoteOwners:
             if effectful:
                 entry.effectful = True
         try:
-            yield OwnerReservation(owner_id, entry.composer,
-                ReceiptOwnership(self._resource, entry.principal, entry.authority.kind, owner_id),
-                entry.recovery_digest, entry.credential, self._generation)
+            yield entry
         finally:
             with self._lock:
                 entry.active -= 1
@@ -311,6 +319,48 @@ class RemoteOwners:
                 self._changed.notify_all()
             if destroy:
                 self._destroy(owner_id, entry)
+
+    @contextmanager
+    def reserve(self, *, owner_id: str, live_proof: str, bearer: str,
+                surface: EntrySurface, command_id: str):
+        """Retain admitted work through its REAL execution/finalisation/projection.
+
+        Acquire inside the shielded real-worker lifetime, not around a cancellable
+        HTTP await. Close ends new admission; already accepted reservations drain.
+        """
+        with self._retain(owner_id=owner_id, live_proof=live_proof, bearer=bearer,
+                          surface=surface, command_id=command_id, claim_effectful=True) as entry:
+            yield OwnerReservation(owner_id, entry.composer,
+                ReceiptOwnership(self._resource, entry.principal, entry.authority.kind, owner_id),
+                entry.recovery_digest, entry.credential, self._generation)
+
+    @contextmanager
+    def borrow(self, *, owner_id: str, live_proof: str, bearer: str,
+               surface: EntrySurface, command_id: str):
+        """Pin authenticated metadata without claiming the effectful slot.
+
+        This is not application admission. Only trusted duplicate lookup uses
+        these facts; canonical STATUS separately reserves invocation.read and
+        rechecks its current permissions before disclosure. No arbitrary domain
+        command can obtain a composer or bypass the application execution gate.
+        """
+        with self._retain(owner_id=owner_id, live_proof=live_proof, bearer=bearer,
+                          surface=surface, command_id=command_id, claim_effectful=False) as entry:
+            yield OwnerBorrow(owner_id,
+                ReceiptOwnership(self._resource, entry.principal, entry.authority.kind, owner_id),
+                entry.recovery_digest, entry.credential, self._generation)
+
+    def is_accepting(self, owner_id: str) -> bool:
+        """Observe lifetime metadata only; True is NOT authentication or a grant.
+
+        Trusted host finalisation uses False after releasing a reservation to
+        close late-created journal metadata. No credential/configuration I/O or
+        callback runs under this mutex, and this never reopens an owner.
+        """
+        _owner_selector(owner_id)
+        with self._lock:
+            entry = self._owners.get(owner_id)
+            return not self._stopping and entry is not None and not entry.closing
 
     @staticmethod
     def _claim_destruction(entry):

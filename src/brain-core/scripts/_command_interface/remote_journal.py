@@ -176,6 +176,14 @@ class JournalLimits:
             raise JournalError("invalid") from None
 
 
+def _validate_invocation_request(sequence: int, command_id: str,
+                                 command_version: int, request_digest: str) -> None:
+    _integer(sequence)
+    _integer(command_version)
+    _command_id(command_id)
+    _request_digest(request_digest)
+
+
 @dataclass(frozen=True, slots=True)
 class RecordedInvocation:
     """Durable acceptance locator; presence never asserts execution or effects."""
@@ -192,11 +200,8 @@ class RecordedInvocation:
     def __post_init__(self):
         if not isinstance(self.owner, JournalOwner):
             raise JournalError("invalid")
-        _integer(self.sequence)
-        _integer(self.command_version)
+        _validate_invocation_request(self.sequence, self.command_id, self.command_version, self.request_digest)
         _identity(self.invocation_id)
-        _command_id(self.command_id)
-        _request_digest(self.request_digest)
         if _utc(self.expires_at) <= _utc(self.accepted_at):
             raise JournalError("invalid")
 
@@ -448,12 +453,59 @@ class RemoteOperationJournal:
                 or own[1] + bytes_ > self._limits.principal_bytes):
             raise JournalError("capacity")
 
+    def _retained_or_next(self, connection, owner: JournalOwner, sequence: int,
+                          command_id: str, command_version: int, request_digest: str,
+                          now: datetime):
+        """Read shared immutable identity/expiry/high-water rules in one transaction."""
+        prior_owner = connection.execute("SELECT * FROM owners WHERE owner_id=?", (owner.owner_id,)).fetchone()
+        if prior_owner is None:
+            if sequence != 1:
+                raise JournalError("sequence")
+            return None, None
+        if not self._matches(prior_owner, owner):
+            raise JournalError("conflict")
+        if prior_owner["closed"]:
+            raise JournalError("closed")
+        previous = connection.execute("SELECT * FROM invocations WHERE owner_id=? AND sequence=?",
+                                      (owner.owner_id, sequence)).fetchone()
+        if previous is not None:
+            retained = self._record(prior_owner, previous)
+            if now >= retained.expires_at:
+                raise JournalError("expired")
+            if (retained.command_id, retained.command_version, retained.request_digest) != (
+                    command_id, command_version, request_digest):
+                raise JournalError("conflict")
+            return prior_owner, retained
+        if sequence <= prior_owner["highwater"]:
+            raise JournalError("expired")
+        if sequence != prior_owner["highwater"] + 1:
+            raise JournalError("sequence")
+        return prior_owner, None
+
+    def lookup(self, owner: JournalOwner, sequence: int, command_id: str,
+               command_version: int, request_digest: str) -> RecordedInvocation | None:
+        """Inspect an exact live-owner duplicate; never accept or renew work.
+
+        The trusted host must hold its authenticated metadata borrow/reservation.
+        A locator/dataclass is not authority. None means only an admissible NEXT
+        sequence at this snapshot, not durable acceptance or proof of no effects.
+        Canonical STATUS separately admits any receipt disclosure.
+        """
+        self._check_owner(owner)
+        _validate_invocation_request(sequence, command_id, command_version, request_digest)
+        now = _utc(self._clock())
+        with self._transaction(write=False) as connection:
+            _prior_owner, retained = self._retained_or_next(connection, owner, sequence,
+                command_id, command_version, request_digest, now)
+            return retained
+
     def accept(self, owner: JournalOwner, sequence: int, command_id: str,
                command_version: int, request_digest: str) -> Acceptance:
         """Commit an invocation selected by the outer live-proof manager.
 
-        The caller must already hold its live-owner admission/close exclusion;
-        this journal does not make a caller-constructed JournalOwner authoritative.
+        The caller must hold an actual admitted reservation, not just a metadata
+        borrow. It pins native owner lifetime; closing may still begin concurrently.
+        This journal does not make a caller-constructed JournalOwner authoritative.
         """
         self._check_owner(owner)
         now = _utc(self._clock())
@@ -465,29 +517,11 @@ class RemoteOperationJournal:
                                     command_version, request_digest, now, expiry)
         with self._transaction(write=True) as connection:
             # close_owner shares this process lock; persisted closure is checked
-            # below. The outer manager owns admission/close exclusion.
-            prior_owner = connection.execute("SELECT * FROM owners WHERE owner_id=?", (owner.owner_id,)).fetchone()
-            if prior_owner is not None:
-                if not self._matches(prior_owner, owner):
-                    raise JournalError("conflict")
-                if prior_owner["closed"]:
-                    raise JournalError("closed")
-                previous = connection.execute("SELECT * FROM invocations WHERE owner_id=? AND sequence=?",
-                                              (owner.owner_id, sequence)).fetchone()
-                if previous is not None:
-                    retained = self._record(prior_owner, previous)
-                    if now >= retained.expires_at:
-                        raise JournalError("expired")
-                    if (retained.command_id, retained.command_version, retained.request_digest) != (
-                            command_id, command_version, request_digest):
-                        raise JournalError("conflict")
-                    return Acceptance(retained, False)
-                if sequence <= prior_owner["highwater"]:
-                    raise JournalError("expired")
-                if sequence != prior_owner["highwater"] + 1:
-                    raise JournalError("sequence")
-            elif sequence != 1:
-                raise JournalError("sequence")
+            # below. The reservation pins native lifetime, not the closing flag.
+            prior_owner, retained = self._retained_or_next(connection, owner, sequence,
+                command_id, command_version, request_digest, now)
+            if retained is not None:
+                return Acceptance(retained, False)
             owner_size = self._owner_size(owner)
             record_size = self._record_size(record)
             self._check_capacity(connection, owner.ownership.principal, 1 + (prior_owner is None),

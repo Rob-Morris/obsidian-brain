@@ -321,6 +321,15 @@ permissions and canonical disclosure. Canonical receipts own outcomes. An
 accepted mapping without a final receipt remains unknown and cannot authorise
 replay, including after expiry pruning or service restart.
 
+Authenticated duplicate inspection can pin owner metadata without taking its
+effectful slot or exposing a composer. Read-only journal lookup repeats the same
+binding, expiry and high-water rules as acceptance; an admissible next-sequence
+observation is not acceptance or permission to replay. Receipt disclosure still
+requires a separate fixed control reservation and the canonical opening/closing
+stamp checks. The host observes lifecycle state after releasing real work to
+close late-created journal metadata; that observation is neither authentication
+nor an atomic acceptance fence.
+
 These are internal foundations, not enabled remote selection or a deployed HTTP
 service. Hosted transport ownership, durable recovery, setup and native Ubuntu
 acceptance remain pending. See [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).
