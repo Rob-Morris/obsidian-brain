@@ -195,64 +195,28 @@ def compose_direct_context(
     )
 
 
-class DirectContextComposer:
-    """Compose invocations while retaining safe process-scoped read state."""
+class _TrustedContextComposer:
+    """Shared invocation, provider and output composition after trusted admission."""
 
-    def __init__(
-        self,
-        *,
-        vault_root: Path,
-        catalogue: ApplicationCatalogue | None = None,
-        operator_key: str | None = None,
-        workspace_dir: Path | None = None,
-        clock=None,
-        derived_snapshots=None,
-        session_mirror=None,
-        owner_attachment=None,
-        owner_unavailable_reason: str | None = None,
-        transport_identity=None,
-        owner_initialisation_allowed: bool = False,
-    ):
+    def __init__(self, *, vault_root, catalogue, owner_store, context_kind,
+                 context_id, close_channel, workspace_dir=None, clock=None,
+                 derived_snapshots=None, session_mirror=None,
+                 owner_unavailable_reason=None):
         self._clock = clock or SystemClock()
         self._root = _require_vault(vault_root)
-        if owner_attachment is not None and owner_unavailable_reason is not None:
-            raise DirectContextError("an attached owner cannot also be unavailable")
-        self._owner_attachment = owner_attachment
-        self._owner_store = owner_attachment.connect(self._root) if owner_attachment is not None else None
+        self._catalogue = catalogue
+        self._owner_store = owner_store
+        self._context_kind, self._context_id = context_kind, context_id
+        self._close_channel = close_channel
         self.owner_unavailable_reason = owner_unavailable_reason
-        self._closed = False
-        self._context_kind = (transport_identity.kind if transport_identity is not None else
-                              owner_attachment.kind if owner_attachment is not None else "standalone")
-        self._context_id = (transport_identity.context_id if transport_identity is not None else
-                            self._owner_store.identity.context_id if self._owner_store is not None else str(uuid.uuid4()))
-        if self._owner_store is not None and (
-                self._context_id != self._owner_store.identity.context_id
-                or self._context_kind != owner_attachment.kind):
-            raise DirectContextError("transport identity does not match its private owner")
-        self._consent_store = self._owner_store if self._owner_store is not None else MemoryStateStore()
-        self._owner_initialisation_allowed = owner_initialisation_allowed
-        self._owner_auth = None
-        self._catalogue = catalogue or current_application_catalogue()
-        self._operator_key = operator_key
+        self._consent_store = owner_store if owner_store is not None else MemoryStateStore()
         self._workspace_dir = workspace_dir
-        self._derived_snapshots = (
-            derived_snapshots
-            if derived_snapshots is not None
-            else FileDerivedSnapshotStore(self._root)
-        )
+        self._derived_snapshots = (derived_snapshots if derived_snapshots is not None
+                                  else FileDerivedSnapshotStore(self._root))
         self._session_mirror = session_mirror
+        self._closed = False
         self._lock = threading.RLock()
-        self._identity_signature = None
-        self._identity: DirectIdentity | None = None
-        self._brain_id_signature = None
-        self._cached_brain_id: str | None = None
-        self._capability_state: tuple[
-            DirectIdentity,
-            Path | None,
-            DependencyTier,
-            CapabilityRefresher,
-            CapabilitySnapshot,
-        ] | None = None
+        self._capability_state = None
 
     @property
     def owner_store(self):
@@ -263,7 +227,7 @@ class DirectContextComposer:
 
     @property
     def owner_kind(self) -> str | None:
-        return self._owner_attachment.kind if self._owner_attachment is not None else None
+        return self._context_kind if self._owner_store is not None else None
 
     def close(self) -> None:
         """Release this caller's channel without ending the proxy/job owner's lifetime."""
@@ -271,50 +235,31 @@ class DirectContextComposer:
             if self._closed:
                 return
             self._closed = True
-        if self._owner_attachment is not None:
-            self._owner_attachment.close()
+        if self._close_channel is not None:
+            self._close_channel()
 
     @property
     def catalogue(self) -> ApplicationCatalogue:
         return self._catalogue
 
     def identity(self) -> DirectIdentity:
-        if self._closed:
-            raise DirectContextError("direct context composer is closed")
-        with self._lock:
-            if self._owner_store is not None and self._owner_auth is None:
-                self._owner_auth = OwnerAuthentication(self._owner_store, self._owner_store.identity,
-                    brain_id=self._brain_id(), kind=self._context_kind)
-            binding = (self._owner_auth.binding(required=not self._owner_initialisation_allowed)
-                       if self._owner_auth is not None else None)
-            signature = (authorisation_config_signature(self._root), binding)
-            if self._identity is not None and signature == self._identity_signature:
-                return self._identity
-            try:
-                identity = resolve_direct_identity(vault_root=self._root, catalogue=self._catalogue,
-                    operator_key=self._operator_key, delegated_binding=binding)
-            except brain_config.OperatorBindingRevoked:
-                if self._owner_auth is not None:
-                    self._owner_auth.revoke()
-                raise
-            if self._owner_auth is not None and binding is None:
-                self._owner_auth.seed(identity.resolved.authentication_binding)
-                self._owner_initialisation_allowed = False
-                signature = (signature[0], identity.resolved.authentication_binding)
-            self._identity, self._identity_signature = identity, signature
-            return identity
+        raise DirectContextError("trusted composition requires a concrete authority owner")
+
+    def _admit_identity(self, command_id):
+        return self.identity()
 
     def _consent_identity(self, identity):
         return ConsentIdentity(self._brain_id(), str(self._root), identity.principal,
             self._context_id, self._context_kind, identity.resolved.permission_generation,
             f"{self._catalogue.interface_epoch}:{self._catalogue.fingerprint}")
 
+    def _refresh_authorisation(self):
+        current = self.identity()
+        return self._consent_identity(current), current.resolved.policy
+
     def _authorisation(self, identity):
-        def refresh():
-            current = self.identity()
-            return self._consent_identity(current), current.resolved.policy
         service = ConsentService(self._consent_store, self._consent_identity(identity), identity.resolved.policy,
-            {entry.command_id: entry.command_version for entry in self._catalogue.entries}, refresh=refresh)
+            {entry.command_id: entry.command_version for entry in self._catalogue.entries}, refresh=self._refresh_authorisation)
         ownership = ReceiptOwnership(self._brain_id(), identity.principal, self._context_kind,
             None if self._context_kind == "standalone" else self._context_id)
         receipts = OwnedReceiptStore(self._root, self._clock, ownership=ownership)
@@ -330,7 +275,7 @@ class DirectContextComposer:
             unavailable_reason=self.owner_unavailable_reason,
             source="host-request" if self._context_kind == "mcp-instance" else "cli-request")
 
-    def compose(
+    def _compose(
         self,
         *,
         command_id: str | None = None,
@@ -348,8 +293,7 @@ class DirectContextComposer:
         (kind ``cli-job``) and the MCP server never are.
         """
 
-        identity = self.identity()
-        merged = identity.config
+        identity = self._admit_identity(command_id)
         profile = identity.profile
         allowed_tools = identity.allowed_tools
         authorisation = self._authorisation(identity)
@@ -468,17 +412,7 @@ class DirectContextComposer:
         return replace(context, result_delivery=delivery)
 
     def _brain_id(self) -> str:
-        signature = _path_signature(Path(vault_registry.registry_path()))
-        with self._lock:
-            if (
-                self._cached_brain_id is not None
-                and signature == self._brain_id_signature
-            ):
-                return self._cached_brain_id
-            brain_id = resolve_direct_brain_id(self._root)
-            self._cached_brain_id = brain_id
-            self._brain_id_signature = signature
-            return brain_id
+        raise DirectContextError("trusted composition requires a fixed Brain identity")
 
     def _capability_refresher_for(
         self,
@@ -518,6 +452,86 @@ class DirectContextComposer:
                 baseline,
             )
             return refresher, baseline
+
+
+class DirectContextComposer(_TrustedContextComposer):
+    """Compose local calls with their existing default and private-owner rules."""
+
+    def __init__(self, *, vault_root: Path, catalogue: ApplicationCatalogue | None = None,
+                 operator_key: str | None = None, workspace_dir: Path | None = None,
+                 clock=None, derived_snapshots=None, session_mirror=None,
+                 owner_attachment=None, owner_unavailable_reason: str | None = None,
+                 transport_identity=None, owner_initialisation_allowed: bool = False):
+        root = _require_vault(vault_root)
+        if owner_attachment is not None and owner_unavailable_reason is not None:
+            raise DirectContextError("an attached owner cannot also be unavailable")
+        owner_store = owner_attachment.connect(root) if owner_attachment is not None else None
+        kind = (transport_identity.kind if transport_identity is not None else
+                owner_attachment.kind if owner_attachment is not None else "standalone")
+        context_id = (transport_identity.context_id if transport_identity is not None else
+                      owner_store.identity.context_id if owner_store is not None else str(uuid.uuid4()))
+        if owner_store is not None and (context_id != owner_store.identity.context_id
+                                       or kind != owner_attachment.kind):
+            raise DirectContextError("transport identity does not match its private owner")
+        super().__init__(vault_root=root, catalogue=catalogue or current_application_catalogue(),
+            owner_store=owner_store, context_kind=kind, context_id=context_id,
+            close_channel=owner_attachment.close if owner_attachment is not None else None,
+            workspace_dir=workspace_dir, clock=clock, derived_snapshots=derived_snapshots,
+            session_mirror=session_mirror, owner_unavailable_reason=owner_unavailable_reason)
+        self._owner_initialisation_allowed = owner_initialisation_allowed
+        self._owner_auth = None
+        self._operator_key = operator_key
+        self._identity_signature = None
+        self._identity = None
+        self._brain_id_signature = None
+        self._cached_brain_id = None
+
+    def identity(self) -> DirectIdentity:
+        if self._closed:
+            raise DirectContextError("direct context composer is closed")
+        with self._lock:
+            if self._owner_store is not None and self._owner_auth is None:
+                self._owner_auth = OwnerAuthentication(self._owner_store, self._owner_store.identity,
+                    brain_id=self._brain_id(), kind=self._context_kind)
+            binding = (self._owner_auth.binding(required=not self._owner_initialisation_allowed)
+                       if self._owner_auth is not None else None)
+            signature = (authorisation_config_signature(self._root), binding)
+            if self._identity is not None and signature == self._identity_signature:
+                return self._identity
+            try:
+                identity = resolve_direct_identity(vault_root=self._root, catalogue=self._catalogue,
+                    operator_key=self._operator_key, delegated_binding=binding)
+            except brain_config.OperatorBindingRevoked:
+                if self._owner_auth is not None:
+                    self._owner_auth.revoke()
+                raise
+            if self._owner_auth is not None and binding is None:
+                self._owner_auth.seed(identity.resolved.authentication_binding)
+                self._owner_initialisation_allowed = False
+                signature = (signature[0], identity.resolved.authentication_binding)
+            self._identity, self._identity_signature = identity, signature
+            return identity
+
+    def _brain_id(self) -> str:
+        signature = _path_signature(Path(vault_registry.registry_path()))
+        with self._lock:
+            if (
+                self._cached_brain_id is not None
+                and signature == self._brain_id_signature
+            ):
+                return self._cached_brain_id
+            brain_id = resolve_direct_brain_id(self._root)
+            self._cached_brain_id = brain_id
+            self._brain_id_signature = signature
+            return brain_id
+
+    def compose(self, *, command_id: str | None = None, dry_run: bool = False,
+                invocation_id: str | None = None, operation_id: str | None = None,
+                maintenance_invoker: bool = False, result_session: str | None = None):
+        """Preserve local defaults and explicit maintenance authority at composition."""
+        return self._compose(command_id=command_id, dry_run=dry_run,
+            invocation_id=invocation_id, operation_id=operation_id,
+            maintenance_invoker=maintenance_invoker, result_session=result_session)
 
 
 def _access_configuration(resolved):

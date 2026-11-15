@@ -1,6 +1,7 @@
 """Strict remote grants/surface/locality and canonical consent refresh."""
 
 from copy import deepcopy
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ import pytest
 import config
 from _common import hash_key
 from _common._yaml import dump_mapping_text
-from _bootstrap.consent_state import MemoryStateStore
+from _bootstrap.consent_owner import ConsentOwner
 from _bootstrap import private_files
 from _application.consent import ConsentError, ConsentService
 from _application.access_session import AuthorisationSession
@@ -43,8 +44,9 @@ def remote(tmp_path):
         credentials[key] = credential
     resolver = RemoteAuthorisationResolver(vault_root=root, resource_id=resource,
         service_generation=generation, catalogue=catalogue, credentials=registry)
-    return SimpleNamespace(root=root, path=path, raw=raw, registry=registry,
-                           resolver=resolver, credentials=credentials, now=now)
+    with ExitStack() as cleanup:
+        yield SimpleNamespace(root=root, path=path, raw=raw, registry=registry,
+                              resolver=resolver, credentials=credentials, now=now, cleanup=cleanup)
 
 
 def authenticate(remote, key="one-mcp"):
@@ -121,12 +123,13 @@ def test_current_empty_grant_denies_reads_without_local_default_fallback(remote)
 
 
 def consent_service(remote, authority):
-    supplier = remote.resolver.refresh_supplier(authority.credential, context_id=str(uuid4()),
-        kind="mcp-instance" if authority.credential.surface is EntrySurface.MCP else "cli-job")
-    identity, policy = supplier()
+    owner = ConsentOwner(remote.root)
+    remote.cleanup.callback(owner.close)
+    bound = remote.resolver.bind_owner(authority.credential, owner=owner)
+    identity, policy = bound.refresh()
     catalogue = current_application_catalogue()
-    return ConsentService(MemoryStateStore(), identity, policy,
-        {entry.command_id: entry.command_version for entry in catalogue.entries}, refresh=supplier)
+    return ConsentService(owner.store, identity, policy,
+        {entry.command_id: entry.command_version for entry in catalogue.entries}, refresh=bound.refresh)
 
 
 @pytest.mark.parametrize("change", ["credential-revoke", "credential-expire", "remove-registration", "rotate-registration", "grant-loss"])
@@ -176,8 +179,10 @@ def test_new_service_generation_changes_permission_identity_and_cannot_claim_mcp
         service_generation=str(uuid4()), catalogue=current_application_catalogue(), credentials=remote.registry)
     current = resolver.resolve(first.credential)
     assert first.resolved.permission_generation != current.resolved.permission_generation
-    with pytest.raises(ValueError):
-        resolver.refresh_supplier(first.credential, context_id=str(uuid4()), kind="cli-job")
+    owner = ConsentOwner(remote.root)
+    remote.cleanup.callback(owner.close)
+    bound = resolver.bind_owner(first.credential, owner=owner)
+    assert bound.kind == "mcp-instance"
 
 
 def test_removed_registration_cannot_restore_old_owner_even_when_config_bytes_return(remote):

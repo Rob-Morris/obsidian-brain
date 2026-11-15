@@ -123,36 +123,95 @@ class RemoteAuthorisationResolver:
         if entry.command_id not in authority.resolved.policy.permissions:
             raise RemoteAuthorityError("permission", "Current Brain permissions deny this command.")
 
-    def refresh_supplier(self, credential: VerifiedRemoteCredential, *, context_id: str, kind: str):
-        """Bind an immutable host-chosen owner to current credential and Brain policy.
-
-        The callback belongs on ConsentService.refresh and disclosure checks.
-        Rejected remote credentials end this attachment permanently; a new
-        credential or registration can establish only a fresh owner.
-        """
-        expected_kind = "mcp-instance" if credential.surface is EntrySurface.MCP else "cli-job"
-        if kind != expected_kind:
-            raise ValueError("Remote owner kind does not match credential surface.")
+    def _authority_supplier(self, credential):
+        """Retain terminal credential rejection for one logical owner lifetime."""
         ended = False
         owner_lock = threading.RLock()
 
-        def current_authority():
+        def current():
             nonlocal ended
-            if ended:
-                raise RemoteAuthorityError("context_changed", "Remote owner authority ended; start a fresh owner.")
-            try:
-                authority = self.resolve(credential)
-            except RemoteAuthorityError as error:
-                if error.reason in {"authentication", "context_changed"}:
-                    ended = True
-                raise
-            identity = ConsentIdentity(self._resource_id, str(self._root), authority.resolved.principal,
-                context_id, kind, authority.resolved.permission_generation,
-                f"{self._service_generation}:{self._catalogue.interface_epoch}:{self._catalogue.fingerprint}")
-            return identity, authority.resolved.policy
-
-        def refresh():
             with owner_lock:
-                return current_authority()
+                if ended:
+                    raise RemoteAuthorityError("context_changed", "Remote owner authority ended; start a fresh owner.")
+                try:
+                    return self.resolve(credential)
+                except RemoteAuthorityError as error:
+                    if error.reason in {"authentication", "context_changed"}:
+                        ended = True
+                    raise
 
-        return refresh
+        return current
+
+    def _consent_identity(self, resolved, *, context_id, kind):
+        return ConsentIdentity(self._resource_id, str(self._root), resolved.principal,
+            context_id, kind, resolved.permission_generation,
+            f"{self._service_generation}:{self._catalogue.interface_epoch}:{self._catalogue.fingerprint}")
+
+    @staticmethod
+    def _owner_kind(credential):
+        return "mcp-instance" if credential.surface is EntrySurface.MCP else "cli-job"
+
+    def bind_owner(self, credential: VerifiedRemoteCredential, *, owner):
+        """Bind a real service-private owner, retained across caller reconnects."""
+        return RemoteOwnerAuthority(self, credential, owner=owner)
+
+
+class RemoteOwnerAuthority:
+    """One fixed remote credential and private owner, independent of connections."""
+
+    def __init__(self, resolver: RemoteAuthorisationResolver, credential: VerifiedRemoteCredential, *, owner):
+        from _bootstrap.consent_owner import ConsentOwner
+
+        if not isinstance(owner, ConsentOwner):
+            raise ValueError("Remote composition requires a service-private consent owner.")
+        self._resolver = resolver
+        self._current = resolver._authority_supplier(credential)
+        authority = self._current()
+        if owner.identity.vault_root != str(resolver._root):
+            raise ValueError("Remote owner belongs to another Brain.")
+        # Bind once, rather than permitting a new supplier to forget this
+        # owner's terminal authentication rejection. Reconnects retain this
+        # object; they open another private connection, never another binding.
+        key = "identity/remote-authority"
+        snapshot = owner.store.snapshot((key,))
+        registration = {"schema": "brain.remote-owner-authority/1",
+            "resource_id": resolver._resource_id,
+            "credential_id": authority.credential.credential_id,
+            "credential_generation": authority.credential.generation,
+            "surface": authority.credential.surface.value,
+            "service_generation": resolver._service_generation}
+        if key in snapshot.values or not owner.store.compare_exchange(snapshot.versions, {key: registration}):
+            raise ValueError("Remote owner is already bound; retain its existing authority.")
+        self.owner = owner
+        self.kind = resolver._owner_kind(authority.credential)
+        self.context_id = owner.identity.context_id
+
+    @property
+    def vault_root(self):
+        return self._resolver._root
+
+    @property
+    def resource_id(self):
+        return self._resolver._resource_id
+
+    @property
+    def catalogue(self):
+        return self._resolver._catalogue
+
+    def current(self):
+        """Refuse ended owners before checking the pinned credential and current grants."""
+        # Owner closure ends every connection and cannot be repaired by bearer
+        # authentication. A replacement composer must retain this bound object.
+        self.owner.store.snapshot(())
+        return self._current()
+
+    def require_command(self, authority, command_id):
+        self._resolver.require_command(authority, command_id)
+
+    def consent_identity(self, resolved):
+        return self._resolver._consent_identity(resolved, context_id=self.context_id, kind=self.kind)
+
+    def refresh(self):
+        """Refresh effect/disclosure authority without reopening the owner or granting consent."""
+        authority = self.current()
+        return self.consent_identity(authority.resolved), authority.resolved.policy

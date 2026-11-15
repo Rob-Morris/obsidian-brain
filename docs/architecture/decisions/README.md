@@ -132,6 +132,7 @@ Each DD captures the reasoning behind an architectural decision at the time it w
 | DD-090 | Semantic relationships and selected history | Accepted | [dd-090](dd-090-semantic-relationships-and-history.md) |
 | DD-091 | Invocation result navigation | Accepted | [dd-091](dd-091-invocation-result-navigation.md) |
 | DD-092 | Long-operation health and development test control | Accepted | [dd-092](dd-092-long-operation-health-and-test-control.md) |
+| DD-093 | Remote connections and trusted application composition | Accepted | [dd-093](dd-093-remote-connection-and-trusted-composition.md) |
 
 ---
 
@@ -158,3 +159,4 @@ Related decisions grouped by domain. Arrows show supersede/extend chains.
 
 - **Invocation delivery:** DD-061/DD-062/DD-073 → DD-091 (private result sessions, bounded delivery, live query freshness and exceptional-output continuation).
 - **Long work and verification:** DD-028 → DD-092 (actual-child health, cooperative contributor test control and surviving development evidence; release gates remain complete).
+- **Remote connections:** DD-061/DD-073/DD-091 → DD-093 (scoped trust, explicit remote authority and shared trusted composition; hosted delivery remains separately gated).
