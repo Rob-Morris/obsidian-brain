@@ -286,6 +286,19 @@ ends. A successful navigation command can carry an originating error envelope.
 Known pre-dispatch refusals use closed codes and fixed local diagnostics; a
 refusal now cannot settle an earlier lost invocation response or permit replay.
 
+Private client recovery records retain original-owner scope, recovery proof,
+known holder and per-attempt command/digest evidence. Accepted server locators
+are create-once and must match the exact stored intent. They contain no live
+proof, bearer, request body, outcome or consent snapshot; reopening storage
+restores no live owner or sequence allocator. Explicit selection checks resource
+and surface. Original key/profile fingerprints are provenance, allowing a
+legitimately reissued current credential to recover the same old namespace under
+the server's current checks. Local storage bounds records and bytes; publication
+uses the existing private-file and cross-process-lock owners. Only explicit
+validated forgetting removes an owner family, preserving unrelated records and
+charging abandoned stages. The eventual client must complete these writes before
+sending effects; the storage primitive alone cannot enforce network ordering.
+
 Private hosted composition requires a verified registered identity and explicit
 current profile even for reads. A server-issued MCP/CLI ceiling, canonical
 projection, supported locality and current Brain permissions jointly constrain
