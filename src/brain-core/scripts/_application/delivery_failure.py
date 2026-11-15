@@ -15,7 +15,7 @@ class DeliveryFailure(Exception):
         super().__init__(message)
 
     def navigation_error(self, command_id: str, command_version: int,
-                         result_id: str) -> "NavigationDeliveryError":
+                         result_id: str | None) -> "NavigationDeliveryError":
         """Keep a failed navigation distinct from its retained source outcome."""
         return NavigationDeliveryError(command_id, command_version,
             CommandError(ErrorCode.CAPABILITY_UNAVAILABLE, self.message),
@@ -27,4 +27,4 @@ class NavigationDeliveryError(Error):
     """Known no-effect navigation failure carrying sanitised delivery recovery."""
 
     failure: DeliveryFailure
-    result_id: str
+    result_id: str | None

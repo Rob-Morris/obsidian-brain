@@ -136,11 +136,12 @@ masquerade as source execution failures. Follow `delivery.continuation` with
 the same result ID and session until complete. Text has no additional source
 cursor. Genuine domain cursors, including graph traversal, retain their rules.
 
-`result.read` v2 accepts:
+`result.read` v3 accepts:
 
 | Field | Contract |
 |---|---|
-| `result_id` | Required owned retained invocation ID. |
+| `result_id` | Owned retained result ID. Select exactly one of `result_id` or `invocation_id`; both require the owning `brain_session`. |
+| `invocation_id` | Exact originating invocation ID within the owning result session. Recovers its current published result without rerunning the source. Pending, superseded, cleared, missing or ambiguous matches are unavailable. |
 | `page` | Omitted/null follows the continuation, or starts at 1 without one. Explicit positive integers are absolute, including 1; 0 means get-all intent; `"+1"`/`"-1"` are relative to a supplied continuation. Applies to `@outcome` too. |
 | `continuation` | Opaque versioned string token, or null. Pass the returned value unchanged with the same result ID and session; preserves view size and selection. Use explicit request controls to change navigation. |
 | `page_unit` | Optional `bytes`, `lines`, `records` or `fields`. Text defaults to bytes and supports explicit lines; other results accept only their own unit. Continuations preserve the mode. |
@@ -148,6 +149,14 @@ cursor. Genuine domain cursors, including graph traversal, retain their rules.
 | `max_pages` | Positive selection limit across calls, or `"all"` for the complete set. Query selections default to 10 pages; retained output has no default page-count cap. |
 | `anchor` | Zero-based text character offset, or record/field position, for anchored navigation or mode/size changes; page 0 explicitly anchors at the beginning. |
 | `detail` | Returned child reference. Text supports the same page/anchor controls; linked structured details use the returned continuation or `delivery.next_detail`, and reject unsupported page/anchor/extent overrides. |
+
+A successful invocation-selector read returns the concrete `delivery.result_id`
+and verified `delivery.originating_invocation_digest`, a fixed SHA256 binding of
+the exact selector's UTF-8 bytes. CLI validation checks this correlation without
+echoing potentially long IDs. Use the result ID with returned continuations for
+later navigation. An invocation ID is a
+locator, not holder proof or consent. Unavailable output does not establish the
+originating execution outcome and is never permission to replay a mutation.
 
 Each call returns at most one response page, including `page: 0`; get-all is
 not a multi-page bundle. Exact physical counts use byte-aware page boundaries.
@@ -531,7 +540,7 @@ Historical Claude Code, Codex CLI and Grok captures verify fresh and resumed dis
 
 The application projection now shares repeated shapes with local `$defs`/`$ref`, preserving descriptions and defaults at each use. Equivalent numeric unions, string enums and identical discriminator branches are compacted without changing typed requests or validation. Examples still use the inline schema. Graph cursors remain structured. Only the accepted-but-unused disposition argument on `artefact.create` was removed; the other 16 native consumers retain it.
 
-The full application-inventory target is **20,000 tokens**, superseding the former 16,384 headroom gate. The current pinned whole-array replay measures **21,164 Claude / 21,221 Codex tokens** for 93 application tools: **both exceed the target**. This excludes the proxy's three recovery tools and is not measured host loading or billed usage. The current capture records the target and excess; the measured regression baselines remain **21,465 Claude / 21,501 Codex tokens**. Tests prevent unexplained growth and verify the known excess; passing them does not certify target compliance or current-harness compatibility.
+The full application-inventory target is **20,000 tokens**, superseding the former 16,384 headroom gate. The current pinned whole-array replay measures **21,386 Claude / 21,441 Codex tokens** for 94 application tools: **both exceed the target**. This excludes the proxy's three recovery tools and is not measured host loading or billed usage. The current capture records the target and excess; the measured regression baselines remain **21,465 Claude / 21,501 Codex tokens**. Tests prevent unexplained growth and verify the known excess; passing them does not certify target compliance or current-harness compatibility.
 
 Every tool retains the hard **3,072-token maximum**. The ordinary compact target remains 512; reviewed exceptions are:
 
@@ -541,7 +550,6 @@ Every tool retains the hard **3,072-token maximum**. The ordinary compact target
 | `document.replace-text` | Revision-bound matching and native disposition controls |
 | `document.write-body` | Typed content, body operations, revisions and required dispositions |
 | `relationship.check` | Explicit scoped assessment and transcript-policy inputs |
-| `relationship.query` | Structured graph cursor and native-scope selectors; above 512 only in the Claude replay |
 
 `resource.create` is now compact and no longer needs an exception. Historical metadata captures remain unchanged; `command_interface_granular_mcp_projection_v2.json` contains the current deterministic replay.
 

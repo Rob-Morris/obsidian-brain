@@ -1,7 +1,8 @@
 """Typed result.read navigation over an authenticated retained invocation."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import ClassVar, Literal, Mapping
 
+from _bootstrap.result_metadata import MAX_RETAINED_INVOCATION_BYTES, retained_invocation_digest
 from .._decoding import reject_unexpected
 from .._read_support import catalogue_entry as reader_entry
 from ..delivery_failure import DeliveryFailure
@@ -17,10 +18,11 @@ class ResultReadPayload:
 @dataclass(frozen=True, slots=True)
 class ResultReadRequest:
     COMMAND_ID: ClassVar[str] = 'result.read'
-    COMMAND_VERSION: ClassVar[int] = 2
+    COMMAND_VERSION: ClassVar[int] = 3
     RESULT_TYPE: ClassVar[type] = ResultReadPayload
     FIELD_DESCRIPTIONS: ClassVar[dict[str, str]] = {
-        'result_id': 'Retained invocation ID; requires the owning result session.',
+        'result_id': 'Owned retained result ID. Select exactly one of result_id or invocation_id; both require the owning result session.',
+        'invocation_id': 'Exact originating invocation ID within the owning result session; pending, superseded or cleared output is unavailable.',
         'page': 'Page number; omit follows continuation. 0 starts at the beginning; +1/-1 relative. One page per call.',
         'continuation': 'Opaque token from delivery; pass unchanged to preserve the view and selected extent.',
         'page_size': ('Page size (default/max): UTF-8 text bytes '
@@ -34,7 +36,9 @@ class ResultReadRequest:
         'detail': 'Bounded detail reference returned by a page; never a filesystem path.',
         'anchor': 'Zero-based text character or record/field position for anchored navigation or mode/size changes.',
     }
-    result_id: str
+    MINIMAL_EXAMPLE: ClassVar[dict[str, str]] = {'result_id': 'a' * 64}
+
+    result_id: str | None = None
     page: int | str | None = None
     continuation: str | None = None
     page_size: int | None = None
@@ -42,10 +46,16 @@ class ResultReadRequest:
     max_pages: int | Literal['all'] | None = None
     detail: str | None = None
     anchor: int | None = None
+    invocation_id: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
-        if not isinstance(self.result_id, str) or not 1 <= len(self.result_id) <= 128:
+        if (self.result_id is None) == (self.invocation_id is None):
+            raise ValueError('Select exactly one of result_id or invocation_id')
+        if self.result_id is not None and (
+                not isinstance(self.result_id, str) or not 1 <= len(self.result_id) <= 128):
             raise ValueError('result_id must contain 1–128 characters')
+        if self.invocation_id is not None and retained_invocation_digest(self.invocation_id) is None:
+            raise ValueError(f'invocation_id must contain 1–{MAX_RETAINED_INVOCATION_BYTES} UTF-8 bytes')
         if self.page is not None and type(self.page) is not int and self.page not in ('+1', '-1'):
             raise ValueError('page must be 0, a positive integer, or +1/-1')
         if type(self.page) is int and not 0 <= self.page <= 2**63 - 1:
@@ -81,7 +91,7 @@ def execute(context, request):
 
 
 def decode(payload: Mapping[str, object]):
-    reject_unexpected(payload, {'result_id', 'page', 'continuation', 'page_size',
+    reject_unexpected(payload, {'result_id', 'invocation_id', 'page', 'continuation', 'page_size',
                                 'max_pages', 'detail', 'anchor', 'page_unit'})
     return ResultReadRequest(**payload)
 

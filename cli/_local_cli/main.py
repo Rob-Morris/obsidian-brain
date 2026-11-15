@@ -628,7 +628,8 @@ def _invoke_application(
     except json.JSONDecodeError as exc:
         raise CliError("selected Brain discovery returned invalid JSON" + diagnostic) from exc
     try:
-        validate_application_envelope(result, command_id, completed.returncode, result_id=payload.get("result_id"))
+        validate_application_envelope(result, command_id, completed.returncode,
+            result_id=payload.get("result_id"), invocation_id=payload.get("invocation_id"))
     except RuntimeError as exc:
         raise CliError(str(exc) + diagnostic) from exc
     return result

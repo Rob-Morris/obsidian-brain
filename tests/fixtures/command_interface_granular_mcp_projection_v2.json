@@ -16,19 +16,19 @@
   "clients": {
     "claude-code": {
       "budget": {
-        "over_target_tokens": 1334,
+        "over_target_tokens": 1386,
         "regression_baseline_tokens": 21465,
         "regression_exceeded": false,
         "target_exceeded": true,
         "target_tokens": 20000
       },
-      "catalogue_hash": "sha256:d9719fa661187874d6e52f9324fb0670cc09aab574b8a74545f986ed3a83e8d2",
+      "catalogue_hash": "sha256:c427e913b3a46d477a19e48ee334c8549c9a2a45f389c5d79f3eb03b6a84acba",
       "client_version": "2.1.270",
       "maximum_tool_tokens": 1475,
       "projector": "claude-code-model-tool-declaration/2.1.270",
       "projector_source": "captured model request plus deterministic replay",
-      "raw_bytes": 96357,
-      "tokens": 21334,
+      "raw_bytes": 96619,
+      "tokens": 21386,
       "tool_count": 94,
       "tools": {
         "access_prepare": {
@@ -380,10 +380,10 @@
           "tokens": 68
         },
         "result_read": {
-          "projected_declaration_hash": "sha256:6e5cce0bdfc220e8a49dfd132b3e8c86d413ef3ed0d400396f31a6944a790c35",
-          "raw_bytes": 1767,
-          "source_schema_hash": "sha256:fa4bdeb46cf15a3fb77626d729e1f8e45d5f4c4615532545de28151630868309",
-          "tokens": 394
+          "projected_declaration_hash": "sha256:5b15f220a18ef58fe01414980b6258c458db27fd1967b2220b391e41e160ed57",
+          "raw_bytes": 2029,
+          "source_schema_hash": "sha256:9a8c613c372a1bbc20cb69cb8b1a8a0a13854f0235b64c8746abc5e322b25529",
+          "tokens": 446
         },
         "result_search": {
           "projected_declaration_hash": "sha256:0ae6385d9f1bb0ba37d16e8beea620df01cd5219ad0cd51d48f9faa5a1029e00",
@@ -600,19 +600,19 @@
     },
     "codex-cli": {
       "budget": {
-        "over_target_tokens": 1397,
+        "over_target_tokens": 1441,
         "regression_baseline_tokens": 21501,
         "regression_exceeded": false,
         "target_exceeded": true,
         "target_tokens": 20000
       },
-      "catalogue_hash": "sha256:2a7de7fa27daffd2bea57150b4e46ddf48d2ac4ccb9a1f5208db40df6b3caf40",
+      "catalogue_hash": "sha256:c01c7f69a192c60f51e4fe6e4d6e701d8bee87c932e1d1870a94368455416289",
       "client_version": "0.154.0",
       "maximum_tool_tokens": 1472,
       "projector": "codex-cli-responses-function-declaration/0.154.0",
       "projector_source": "captured model request plus deterministic replay",
-      "raw_bytes": 97500,
-      "tokens": 21397,
+      "raw_bytes": 97732,
+      "tokens": 21441,
       "tool_count": 94,
       "tools": {
         "access_prepare": {
@@ -964,10 +964,10 @@
           "tokens": 76
         },
         "result_read": {
-          "projected_declaration_hash": "sha256:fc9fd5228206d3f30b61523054e5fc5d5b5ed322efdce4bd9b7fd5ba7605e81a",
-          "raw_bytes": 1702,
-          "source_schema_hash": "sha256:fa4bdeb46cf15a3fb77626d729e1f8e45d5f4c4615532545de28151630868309",
-          "tokens": 374
+          "projected_declaration_hash": "sha256:952c82fcfe59c30f90442bcaa3257a33766aadc52f50dedd8f41a96446922a5b",
+          "raw_bytes": 1934,
+          "source_schema_hash": "sha256:9a8c613c372a1bbc20cb69cb8b1a8a0a13854f0235b64c8746abc5e322b25529",
+          "tokens": 418
         },
         "result_search": {
           "projected_declaration_hash": "sha256:088d08f60fc727a8b41c2773e8d5a3a83f324e54410b9bf07d060d51db2b35fc",
@@ -1195,9 +1195,9 @@
   "interface_epoch": 3,
   "mcp_sdk_version": "2.0.0",
   "raw_fastmcp": {
-    "catalogue_hash": "sha256:012b12e57c1e8facd17754cb1c426209b7a092e67ae4465bd0867bb01bb1b845",
-    "raw_bytes": 95229,
-    "tokens": 20864,
+    "catalogue_hash": "sha256:d007c58fa28b0f477023ce17b99df3b4cc9a33052c0bb80668d812396f04be8c",
+    "raw_bytes": 95491,
+    "tokens": 20916,
     "tool_count": 94
   },
   "schema": "brain.command-interface-granular-mcp-projection/1",
