@@ -280,6 +280,21 @@ Retain one bound authority per logical owner across channel replacement, checkin
 revocation/current grants at effects and disclosure. New client owners and full
 service restarts start fresh exceptional approvals.
 
+The private remote owner registry retains separate live/recovery proof verifiers
+using the same canonical secret encoding as credentials. Current bearer scope
+must still match the owner. Observed rejection of its pinned authority is
+terminal; an unrelated wrong bearer cannot revoke it. Global owner bookkeeping
+does not hold its lock during credential/configuration I/O. Close drains real
+reservations, and incomplete private-pin cleanup remains explicit and bounded.
+
+An auxiliary private SQLite journal records accepted invocation selectors and
+sequence high-water marks atomically before dispatch. It stores no request or
+result bodies and grants no permission. Recovery proof selects only the original
+receipt namespace; the eventual service adapter must separately admit current
+permissions and canonical disclosure. Canonical receipts own outcomes. An
+accepted mapping without a final receipt remains unknown and cannot authorise
+replay, including after expiry pruning or service restart.
+
 These are internal foundations, not enabled remote selection or a deployed HTTP
 service. Hosted transport ownership, durable recovery, setup and native Ubuntu
 acceptance remain pending. See [DD-093](decisions/dd-093-remote-connection-and-trusted-composition.md).

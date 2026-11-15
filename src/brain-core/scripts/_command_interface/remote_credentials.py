@@ -21,6 +21,7 @@ from typing import Callable
 import config
 from _bootstrap import private_files
 from brain_connection import EntrySurface, ProfileError, RemoteCredential
+from brain_connection._secrets import secret_digest
 
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -200,7 +201,7 @@ class CredentialRegistry:
                  "credential_id": credential.credential_id, "surface": credential.surface.value,
                  "operator_id": binding.operator_id,
                  "registration_fingerprint": binding.registration_fingerprint,
-                 "secret_digest": hashlib.sha256(credential.secret.encode()).hexdigest(),
+                 "secret_digest": secret_digest(credential.secret),
                  "expires_at": None if expiry is None else expiry.isoformat()}
         data = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
         if len(data) > _MAX_RECORD_BYTES:
@@ -222,7 +223,7 @@ class CredentialRegistry:
         except (ProfileError, TypeError):
             raise RemoteCredentialError("invalid_credential") from None
         verified, digest = self._load(identifier)
-        supplied = hashlib.sha256(credential.secret.encode()).hexdigest()
+        supplied = secret_digest(credential.secret)
         matches = hmac.compare_digest(supplied, digest)
         if (not matches or verified.resource_id != resource_id or verified.surface != surface):
             raise RemoteCredentialError("invalid_credential")

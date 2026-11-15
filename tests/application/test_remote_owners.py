@@ -1,0 +1,514 @@
+"""Service-owned lifetimes, canonical composition and journal recovery."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import asdict
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from uuid import uuid4
+import shutil
+
+import pytest
+
+import config
+from brain_connection import EntrySurface, RemoteCredential
+from brain_connection._secrets import generate_secret, secret_digest
+from _application.adapter import ApplicationAdapter
+from _application.preparation import canonical_json, content_digest
+from _application.registry import current_application_catalogue, current_request_resolver
+from _application.results import Ok
+from _bootstrap import private_files
+from _bootstrap.consent_owner import ConsentOwner, validate_private_parent
+from _bootstrap.consent_state import StoreClosedError
+from _bootstrap.file_lock import exclusive_file_lock
+from _command_interface.remote_authorisation import RemoteAuthorisationResolver, RemoteAuthorityError
+from _command_interface.remote_credentials import CredentialRegistry
+from _command_interface.remote_journal import JournalOwner, RemoteOperationJournal
+from _command_interface import remote_owners
+from _command_interface.remote_owners import RemoteOwners, OwnerLifecycleError
+from _common import hash_key
+from _common._yaml import dump_mapping_text
+
+
+@pytest.fixture
+def hosted(command_vault_clone, tmp_path):
+    tmp_path = tmp_path.resolve()
+    root = command_vault_clone.vault_root
+    catalogue = current_application_catalogue()
+    raw = {"vault": {"profiles": {"remote-full": {"allow": [e.command_id for e in catalogue.entries]}},
+        "operators": [{"id": name, "profile": "remote-full", "auth": {"type": "key", "hash": hash_key("local-" + name)}}
+                      for name in ("one", "two")]}}
+    path = root / ".brain/config.yaml"
+    path.write_text(dump_mapping_text(raw))
+    credentials_dir = tmp_path / "credentials"
+    private_files.create_dir(credentials_dir)
+    registry = CredentialRegistry(credentials_dir)
+    resource, generation = str(uuid4()), str(uuid4())
+    credentials = {}
+    for name in ("one", "two"):
+        credential = RemoteCredential.generate(resource, EntrySurface.MCP)
+        _, binding = config.authenticate_operator_binding("local-" + name, raw)
+        registry.issue(credential, binding)
+        credentials[name] = credential
+    private_parent = tmp_path / generation
+    private_files.create_dir(private_parent)
+    resolver = RemoteAuthorisationResolver(vault_root=root, resource_id=resource,
+        service_generation=generation, catalogue=catalogue, credentials=registry)
+    manager = RemoteOwners(resolver=resolver, private_parent=private_parent)
+    def open_owner(name="one"):
+        return manager.open(bearer=credentials[name].bearer, surface=EntrySurface.MCP)
+    @contextmanager
+    def reserve(opened, command="vault.read-file", *, name="one", bearer=None):
+        with manager.reserve(owner_id=opened.owner_id, live_proof=opened.live_proof,
+                bearer=credentials[name].bearer if bearer is None else bearer,
+                surface=EntrySurface.MCP, command_id=command) as reservation:
+            yield reservation
+    def close_owner(opened, name="one"):
+        return manager.close(owner_id=opened.owner_id, live_proof=opened.live_proof,
+            bearer=credentials[name].bearer, surface=EntrySurface.MCP)
+    yield SimpleNamespace(root=root, raw=raw, path=path, resource=resource, generation=generation,
+        resolver=resolver, manager=manager, credentials=credentials, parent=private_parent,
+        registry=registry, open=open_owner, reserve=reserve, close=close_owner, tmp=tmp_path)
+    manager.stop()
+    manager.drain_idle(limit=128)
+    # Tests of honest cleanup failure deliberately retain evidence. Remove only
+    # their captured fixture-owned exact paths; never scan other temp owners.
+    for entry in tuple(manager._owners.values()):
+        entry.authority.owner.close(lock_timeout=1)
+        shutil.rmtree(entry.authority.owner.private_directory, ignore_errors=True)
+    for entry in tuple(manager._cleanup.values()):
+        entry.owner.close(lock_timeout=1)
+        shutil.rmtree(entry.owner.private_directory, ignore_errors=True)
+
+
+def invoke(reservation, command, payload):
+    context = reservation.composer.compose(command_id=command, invocation_id="life-" + uuid4().hex)
+    return ApplicationAdapter(reservation.composer.catalogue, current_request_resolver()).invoke(context, command, payload)
+
+
+def test_real_owner_acceptance_and_recovery_share_one_proof_contract(hosted):
+    opened = hosted.open()
+    assert opened.live_proof != opened.recovery_proof
+    assert opened.live_proof not in repr(opened) and opened.recovery_proof not in repr(opened)
+    directory = hosted.tmp / "journal"
+    private_files.create_dir(directory)
+    journal = RemoteOperationJournal(directory, hosted.resource, hosted.generation)
+    try:
+        with hosted.reserve(opened) as reservation:
+            old_owner = JournalOwner(reservation.receipt_ownership, reservation.service_generation,
+                                     reservation.recovery_digest)
+            assert old_owner.recovery_digest == secret_digest(opened.recovery_proof)
+            version = next(entry.command_version for entry in reservation.composer.catalogue.entries
+                           if entry.command_id == "vault.read-file")
+            accepted = journal.accept(old_owner, 1, "vault.read-file", version,
+                                      content_digest(canonical_json({"path": "README.md"})))
+            assert accepted.dispatch
+        assert hosted.close(opened).state == "closed"
+        fresh = hosted.open()
+        with hosted.reserve(fresh, "invocation.read") as current:
+            current.composer.identity()  # Current independent owner and policy.
+            recovered = journal.recover(opened.owner_id, opened.recovery_proof,
+                current.receipt_ownership.principal, sequence=1)
+            assert recovered.invocation_id == accepted.record.invocation_id
+            assert recovered.owner.ownership == old_owner.ownership
+            assert current.receipt_ownership != old_owner.ownership
+        assert hosted.close(fresh).state == "closed"
+    finally:
+        journal.close()
+
+
+def test_retained_composer_keeps_canonical_discovery_cursor(hosted):
+    opened = hosted.open()
+    with hosted.reserve(opened, "command.list") as first:
+        composer = first.composer
+        page = invoke(first, "command.list", {"page_size": 1}).result
+        assert isinstance(page, Ok) and page.result.next_cursor is not None
+        cursor = asdict(page.result.next_cursor)
+        first_command = page.result.entries[0].command_id
+    with hosted.reserve(opened, "command.list") as following:
+        assert following.composer is composer
+        page = invoke(following, "command.list", {"page_size": 1, "cursor": cursor}).result
+        assert isinstance(page, Ok)
+        assert page.result.entries[0].command_id != first_command
+
+
+def test_close_drains_real_reservation_and_is_idempotent_without_tombstones(hosted):
+    opened = hosted.open()
+    with hosted.reserve(opened) as active:
+        owner = active.composer._authority.owner
+        assert Path(owner.private_directory).parent == hosted.parent
+        assert hosted.close(opened).state == "draining"
+        with pytest.raises(OwnerLifecycleError):
+            with hosted.reserve(opened):
+                pytest.fail("closed owner admitted more work")
+        assert owner.store.snapshot(()) is not None
+    with pytest.raises(StoreClosedError):
+        owner.store.snapshot(())
+    assert not owner.private_directory.exists()
+    assert hosted.close(opened).state == "closed"
+    assert not hosted.manager._owners and hosted.manager.wait_drained(0)
+
+
+def test_same_owner_has_one_effectful_reservation(hosted):
+    opened = hosted.open()
+    with hosted.reserve(opened, "document.write-body"):
+        with pytest.raises(OwnerLifecycleError) as caught:
+            with hosted.reserve(opened, "document.write-body"):
+                pytest.fail("second effectful operation entered")
+        assert caught.value.code == "busy"
+        with hosted.reserve(opened):
+            pass  # Reads remain separately bounded by HTTP's operation counters.
+
+
+def test_pending_opens_consume_capacity_before_storage_allocation(hosted, monkeypatch):
+    entered, release = Event(), Event()
+    native_owner = remote_owners.ConsentOwner
+    created = []
+    def paused(*args, **kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("fixture construction was not released")
+        owner = native_owner(*args, **kwargs)
+        created.append(owner)
+        return owner
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_owners, "_MAX_OWNERS", 1)
+        patch.setattr(remote_owners, "ConsentOwner", paused)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(hosted.open)
+            try:
+                assert entered.wait(3)
+                with pytest.raises(OwnerLifecycleError) as caught:
+                    hosted.open("two")
+                assert caught.value.code == "capacity"
+            finally:
+                release.set()
+            first.result(timeout=5)
+    assert len(created) == 1
+
+
+def test_concurrent_open_and_stop_cleans_unpublished_owner(hosted, monkeypatch):
+    entered, release = Event(), Event()
+    native_owner = remote_owners.ConsentOwner
+    allocated = []
+    def paused(*args, **kwargs):
+        owner = native_owner(*args, **kwargs)
+        allocated.append(owner)
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("fixture construction was not released")
+        return owner
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_owners, "ConsentOwner", paused)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            opening = pool.submit(hosted.open)
+            try:
+                assert entered.wait(3)
+                hosted.manager.stop()
+            finally:
+                release.set()
+            with pytest.raises(OwnerLifecycleError):
+                opening.result(timeout=5)
+    assert hosted.manager.wait_drained(0)
+    assert allocated and not allocated[0].private_directory.exists()
+
+
+def test_stop_only_marks_idle_owners_then_explicit_batch_drains(hosted, monkeypatch):
+    opened = hosted.open()
+    entry = hosted.manager._owners[opened.owner_id]
+    def forbidden(*_args):
+        pytest.fail("stop performed potentially blocking native cleanup")
+    with monkeypatch.context() as patch:
+        patch.setattr(hosted.manager, "_destroy", forbidden)
+        hosted.manager.stop()
+    assert entry.authority.owner.store.snapshot(()) is not None
+    assert not hosted.manager.wait_drained(0)
+    assert hosted.manager.drain_idle()[0].state == "closed"
+    assert hosted.manager.wait_drained(0)
+
+
+def test_unpublished_cleanup_failure_retains_capacity_and_drain_evidence(hosted, monkeypatch):
+    def fail_composer(**_kwargs):
+        raise RuntimeError("fixture composer initialisation failure")
+    def fail_delete(_path):
+        raise PermissionError("fixture pin cleanup failure")
+    import _bootstrap.consent_owner as consent_module
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_owners, "_MAX_PRINCIPAL_OWNERS", 1)
+        patch.setattr(remote_owners, "RemoteContextComposer", fail_composer)
+        patch.setattr(consent_module.shutil, "rmtree", fail_delete)
+        with pytest.raises(RuntimeError, match="composer initialisation"):
+            hosted.open()
+        assert len(hosted.manager._cleanup) == 1
+        assert not hosted.manager.wait_drained(0)
+        with pytest.raises(OwnerLifecycleError) as caught:
+            hosted.open()
+        assert caught.value.code == "capacity"
+    failed = next(iter(hosted.manager._cleanup.values())).owner
+    with pytest.raises(StoreClosedError):
+        failed.store.snapshot(())
+
+
+def test_bounded_native_close_timeout_is_reported_as_cleanup_required(hosted):
+    opened = hosted.open()
+    owner = hosted.manager._owners[opened.owner_id].authority.owner
+    # This is a native lock-contention test, not a wall-clock timing assertion.
+    # Release the native lock before executor shutdown even when the future's
+    # deadline detects a regression to an unbounded native close wait.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with exclusive_file_lock(owner.coordination_path):
+            result = pool.submit(hosted.close, opened).result(timeout=4)
+    assert result.state == "cleanup_required"
+    with pytest.raises(StoreClosedError):
+        owner.store.snapshot(())
+    assert not hosted.manager.wait_drained(0)
+    assert hosted.close(opened).state == "cleanup_required"
+
+
+def test_positive_registration_revocation_cannot_restore_old_owner(hosted):
+    opened = hosted.open()
+    removed = deepcopy(hosted.raw)
+    removed["vault"]["operators"] = removed["vault"]["operators"][1:]
+    hosted.path.write_text(dump_mapping_text(removed))
+    with pytest.raises(RemoteAuthorityError):
+        with hosted.reserve(opened):
+            pytest.fail("revoked owner admitted")
+    hosted.path.write_text(dump_mapping_text(hosted.raw))
+    with pytest.raises((RemoteAuthorityError, OwnerLifecycleError)):
+        with hosted.reserve(opened):
+            pytest.fail("restored registration resurrected old owner")
+    fresh = hosted.open()
+    with hosted.reserve(fresh):
+        pass
+
+
+def test_wrong_bearer_does_not_terminally_revoke_valid_owner(hosted):
+    opened = hosted.open()
+    with pytest.raises(RemoteAuthorityError):
+        with hosted.reserve(opened, bearer="wrong-presented-bearer"):
+            pytest.fail("bad bearer admitted")
+    assert not hosted.manager._owners[opened.owner_id].closing
+    with hosted.reserve(opened):
+        pass
+
+
+@pytest.mark.parametrize("request_kind", ["reserve", "close"])
+def test_registration_loss_after_presented_credential_verification_ends_owner(hosted, monkeypatch, request_kind):
+    opened = hosted.open()
+    verify = hosted.registry.verify
+    observed = []
+
+    def verify_then_remove_registration(*args, **kwargs):
+        credential = verify(*args, **kwargs)
+        removed = deepcopy(hosted.raw)
+        removed["vault"]["operators"] = []
+        hosted.path.write_text(dump_mapping_text(removed))
+        observed.append(True)
+        return credential
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(hosted.registry, "verify", verify_then_remove_registration)
+            with pytest.raises(RemoteAuthorityError):
+                if request_kind == "close":
+                    hosted.close(opened)
+                else:
+                    with hosted.reserve(opened):
+                        pytest.fail("Missing operator registration admitted work")
+    finally:
+        hosted.path.write_text(dump_mapping_text(hosted.raw))
+    assert observed == [True]
+    with pytest.raises((RemoteAuthorityError, OwnerLifecycleError)):
+        with hosted.reserve(opened):
+            pytest.fail("Restoring registration revived an owner after observed rejection")
+
+
+@pytest.mark.parametrize("request_kind", ["reserve", "close"])
+@pytest.mark.parametrize("other", ["principal", "credential"])
+def test_another_valid_credential_cannot_adopt_or_revoke_owner(hosted, request_kind, other):
+    opened = hosted.open()
+    name = "two"
+    if other == "credential":
+        name = "alternate"
+        alternate = RemoteCredential.generate(hosted.resource, EntrySurface.MCP)
+        _, binding = config.authenticate_operator_binding("local-one", hosted.raw)
+        hosted.registry.issue(alternate, binding)
+        hosted.credentials[name] = alternate
+    with pytest.raises((RemoteAuthorityError, OwnerLifecycleError)):
+        if request_kind == "close":
+            hosted.close(opened, name=name)
+        else:
+            with hosted.reserve(opened, name=name):
+                pytest.fail("Another valid credential adopted the owner")
+    assert not hosted.manager._owners[opened.owner_id].closing
+    with hosted.reserve(opened):
+        pass
+
+
+def test_transient_authority_unavailability_preserves_owner(hosted, monkeypatch):
+    opened = hosted.open()
+    def unavailable(_credential):
+        raise RemoteAuthorityError("authority_unavailable", "Fixture authority is unavailable.")
+    with monkeypatch.context() as patch:
+        patch.setattr(hosted.resolver, "resolve", unavailable)
+        with pytest.raises(RemoteAuthorityError):
+            with hosted.reserve(opened):
+                pytest.fail("unverifiable authority admitted")
+    assert not hosted.manager._owners[opened.owner_id].closing
+    with hosted.reserve(opened):
+        pass
+
+
+def test_private_parent_normalises_actual_path_and_refuses_inside_vault(hosted):
+    inside = hosted.root / ".brain" / "private-owner-parent"
+    private_files.create_dir(inside)
+    # Construct a traversal that resolves to the real fixture vault regardless
+    # of where command_vault_clone allocated it.
+    traversed = hosted.root.parent / "external" / ".." / hosted.root.name / ".brain" / "private-owner-parent"
+    with pytest.raises(ValueError, match="outside the Brain"):
+        validate_private_parent(hosted.root, traversed)
+    outside = hosted.parent / "unused" / ".."
+    assert validate_private_parent(hosted.root, outside) == hosted.parent
+    with pytest.raises(ValueError, match="absolute"):
+        validate_private_parent(hosted.root, Path("relative-parent"))
+    alias = hosted.tmp / "parent-alias"
+    alias.symlink_to(hosted.parent, target_is_directory=True)
+    with pytest.raises(OSError):
+        validate_private_parent(hosted.root, alias)
+
+
+def test_private_parent_refuses_case_aliased_vault_ancestry_when_supported(hosted):
+    alias_root = hosted.root.with_name(hosted.root.name.swapcase())
+    if alias_root == hosted.root or not alias_root.exists() or not alias_root.samefile(hosted.root):
+        pytest.skip("Fixture volume does not expose a case-insensitive root alias")
+    inside = hosted.root / ".brain" / "private-case-parent"
+    private_files.create_dir(inside)
+    with pytest.raises(ValueError, match="outside the Brain"):
+        validate_private_parent(hosted.root, alias_root / ".brain" / inside.name)
+
+
+def test_principal_and_service_limits_do_not_evict_live_owners(hosted, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_owners, "_MAX_OWNERS", 3)
+        patch.setattr(remote_owners, "_MAX_PRINCIPAL_OWNERS", 2)
+        one, two = hosted.open(), hosted.open()
+        with pytest.raises(OwnerLifecycleError) as caught:
+            hosted.open()
+        assert caught.value.code == "capacity"
+        other = hosted.open("two")
+        with pytest.raises(OwnerLifecycleError) as caught:
+            hosted.open("two")
+        assert caught.value.code == "capacity"
+        with hosted.reserve(one), hosted.reserve(two), hosted.reserve(other, name="two"):
+            pass
+        assert hosted.close(one).state == "closed"
+        replacement = hosted.open()
+        with hosted.reserve(replacement):
+            pass
+
+
+def test_simultaneous_close_claims_native_cleanup_once(hosted, monkeypatch):
+    opened = hosted.open()
+    owner = hosted.manager._owners[opened.owner_id].authority.owner
+    native_close = owner.close
+    entered, release = Event(), Event()
+    calls = []
+    def paused_close(*, lock_timeout):
+        calls.append(lock_timeout)
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("fixture native close was not released")
+        return native_close(lock_timeout=lock_timeout)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "close", paused_close)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(hosted.close, opened)
+            try:
+                assert entered.wait(3)
+                second = pool.submit(hosted.close, opened)
+                assert second.result(timeout=3).state == "draining"
+            finally:
+                release.set()
+            assert first.result(timeout=5).state == "closed"
+    assert len(calls) == 1 and 0 < calls[0] <= 60
+
+
+def test_constructor_coordination_wait_is_bounded_without_allocating_pins(hosted):
+    existing = hosted.open()
+    owner = hosted.manager._owners[existing.owner_id].authority.owner
+    before = set(hosted.parent.iterdir())
+    # Native lock exits before the executor joins a regressed waiting worker.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with exclusive_file_lock(owner.coordination_path):
+            from _bootstrap.file_lock import MutationLockError
+            with pytest.raises(MutationLockError):
+                pool.submit(hosted.open).result(timeout=4)
+    assert set(hosted.parent.iterdir()) == before
+    assert hosted.manager._opening == 0 and not hosted.manager._cleanup
+
+
+def test_blocked_owner_authority_does_not_block_stop_or_another_owner(hosted, monkeypatch):
+    first, second = hosted.open(), hosted.open("two")
+    authority = hosted.manager._owners[first.owner_id].authority
+    current = authority.current
+    entered, release = Event(), Event()
+    def blocked():
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("fixture authority check was not released")
+        return current()
+    def reserve_first():
+        with hosted.reserve(first):
+            pytest.fail("stopped service admitted the previously blocked caller")
+    with monkeypatch.context() as patch:
+        patch.setattr(authority, "current", blocked)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            pending = pool.submit(reserve_first)
+            try:
+                assert entered.wait(3)
+                # Each deadline detects lock-order regressions; finally releases
+                # the blocked authority BEFORE executor shutdown joins workers.
+                unrelated = pool.submit(hosted.close, second, "two")
+                assert unrelated.result(timeout=3).state == "closed"
+                stopping = pool.submit(hosted.manager.stop)
+                stopping.result(timeout=3)
+            finally:
+                release.set()
+            with pytest.raises(OwnerLifecycleError) as caught:
+                pending.result(timeout=5)
+            assert caught.value.code == "stopping"
+
+
+def test_close_captured_owner_removed_by_another_close_stays_idempotent(hosted, monkeypatch):
+    opened = hosted.open()
+    native_current = hosted.manager._current_entry_authority
+    captured, release = Event(), Event()
+    def pause_first(owner_id, entry):
+        if not captured.is_set():
+            captured.set()
+            if not release.wait(5):
+                raise RuntimeError("fixture captured close was not released")
+        return native_current(owner_id, entry)
+    with monkeypatch.context() as patch:
+        patch.setattr(hosted.manager, "_current_entry_authority", pause_first)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(hosted.close, opened)
+            try:
+                assert captured.wait(3)
+                second = pool.submit(hosted.close, opened)
+                assert second.result(timeout=3).state == "closed"
+                assert opened.owner_id not in hosted.manager._owners
+            finally:
+                release.set()  # Always release before executor joins workers.
+            assert first.result(timeout=5).state == "closed"
+
+
+def test_external_owner_state_closure_is_not_reported_as_verified_cleanup(hosted):
+    opened = hosted.open()
+    entry = hosted.manager._owners[opened.owner_id]
+    entry.authority.owner.store.close()  # Native pin cleanup did not run.
+    assert entry.authority.owner.private_directory.exists()
+    assert hosted.close(opened).state == "cleanup_required"
+    assert not hosted.manager.wait_drained(0)

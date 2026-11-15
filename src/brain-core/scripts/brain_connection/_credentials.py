@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 from dataclasses import dataclass, field
 from enum import StrEnum
 import json
@@ -13,6 +12,7 @@ import secrets
 
 from _bootstrap import private_files
 from ._profile import ProfileError, _json, _resource_id
+from ._secrets import generate_secret, validate_secret
 
 
 class EntrySurface(StrEnum):
@@ -36,16 +36,15 @@ class RemoteCredential:
         if (not isinstance(self.credential_id, str)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.credential_id)):
             raise ProfileError("Credential ID is invalid.")
-        if not isinstance(self.secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", self.secret):
-            raise ProfileError("Credential must contain 32 bytes of encoded secret material.")
-        raw = base64.urlsafe_b64decode(self.secret + "=")
-        if base64.urlsafe_b64encode(raw).decode().rstrip("=") != self.secret:
-            raise ProfileError("Credential encoding is not canonical.")
+        try:
+            validate_secret(self.secret)
+        except ValueError:
+            raise ProfileError("Credential must contain 32 bytes of canonical encoded secret material.") from None
 
     @classmethod
     def generate(cls, resource_id: str, surface: EntrySurface) -> RemoteCredential:
         """Create material for administrator registration, without granting authority."""
-        return cls(resource_id, surface, secrets.token_hex(16), secrets.token_urlsafe(32))
+        return cls(resource_id, surface, secrets.token_hex(16), generate_secret())
 
     @property
     def bearer(self) -> str:
