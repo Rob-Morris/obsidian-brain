@@ -7,6 +7,7 @@ Importing profile values does not load the network runtime.
 
 from ._profile import ConnectionProfile, ProfileError, StagedProfile, stage_profile
 from ._credentials import EntrySurface, RemoteCredential, read_credential, write_credential
+from ._protocol import ConnectionOperation
 
 __all__ = (
     "ConnectionProfile", "ProfileError", "StagedProfile", "stage_profile",
@@ -16,7 +17,7 @@ __all__ = (
 
 
 def __getattr__(name):
-    if name in {"ConnectionFailure", "ConnectionOperation", "EndpointConnection"}:
+    if name in {"ConnectionFailure", "EndpointConnection"}:
         from . import _transport
         return getattr(_transport, name)
     raise AttributeError(name)
