@@ -19,8 +19,7 @@ from remote_test_support import hosted, service_host
 def test_real_client_durable_acceptance_receipt_and_output_recovery(service_host, tmp_path, monkeypatch, discard_business_response):
     fixture = service_host
     authority = TestAuthority.create()
-    app_profile = ConnectionProfile(fixture.hosted.resource, "https://127.0.0.1/brain", "operator-https")
-    receiver = RemoteHTTPApplication(fixture.service, profile=app_profile)
+    receiver = None
     invocations = []
     servers = []
     native_server = uvicorn.Server
@@ -40,6 +39,12 @@ def test_real_client_durable_acceptance_receipt_and_output_recovery(service_host
             await send(event)
         await receiver(scope, receive, selected_send)
 
+    def app_for_port(port):
+        nonlocal receiver
+        profile = ConnectionProfile(fixture.hosted.resource, f"https://127.0.0.1:{port}/brain", "operator-https")
+        receiver = RemoteHTTPApplication(fixture.service, profile=profile)
+        return app
+
     directory = tmp_path / "client-records"
     private_files.create_dir(directory)
     records = RecoveryRecords(directory)
@@ -47,7 +52,7 @@ def test_real_client_durable_acceptance_receipt_and_output_recovery(service_host
     contract = lambda name: command_contract(fixture.service._entries[name])
 
     async def run():
-        async with http_native_tls(tmp_path, app, authority=authority) as (port, _context):
+        async with http_native_tls(tmp_path, app, authority=authority, app_factory=app_for_port) as (port, _context):
             profile = ConnectionProfile(fixture.hosted.resource, f"https://127.0.0.1:{port}/brain",
                 "generated-ca", certificate=authority.pem, ca_fingerprint=authority.fingerprint)
             client = RemoteClient(profile, credential, records)

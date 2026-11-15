@@ -610,3 +610,52 @@ def test_lookup_next_observation_is_rechecked_by_acceptance(state):
     assert winner.dispatch and not duplicate.dispatch
     assert duplicate.record == winner.record
     assert inventory(state) == (1, 1)
+
+
+
+from threading import Event
+
+
+def test_live_prune_snapshot_is_inside_cross_instance_sqlite_write_fence(state):
+    accept(state)
+    state.now[0] += timedelta(days=8)
+    second = state.open()  # Distinct connection and instance RLock, same real DB.
+    entered, release, attempting = Event(), Event(), Event()
+    late = owner(context="context-after-snapshot")
+    def retained():
+        entered.set()
+        assert release.wait(8)
+        return frozenset({state.owner.owner_id})
+    def mutate():
+        attempting.set()
+        try:
+            return second.accept(late, 1, "artefact.create", 1, REQUEST)
+        except JournalError as error:
+            return error
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        pruning = workers.submit(state.journal.prune_live, retained)
+        try:
+            assert entered.wait(3)
+            mutation = workers.submit(mutate)
+            assert attempting.wait(3)
+            # Actual PRAGMA busy_timeout is 1s. A provider-before-transaction or
+            # instance-lock-only implementation lets this other instance accept.
+            outcome = mutation.result(timeout=3)
+            assert isinstance(outcome, JournalError) and outcome.code == "unavailable"
+        finally:
+            release.set()
+        assert pruning.result(timeout=3) == 1
+    assert inventory(state) == (1, 0)  # Expired selector gone, live high-water kept.
+    after = second.accept(late, 1, "artefact.create", 1, REQUEST)
+    assert after.dispatch  # Explicit first acceptance only after the fence ends.
+    assert state.journal.prune_live(lambda: frozenset({state.owner.owner_id, late.owner_id})) == 0
+    assert inventory(state) == (2, 1)  # Fresh evidence is never evicted.
+
+
+def test_live_prune_bad_supplier_rolls_back_and_releases_write_fence(state):
+    accept(state)
+    before = inventory(state)
+    with pytest.raises(JournalError) as caught:
+        state.journal.prune_live(lambda: [state.owner.owner_id])
+    assert caught.value.code == "invalid" and inventory(state) == before
+    assert accept(state, sequence=2).dispatch
