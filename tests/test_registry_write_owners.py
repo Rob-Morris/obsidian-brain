@@ -1,8 +1,9 @@
 """Each register has its owners: only they reach its module's writers.
 
-Brain registration (``vault_registry``) is written by the install and the
-launcher; the linked workspace registry (``workspace_registry``) by the commands
-that make, remove or repair a link, plus the historical migration that first
+Brain registration (``vault_registry``) is written by the installer, launcher
+and explicit connection-profile import owner; the linked workspace registry
+(``workspace_registry``) by the commands that make, remove or repair a link,
+plus the historical migration that first
 wrote it. Each writer set is derived from the module itself: every function
 that, directly or through the module's other functions, writes a file, removes
 one or takes a lock. Product code (``src``, ``cli``, ``tools``) may name a writer
@@ -26,6 +27,7 @@ OWNERS = {
     Path("cli/_launcher/registry.py"): {
         "register_action", "unregister_action", "set_default_action", "clear_default_action", "prune_action",
     },
+    SCRIPTS / "_bootstrap/connection_installation.py": {"_register_connection_action"},
 }
 REGISTERS = {
     "vault_registry": (WRITER_MODULE, OWNERS),
