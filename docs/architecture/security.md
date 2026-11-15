@@ -304,6 +304,15 @@ its exact private endpoints and lifecycle quota; charged orphan bytes do not
 count as completed cleanup. Ordinary explicit result revocation retains its
 existing contract.
 
+Receipt-only context composition can omit result storage for holderless STATUS,
+but it is not a complete disclosure workflow. The host must capture the canonical
+`result_delivery_stamp("invocation.read")` before lookup and pass that opening
+stamp to `check_result_delivery` after lookup, before serializing or emitting any
+receipt data. This checks current authority and generation stability even when
+permissions were changed and restored during the read. Existing-holder lookup
+uses ordinary authenticated result delivery and paging. The host STATUS route
+and verified recovery-locator binding remain pending integration.
+
 An auxiliary private SQLite journal records accepted invocation selectors and
 sequence high-water marks atomically before dispatch. It stores no request or
 result bodies and grants no permission. Recovery proof selects only the original
