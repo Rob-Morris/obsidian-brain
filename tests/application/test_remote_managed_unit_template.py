@@ -1,5 +1,6 @@
-"""Canonical literal User/Group syntax cannot inject system-unit directives."""
+"""Managed units preserve identity, network ordering and literal operator paths."""
 
+from configparser import ConfigParser
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -12,6 +13,16 @@ from _command_interface.remote_managed import LinuxServiceAccount, ManagedHostEr
 def account():
     return LinuxServiceAccount("brainfixture", 1234, 1234, "brainfixture", (1234,),
         Path("/home/brainfixture"), Path("/opt/brain/bin/brain"), ())
+
+
+def test_explicit_address_service_waits_for_network_configuration_without_restart():
+    text = render_service_unit(account(), resource_id=str(uuid4()),
+        state_directory=Path("/var/lib/brainfixture"), vault_root=Path("/srv/brain"))
+    unit = ConfigParser(interpolation=None, strict=False)
+    unit.read_string(text)
+    assert "network-online.target" in unit["Unit"]["Wants"].split()
+    assert {"network.target", "network-online.target"} <= set(unit["Unit"]["After"].split())
+    assert unit["Service"]["Restart"] == "no"
 
 
 @pytest.mark.parametrize("field", ["name", "group"])

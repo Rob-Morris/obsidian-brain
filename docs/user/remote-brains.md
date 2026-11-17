@@ -82,6 +82,20 @@ output never proves that work had no effects. Resolve uncertainty before decidin
 on a new business invocation. MCP also reconciles an unresolved attempt through
 one permitted STATUS lookup and sends no new business call during that lookup.
 
+A client can exit without confirming remote owner closure. Inspect its current
+own-principal owners and choose the intended owner; another idle owner may still
+belong to a live client. Use the native preview revision to revoke that owner:
+
+```text
+brain remote owner list --request-json '{"connection_id":"<uuid>"}' --json
+brain remote owner revoke --request-json '{"connection_id":"<uuid>","owner_id":"<owner-id>"}' --dry-run --json
+brain remote owner revoke --request-json '{"connection_id":"<uuid>","owner_id":"<owner-id>","expected_revision":"<preview-revision>"}' --json
+```
+
+Revocation stops admission and drains accepted work. A `draining` result requires
+further inspection; it does not mean that work stopped. Keep recovery records and
+resolve unknown outcomes before deciding on another business invocation.
+
 ## Remove
 
 `brain connection remove --request-json '{"connection_id":"<uuid>"}' --json`
@@ -107,6 +121,12 @@ there is no plaintext fallback or automatic Tailscale installation.
 Systemd requires an executable path without quotes or backslashes and a Brain
 directory whose name does not end in a space; setup refuses these paths before
 preparing service state.
+
+Enable the active network manager's wait-online provider for the chosen interface
+and address. The managed unit pulls in and orders after `network-online.target`
+because binding an explicit address requires network configuration to finish.
+This is a boot readiness check; it does not monitor connectivity or adopt changed
+addresses. See the [systemd network-online guidance](https://www.freedesktop.org/software/systemd/man/255/systemd.special.html#network-online.target).
 
 Inspect the current request contracts before preparing the installation:
 
@@ -165,5 +185,4 @@ the same narrow privileged preview/apply workflow and refuses undrained or
 unverified generations. It retains Brain content, private host data, credentials,
 authority keys, journal, recovery and unrelated files. Partial administration
 preserves inspectable state and requires a fresh preview; never infer no effects
-from an interrupted response or a missing receipt. Native Ubuntu certification
-remains pending an assigned test host.
+from an interrupted response or a missing receipt.
