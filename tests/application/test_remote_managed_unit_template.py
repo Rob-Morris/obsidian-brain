@@ -32,3 +32,29 @@ def test_renderer_preserves_safe_local_names_and_literal_operator_paths():
     assert "\nUser=_brain-user\nGroup=brain.group-1\n" in text
     assert ' --vault "/srv/Brain \\"$HOME\\" %%n" remote serve --state ' in text
     assert "SendSIGKILL=no\nTimeoutStopSec=infinity\nRestart=no\n" in text
+
+
+@pytest.mark.parametrize("root,expected", [
+    (Path("/"), "/"), (Path("/srv/brain"), "/srv/brain/"),
+    (Path('/srv/Brain "quotes" $HOME %n \\literal'), '/srv/Brain "quotes" $HOME %%n \\literal/'),
+    (Path('/srv/trailing\\'), '/srv/trailing\\/'),
+])
+def test_working_directory_uses_literal_directive_syntax(root, expected):
+    text = render_service_unit(account(), resource_id=str(uuid4()),
+        state_directory=Path("/var/lib/brainfixture"), vault_root=root)
+    directive = next(line for line in text.splitlines() if line.startswith("WorkingDirectory="))
+    assert directive == "WorkingDirectory=" + expected
+
+
+def test_renderer_refuses_working_directory_that_systemd_executor_trims():
+    with pytest.raises(ManagedHostError, match="cannot end in a space"):
+        render_service_unit(account(), resource_id=str(uuid4()),
+            state_directory=Path("/var/lib/brainfixture"), vault_root=Path("/srv/brain "))
+
+
+@pytest.mark.parametrize("executable", [Path("/opt/brain's/bin/brain"),
+    Path('/opt/brain"quoted/bin/brain'), Path('/opt/brain\\literal/bin/brain')])
+def test_renderer_refuses_executable_characters_that_systemd_rejects(executable):
+    with pytest.raises(ManagedHostError, match="cannot contain quotes or backslashes"):
+        render_service_unit(replace(account(), executable=executable), resource_id=str(uuid4()),
+            state_directory=Path("/var/lib/brainfixture"), vault_root=Path("/srv/brain"))
