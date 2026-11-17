@@ -130,11 +130,19 @@ def render_service_unit(account: LinuxServiceAccount, *, resource_id, state_dire
     name = unit_name(resource_id)
     user, group = _unit_account_name(account.name), _unit_account_name(account.group)
     state, root = _absolute(state_directory), _absolute(vault_root)
-    # ':' disables ExecStart environment substitution; quoting is systemd's
-    # grammar, not a shell. Percent specifiers are escaped in every authored path.
+    # systemd's executor serialization strips a final space even if the unit
+    # parser preserves it. Refuse that path before preparing any state.
+    if str(root).endswith(' '):
+        raise ManagedHostError("Managed service working directories cannot end in a space.")
+    if any(character in str(account.executable) for character in "'\"\\"):
+        raise ManagedHostError("Managed service executable paths cannot contain quotes or backslashes.")
+    # WorkingDirectory is literal, unlike ExecStart/Environment tokens. A final
+    # slash protects terminal backslashes from unit-file continuation.
+    directory = str(root).replace('%', '%%').rstrip('/') + '/'
+    # ':' disables ExecStart environment substitution; no shell is involved.
     return ("[Unit]\nDescription=Brain remote service\nAfter=network.target\n\n[Service]\n"
         "Type=exec\nUser=" + user + "\nGroup=" + group + "\n"
-        "WorkingDirectory=" + _unit_token(root) + "\n"
+        "WorkingDirectory=" + directory + "\n"
         "Environment=" + _unit_token("HOME=" + str(account.home)) + "\n"
         "Environment=" + _unit_token("XDG_CONFIG_HOME=" + str(account.home / ".config")) + "\n"
         "Environment=" + _unit_token("XDG_STATE_HOME=" + str(account.home / ".local/state")) + "\n"

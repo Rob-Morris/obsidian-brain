@@ -104,6 +104,9 @@ account; it does not create users, change ownership recursively or open a firewa
 Choose an unprivileged port and a reachable HTTPS endpoint with explicitly
 confirmed DNS names or IP addresses. Generated trust stays scoped to this Brain;
 there is no plaintext fallback or automatic Tailscale installation.
+Systemd requires an executable path without quotes or backslashes and a Brain
+directory whose name does not end in a space; setup refuses these paths before
+preparing service state.
 
 Inspect the current request contracts before preparing the installation:
 
