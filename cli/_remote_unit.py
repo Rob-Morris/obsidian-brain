@@ -30,7 +30,19 @@ def privileged_unit_command(distribution):
     for item in (distribution, *distribution.parents):
         _protected(item, directory=True)
     for item in distribution.rglob("*"):
-        _protected(item, directory=item.is_dir())
+        if not item.is_symlink():
+            _protected(item, directory=item.is_dir())
+            continue
+        # Packaged file aliases have 0777 link modes; target authority comes
+        # from the protected parent and a canonical protected regular file.
+        information, target = item.lstat(), item.readlink()
+        if (information.st_uid != 0 or information.st_nlink != 1
+                or target.is_absolute() or ".." in target.parts):
+            raise ValueError("Trusted root-owned system CLI installation is required.")
+        target = item.parent / target
+        if target.resolve(strict=True) != target:
+            raise ValueError("Trusted root-owned system CLI installation is required.")
+        _protected(target)
     entry = distribution / "cli/_remote_unit.py"
     _protected(entry)
     return ["/usr/bin/python3", "-I", "-S", "-B", str(entry)]
