@@ -117,6 +117,12 @@ async def _verify(profile, credential, records, *, verify_no_grant_denial, on_op
             denial_verified = True
     except BaseException as error:
         failure = error
+        if (isinstance(error, ConnectionFailure) and not error.outcome_unknown
+                and error.code in {'authentication', 'permission', 'resource_mismatch'}
+                and client.owner_record is None):
+            # This verified refusal preceded an accepted OPEN/business operation.
+            # Lost responses still require the conservative OPEN cleanup path.
+            opened = False
     finally:
         async def finish():
             nonlocal close_state
