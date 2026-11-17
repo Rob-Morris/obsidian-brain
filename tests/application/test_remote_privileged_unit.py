@@ -31,6 +31,7 @@ class Manager:
         self.plan, self.loaded, self.enabled = plan, False, False
         self.active, self.calls, self.fail, self.dropins, self.flags = "inactive", [], None, [], ["no-env-expand"]
         self.start_state = "activating"
+        self.collected = False
 
     def run(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
@@ -63,8 +64,13 @@ class Manager:
         assert argv[:6] == [str(unit._BUSCTL), "--system", "--no-pager", "--json=short", "--timeout=5", argv[5]]
         if argv[5] == "call":
             assert argv[-3:] == ["GetUnit", "s", self.plan.unit]
+            if self.collected:
+                return 1, b""
             return 0, json.dumps({"type": "o", "data": ["/org/freedesktop/systemd1/unit/exact"]}).encode()
         assert argv[5] == "get-property"
+        if self.collected:
+            expected = "/org/freedesktop/systemd1/unit/brain_2dremote_2d" + self.plan.resource_id.replace("-", "_2d") + "_2eservice"
+            assert argv[7] == expected
         values = self.properties()
         return 0, b"\n".join(json.dumps({"type": "fixture", "data": values[name]}).encode() for name in argv[9:]) + b"\n"
 
@@ -164,6 +170,16 @@ def test_stale_root_preview_is_refused_before_any_manager_mutation(machine):
     with pytest.raises(unit.PrivilegedUnitError):
         unit.apply_unit(machine.plan, operator_key_file=machine.key, expected_revision=preview.revision)
     assert machine.path.read_text() == "foreign unit\n" and machine.manager.calls == before
+
+
+def test_inactive_unit_inspection_survives_collection_between_native_queries(machine):
+    machine.manager.collected = True
+    installed = apply(machine, "install")
+    assert installed.installed and not installed.running
+    preview = unit.preview_unit(machine.plan, operator_key_file=machine.key)
+    assert preview.manager["ActiveState"] == "inactive"
+    bus_calls = [argv for argv, _kwargs in machine.manager.calls if argv[0] == str(unit._BUSCTL)]
+    assert bus_calls and all(argv[5] == "get-property" for argv in bus_calls)
 
 
 @pytest.mark.parametrize("change", ["drop-in", "privileged", "env-expansion"])
