@@ -281,13 +281,10 @@ def _manager_state(plan):
         return {"LoadState": "not-found", "ActiveState": "inactive", "SubState": "dead", "UnitFileState": ""}
     if code or raw != b"LoadState=loaded\n":
         raise PrivilegedUnitError("conflict")
-    found = _json(_bus_json(["call", _BUS, "/org/freedesktop/systemd1", _BUS + ".Manager", "GetUnit", "s", plan.unit]))
-    if (not isinstance(found, dict) or set(found) != {"type", "data"} or found["type"] != "o"
-            or not isinstance(found["data"], list) or len(found["data"]) != 1
-            or not isinstance(found["data"][0], str)
-            or not re.fullmatch(r"/org/freedesktop/systemd1/unit/[A-Za-z0-9_]+", found["data"][0])):
-        raise PrivilegedUnitError("native")
-    path = found["data"][0]
+    # GetUnit requires an already-loaded unit, which can be collected after
+    # systemctl exits. Named property lookup loads it within the same request.
+    # The validated brain-remote-<UUID>.service name needs only these escapes.
+    path = "/org/freedesktop/systemd1/unit/" + plan.unit.replace("-", "_2d").replace(".", "_2e")
     unit = _properties(path, _BUS + ".Unit", _UNIT_PROPERTIES)
     service = _properties(path, _BUS + ".Service", _SERVICE_PROPERTIES)
     expected = {"User": plan.account_name, "Group": plan.group, "Type": "exec", "KillMode": "mixed",
