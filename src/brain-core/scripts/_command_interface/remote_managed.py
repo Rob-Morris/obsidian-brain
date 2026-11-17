@@ -140,7 +140,8 @@ def render_service_unit(account: LinuxServiceAccount, *, resource_id, state_dire
     # slash protects terminal backslashes from unit-file continuation.
     directory = str(root).replace('%', '%%').rstrip('/') + '/'
     # ':' disables ExecStart environment substitution; no shell is involved.
-    return ("[Unit]\nDescription=Brain remote service\nAfter=network.target\n\n[Service]\n"
+    return ("[Unit]\nDescription=Brain remote service\n"
+        "Wants=network-online.target\nAfter=network.target network-online.target\n\n[Service]\n"
         "Type=exec\nUser=" + user + "\nGroup=" + group + "\n"
         "WorkingDirectory=" + directory + "\n"
         "Environment=" + _unit_token("HOME=" + str(account.home)) + "\n"
