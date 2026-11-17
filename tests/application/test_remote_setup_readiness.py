@@ -22,17 +22,18 @@ from _command_interface.remote_certificates import create_generated_authority
 from _command_interface.remote_credential_admin import LocalCredentialAdministration
 from _command_interface.remote_host import HostConfiguration, initialize_host_state, RemoteHost, _OwnedServer
 from _command_interface.remote_setup import LocalRemoteSetup
-from _launcher.connection import ConnectionImportRequest
+from _launcher.connection import ConnectionImportRequest, ConnectionCheckRequest
 from brain_connection import EntrySurface
 from remote_admin_test_support import administration
 from remote_test_support import hosted
 import _connection_lifecycle_worker as lifecycle
 
 
-@pytest.mark.parametrize('permitted,failing_lock', [
-    (True, None), (False, None), (True, 'vault_mutation_lock'), (True, 'administration_lock'),
-], ids=['ready', 'read-denied-incomplete', 'vault-exit-unknown', 'admin-exit-unknown'])
-def test_setup_readiness_uses_actual_generated_tls_read_denial_and_closed_owner(administration, tmp_path, monkeypatch, permitted, failing_lock):
+@pytest.mark.parametrize('permitted,failing_lock,revoked', [
+    (True, None, False), (False, None, False), (True, 'vault_mutation_lock', False),
+    (True, 'administration_lock', False), (True, None, True),
+], ids=['ready', 'read-denied-incomplete', 'vault-exit-unknown', 'admin-exit-unknown', 'revoked-credential'])
+def test_setup_readiness_uses_actual_generated_tls_read_denial_and_closed_owner(administration, tmp_path, monkeypatch, permitted, failing_lock, revoked):
     if os.geteuid() == 0:
         pytest.skip('managed hosting requires a non-root service account')
     fixture = administration
@@ -60,7 +61,11 @@ def test_setup_readiness_uses_actual_generated_tls_read_denial_and_closed_owner(
     token_file = fixture.parent / 'readiness-cli.json'
     issue = credentials.plan_issue(state_directory=directory, operator_key='local-one', operator_id='two',
         surface=EntrySurface.CLI, output_path=token_file)
-    credentials.apply_issue(issue, operator_key='local-one', expected_revision=issue.revision)
+    issued = credentials.apply_issue(issue, operator_key='local-one', expected_revision=issue.revision)
+    if revoked:
+        revoke = credentials.plan_revoke(state_directory=directory, operator_key='local-one',
+            credential_id=issued.credential_id)
+        credentials.apply_revoke(revoke, operator_key='local-one', expected_revision=revoke.revision)
     profile_file = directory / 'profile.json'
     private_files.create_secret(profile_file, material.profile.to_json().encode())
     reference = ConnectionReference.new()
@@ -115,6 +120,17 @@ def test_setup_readiness_uses_actual_generated_tls_read_denial_and_closed_owner(
             assert plan.profile_fingerprint == material.profile.fingerprint
             assert plan.service_generation == host.generation
             assert list(reference.recovery_directory.iterdir()) == []
+            if revoked:
+                checked = await asyncio.to_thread(lifecycle.execute_lifecycle, 'connection.check',
+                    ConnectionCheckRequest(reference.connection_id, authenticated_surface='cli'), dry_run=False)
+                assert checked['status'] == 'error' and checked['failure'] == 'authentication', checked
+                assert checked['effects'] == []
+                result = await asyncio.to_thread(owner.apply_readiness, plan,
+                    operator_key='local-one', expected_revision=plan.revision)
+                assert result.status == 'incomplete' and result.failure == 'authentication'
+                assert not result.outcome_unknown and result.close_state == 'not_open'
+                assert not host.owners._owners and not list(reference.recovery_directory.glob('*.json'))
+                return
             if failing_lock is not None:
                 from _command_interface import remote_setup
                 from remote_admin_test_support import fail_after_lock_release
