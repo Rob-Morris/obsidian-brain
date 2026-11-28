@@ -528,6 +528,15 @@ the same proxy-owned state. Closing the proxy or CLI job ends admission even
 when descendants survive. A failed established channel never becomes a new
 standalone context or permission to retry an uncertain invocation.
 
+The opt-in direct Unix MCP transport verifies the local user at both ends of a
+private socket. It passes the same proxy-owned capability as a live descriptor.
+The sender holds its copy until the runtime validates the native owner greeting
+and confirms custody. Canonical owner authentication controls seeding and resume
+before MCP becomes ready. The runtime keeps each context exclusive until its
+previous session's accepted work has settled, even after the proxy closes the
+socket. Other owner sessions can continue and the proxy recovers uncertain work
+through the existing receipt path.
+
 `invocation.read` is a strictly non-mutating lookup. Missing receipt storage
 returns no receipt without creating directories or lock files; expired records
 are logically absent without deletion. Atomic publication lets readers avoid a

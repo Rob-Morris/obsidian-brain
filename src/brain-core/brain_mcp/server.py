@@ -9,7 +9,6 @@ registration and the replacement-proxy protocol gate.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import logging
 import os
 from pathlib import Path
@@ -18,18 +17,11 @@ import uuid
 
 _OPERATOR_KEY = os.environ.pop("BRAIN_OPERATOR_KEY", None)
 
-from mcp.server import MCPServer  # noqa: E402
-from mcp.server.mcpserver import Context
-
-
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from _application.registry import (  # noqa: E402
-    current_application_catalogue,
-    current_request_resolver,
-)
+from _application.registry import current_application_catalogue  # noqa: E402
 from _common import _operational_log  # noqa: E402
 from _bootstrap.owner_attachment import (  # noqa: E402
     OwnerAttachment, ProcessIdentity, capture_owner_unavailable, capture_process_identity,
@@ -38,11 +30,11 @@ from _command_interface.direct import (  # noqa: E402
     DirectContextComposer,
 )
 
-from ._command_adapter import (  # noqa: E402
-    application_interface_header,
-    register_application_tools,
+from ._local_projection import (  # noqa: E402
+    build_local_projection, compose_mcp_context,
+    invocation_id_from_metadata as _invocation_id_from_metadata,
 )
-from ._proxy_protocol_gate import install_proxy_protocol_gate  # noqa: E402
+from mcp.server import MCPServer  # noqa: E402
 from ._session_mirror import SessionMirrorWorker  # noqa: E402
 
 
@@ -90,41 +82,10 @@ def _check_version_drift() -> None:
         os._exit(_EXIT_VERSION_DRIFT)
 
 
-def _invocation_id_from_metadata(metadata: object) -> str:
-    extras = metadata if isinstance(metadata, Mapping) else getattr(metadata, "model_extra", None)
-    invocation = (
-        extras.get("brainInvocation") if isinstance(extras, Mapping) else None
-    )
-    invocation_id = (
-        invocation.get("invocationId") if isinstance(invocation, Mapping) else None
-    )
-    if (
-        not isinstance(invocation_id, str)
-        or not invocation_id.startswith("mcp-")
-        or len(invocation_id) > 128
-    ):
-        raise RuntimeError("granular MCP calls require a proxy-owned invocation ID")
-    return invocation_id
-
-
-def _proxy_invocation_id(context: Context) -> str:
-    """Read the invocation identity authenticated by the local proxy."""
-
-    try:
-        metadata = context.request_context.meta
-    except (LookupError, ValueError) as exc:
-        raise RuntimeError("granular MCP calls require proxy invocation metadata") from exc
-    return _invocation_id_from_metadata(metadata)
-
-
 def _mcp_context_factory(*, command_id, catalogue, mcp_context, operation_id=None, result_session=None):
-    del catalogue
-    composer = _mcp_context_composer()
-    return composer.compose(
-        command_id=command_id,
-        invocation_id=_proxy_invocation_id(mcp_context),
-        operation_id=operation_id,
-        **({"result_session": result_session} if result_session is not None else {}),
+    return compose_mcp_context(
+        _mcp_context_composer(), command_id=command_id, catalogue=catalogue,
+        mcp_context=mcp_context, operation_id=operation_id, result_session=result_session,
     )
 
 
@@ -165,28 +126,10 @@ def _mcp_context_composer() -> DirectContextComposer:
 
 
 def _build_public_mcp() -> MCPServer:
-    public = MCPServer(name="brain")
     catalogue = current_application_catalogue()
-    allowed_tools = None
-    if os.environ.get("BRAIN_VAULT_ROOT"):
-        identity = _mcp_context_composer().identity()
-        allowed_tools = identity.allowed_tools
-    register_application_tools(
-        public,
-        catalogue=catalogue,
-        resolver=current_request_resolver(),
-        context_factory=_mcp_context_factory,
-        invocation_guard=_check_version_drift,
-        allowed_tools=allowed_tools,
-    )
-    install_proxy_protocol_gate(
-        public,
-        application_interface_header(
-            catalogue,
-            allowed_tools=allowed_tools,
-        ),
-    )
-    return public
+    allowed_tools = _mcp_context_composer().identity().allowed_tools if os.environ.get("BRAIN_VAULT_ROOT") else None
+    return build_local_projection(catalogue, _mcp_context_factory, _check_version_drift,
+                                  allowed_tools=allowed_tools)
 
 
 # Registration authenticates and caches the composer at import time. Capture

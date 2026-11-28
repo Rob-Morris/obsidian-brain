@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import array
+from contextlib import contextmanager
 import hashlib
 from dataclasses import dataclass
 import json
@@ -13,6 +14,7 @@ import shutil
 import struct
 import tempfile
 from threading import RLock, Thread
+from time import monotonic
 import uuid
 
 from .file_lock import exclusive_file_lock
@@ -51,9 +53,18 @@ class OwnerIdentity:
     coordination_path: str
 
 
-def _read_exact(channel: socket.socket, size: int) -> bytes:
+def _deadline_timeout(channel: socket.socket, deadline: float | None) -> None:
+    if deadline is not None:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("owner protocol deadline expired")
+        channel.settimeout(remaining)
+
+
+def _read_exact(channel: socket.socket, size: int, *, deadline: float | None = None) -> bytes:
     result = bytearray()
     while len(result) < size:
+        _deadline_timeout(channel, deadline)
         part = channel.recv(size - len(result))
         if not part:
             raise EOFError("owner channel ended")
@@ -74,12 +85,12 @@ def _invalid_constant(value):
     raise ValueError(f"invalid JSON constant: {value}")
 
 
-def _read_frame(channel: socket.socket) -> dict:
-    size = struct.unpack("!I", _read_exact(channel, 4))[0]
+def _read_frame(channel: socket.socket, *, deadline: float | None = None) -> dict:
+    size = struct.unpack("!I", _read_exact(channel, 4, deadline=deadline))[0]
     if not 1 <= size <= MAX_FRAME_BYTES:
         raise ValueError("owner protocol frame exceeds its byte bound")
     value = json.loads(
-        _read_exact(channel, size),
+        _read_exact(channel, size, deadline=deadline),
         object_pairs_hook=_object,
         parse_constant=_invalid_constant,
     )
@@ -103,12 +114,14 @@ def _fields(value: dict, names: set[str]) -> None:
 class RemoteStateStore:
     """Use one private stream; channel failure never automatically repeats an update."""
 
-    def __init__(self, channel: socket.socket, *, timeout: float = 30) -> None:
+    def __init__(self, channel: socket.socket, *, timeout: float = 30,
+                 greeting_deadline: float | None = None) -> None:
         self._channel = channel
         self._channel.settimeout(timeout)
         self._lock = RLock()
+        self._request_deadline = None
         try:
-            hello = _read_frame(channel)
+            hello = _read_frame(channel, deadline=greeting_deadline)
             _fields(hello, {"protocol", "context_id", "vault_root", "private_directory", "coordination_path"})
             if hello["protocol"] != PROTOCOL:
                 raise ValueError("owner protocol version is incompatible")
@@ -117,6 +130,8 @@ class RemoteStateStore:
             if any(not Path(hello[key]).is_absolute() for key in ("vault_root", "private_directory", "coordination_path")):
                 raise ValueError("owner directories must be absolute")
             self.identity = OwnerIdentity(hello["context_id"], hello["vault_root"], hello["private_directory"], hello["coordination_path"])
+            if greeting_deadline is not None:
+                self._channel.settimeout(timeout)
         except (OSError, EOFError, ValueError) as exc:
             channel.close()
             raise OwnerConnectionError("private owner connection could not be established") from exc
@@ -195,12 +210,27 @@ class RemoteStateStore:
         with self._lock:
             self._channel.close()
 
+    @contextmanager
+    def bounded_requests(self, deadline: float):
+        """Share one transport deadline across native requests during attachment."""
+        with self._lock:
+            old = self._request_deadline
+            timeout = self._channel.gettimeout()
+            self._request_deadline = deadline
+            try:
+                yield
+            finally:
+                self._request_deadline = old
+                if self._channel.fileno() >= 0:
+                    self._channel.settimeout(timeout)
+
     def _call(self, payload: dict) -> dict:
         with self._lock:
             try:
+                _deadline_timeout(self._channel, self._request_deadline)
                 _send_frame(self._channel, payload)
                 try:
-                    response = _read_frame(self._channel)
+                    response = _read_frame(self._channel, deadline=self._request_deadline)
                 except ValueError as exc:
                     self._channel.close()
                     raise OwnerConnectionError("invalid owner response; update outcome may be unknown") from exc

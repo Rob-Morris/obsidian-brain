@@ -91,6 +91,8 @@ from ._result_content import (
     redact_debug_wire_body, result_text_wire,
 )
 from ._child_health import ChildHealth
+from ._local_ipc import SOCKET_ENV
+from ._local_proxy import LocalConnection
 from ._proxy_controls import (
     CONTROL_TOOLS, REFRESH_TOOL, RESTART_TOOL, STATUS_TOOL,
     add_control_discovery, control_response, modern_identity_request, reconnect_guidance,
@@ -116,7 +118,7 @@ class StartupFailure:
 # Constants
 # ---------------------------------------------------------------------------
 
-PROXY_VERSION = "0.10.15"
+PROXY_VERSION = "0.10.16"
 _CHILD_PROTOCOL_VERSION = "2026-07-28"
 
 
@@ -934,6 +936,8 @@ class Proxy:
         self._startup_failure = startup_failure
         self._resolution_inputs = resolution_inputs
         self._workspace = os.environ.get("BRAIN_WORKSPACE_DIR") or None
+        local_socket = os.environ.get(SOCKET_ENV) if server_target == "brain_mcp.server" else None
+        self._local_socket = Path(local_socket) if local_socket else None
         self._subscriptions = Subscriptions()
         self._subscriptions_changed = threading.Event()
         self._pending_lifecycle = None
@@ -1125,7 +1129,9 @@ class Proxy:
         if self._assess_startup() is not None or self._runtime_error() is not None:
             return False
         installed_version = _read_brain_version_from_disk(self.vault_root)
-        child = ChildProcess(self.python_path, self.server_target)
+        child = (ChildProcess(self.python_path, self.server_target) if self._local_socket is None else
+                 LocalConnection(self._local_socket, PROXY_PROTOCOL, self._workspace,
+                                 os.environ.get("BRAIN_OPERATOR_KEY"), ready_timeout=_get_init_timeout()))
         with self._interface_lock:
             self._preparing_child = child
         try:
@@ -1135,7 +1141,7 @@ class Proxy:
                                 transport_identity=self._transport_identity,
                                 owner_initialisation_allowed=self._owner is not None and not self._child_has_launched)
                 finally:
-                    if child.pid is not None:
+                    if child.pid is not None or isinstance(child, LocalConnection) and child.owner_offered:
                         self._child_has_launched = True
         except Exception as e:
             _log().error("failed to start child process: %s", e)
@@ -1955,6 +1961,15 @@ class Proxy:
         if self._startup_failure:
             status["diagnostic"] = self._startup_failure.detail
             status["next_action"] = "restart_mcp" if self.vault_root is None or self._startup_failure.code == "target_changed" else RESTART_TOOL
+        elif self._local_socket is not None:
+            status["server"]["transport"] = "local_ipc"
+            core_changed = installed is not None and self._last_launched_version not in {None, installed}
+            if self._proxy_drift or runtime["restart_required"] or core_changed:
+                status["next_action"] = "restart_mcp"
+                status["diagnostic"] = "Restart the shared local runtime and reconnect MCP in the host to load the installed Core."
+            elif not alive:
+                status["diagnostic"] = ("Check that the selected local runtime is running for this Brain, then refresh MCP. "
+                                        "An owner that failed first authentication needs a fresh host connection.")
         if state == "current" and status["next_action"] is None and tool_discovery["state"] == "required":
             status["next_action"] = "rediscover_tools"
             status["diagnostic"] = (
@@ -2202,7 +2217,7 @@ class Proxy:
                     state = pending["state"]
                     if runtime["required"] is None:
                         code = "runtime_installation_unavailable"
-                    elif state is None or self._wake_write is None or os.name != "posix":
+                    elif self._local_socket is not None or state is None or self._wake_write is None or os.name != "posix":
                         code = "proxy_handoff_unsupported"
                     elif self._public_session is None:
                         code = "not_initialised"

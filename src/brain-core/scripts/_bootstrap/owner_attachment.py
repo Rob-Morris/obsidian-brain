@@ -143,7 +143,7 @@ class OwnerAttachment:
     def kind(self) -> str:
         return "mcp-instance" if self._transport == "stream" else "cli-job"
 
-    def connect(self, vault_root: Path) -> RemoteStateStore:
+    def connect(self, vault_root: Path, *, greeting_deadline: float | None = None) -> RemoteStateStore:
         """Attach once and verify the selected canonical Brain before returning state."""
         with self._lock:
             self._require_open()
@@ -151,7 +151,8 @@ class OwnerAttachment:
             if self._store is None:
                 try:
                     self._store = (
-                        RemoteStateStore(socket.socket(fileno=os.dup(self._channel.fileno())))
+                        RemoteStateStore(socket.socket(fileno=os.dup(self._channel.fileno())),
+                                         greeting_deadline=greeting_deadline)
                         if self._transport == "stream" else
                         RemoteStateStore.connect_inherited(self._channel.fileno())
                     )

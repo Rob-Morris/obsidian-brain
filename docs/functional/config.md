@@ -370,6 +370,21 @@ Upgrade preserves stored initial selections as explicit command sets using the p
 
 The MCP composition root accepts `BRAIN_OPERATOR_KEY` as trusted server configuration; the CLI accepts `--operator-key` as adapter input. Before composing invocation authority, Brain refreshes config, hashes the supplied key with SHA-256 and matches it against registered operators in the vault config. On a match, the invocation uses the operator's configured profile. If no key is supplied, the default profile is used. Operator identity is never a semantic request field.
 
+### Opt-in local MCP runtime
+
+The default local MCP proxy starts a server subprocess for its connection. On macOS and Linux, set `BRAIN_MCP_LOCAL_SOCKET` in the canonical `brain_mcp.proxy` process environment to attach directly to an explicitly started runtime. Use a short absolute socket path inside a directory owned by the current user with mode `0700`. Resolve any symlinks in the directory path first. Multiple proxies can use the same socket for the same installed Brain and Core version.
+
+Start the runtime with the selected Brain's managed Python and installed Core on `PYTHONPATH`.
+
+```sh
+PYTHONPATH="$brain_root/.brain-core" "$managed_python" -m brain_mcp.local_runtime \
+  --vault "$brain_root" --socket "$socket_path"
+```
+
+Set `BRAIN_MCP_LOCAL_SOCKET` to that same `socket_path` for the proxy. Start the runtime before connecting the MCP host. An unavailable socket produces a connection error. A fresh host connection is required if the proxy started an owner attachment that failed before authentication. After upgrading Core, restart the local runtime and reconnect the host. Stop the supervised runtime with `SIGTERM` or `SIGINT`. It closes its listener and drains its attachment workers. If an abrupt stop leaves a socket file, remove it only after verifying its runtime has exited, then restart on the same path. Removing the environment setting returns new proxies to the per-connection server.
+
+One runtime can serve an installed Brain at a time. It admits up to 32 attachments. Each connection uses the caller's normal workspace and operator configuration. Both peers verify the local user, and the runtime validates the native owner stream before acknowledging custody. Canonical owner authentication and MCP readiness follow separately. A proxy watchdog retires only its own attachment. Accepted work retains its native outcome and receipt handling. The runtime refuses reattachment while accepted work from that owner is still running. The proxy uses its existing recovery backoff.
+
 The default principal has stable identity `default`; its current profile is a separate property. A managed CLI job privately binds its authenticated registration so descendants need not receive the plaintext key. Each invocation re-evaluates current permissions; credential removal or rotation ends that binding. An explicitly supplied different key is refused. Configuration source identity and contents participate in permission generation, so ordinary reduction-and-restore edits invalidate existing grants. Completely unobserved external creation and removal of an optional configuration file are outside that guarantee.
 
 Invocation checks current permissions and applicable authorisation before executor entry. If config is malformed, unreadable, or names an unknown profile/tool, enforcement fails closed. `session.start` supplies the bootstrap; it does not bypass invalid configuration or create compatibility state for removed aggregate tools.
