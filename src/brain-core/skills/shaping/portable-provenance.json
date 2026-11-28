@@ -22,19 +22,19 @@
     },
     {
       "destination": "references/refine.md",
-      "sha256": "6dbb7d1a0513f375f84f43a9fae262351d26bf48dc0045d4bb2b4f3a19e23555",
+      "sha256": "9d249a2447ecbd44350341e72d8425a25bd6329cb391380b3630762fde3d68c9",
       "source": "references/refine.md"
     },
     {
       "destination": "references/review.md",
-      "sha256": "2ed2faaeb95d24e3f9cac6add8c3721eebb660715e8ee82d918d6364176124e5",
+      "sha256": "160a091d70f1b76f55e5b94b0ccc64265521d72c7e9dad9212030352b1d840d7",
       "source": "references/review.md"
     }
   ],
   "schema_version": 1,
   "source": {
     "repository": "https://github.com/Rob-Morris/agent-skills.git",
-    "revision": "022f6dcd3c412a49163682218f3346a5f0299201",
+    "revision": "d143d2c184c94054597b04906f7bea2fdb1c8c38",
     "skill_path": "shaping"
   }
 }

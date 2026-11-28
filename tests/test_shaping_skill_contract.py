@@ -8,14 +8,14 @@ import pytest
 
 
 SKILL_ROOT = Path("src/brain-core/skills/shaping")
-PORTABLE_REVISION = "022f6dcd3c412a49163682218f3346a5f0299201"
+PORTABLE_REVISION = "d143d2c184c94054597b04906f7bea2fdb1c8c38"
 PORTABLE_FILES = {
     ("SKILL.md", "portable.md"): "43bc56f5cfce84e601550b1c09383beeba207fbde9dbd1239851fe39fc3f0279",
     ("references/assess.md", "references/assess.md"): "d14ec41547f0473eb91103229011424a515876a4baa6b68f009f724fe348dc98",
     ("references/brainstorm.md", "references/brainstorm.md"): "8cbc339c004bcf03455af9d0071e7903151cf52651042546d2f1ab08ae1c027e",
     ("references/discover.md", "references/discover.md"): "8a981243a651ef0bec4bc4e992d8f5170127fb023cd231816920f45a5757594f",
-    ("references/refine.md", "references/refine.md"): "6dbb7d1a0513f375f84f43a9fae262351d26bf48dc0045d4bb2b4f3a19e23555",
-    ("references/review.md", "references/review.md"): "2ed2faaeb95d24e3f9cac6add8c3721eebb660715e8ee82d918d6364176124e5",
+    ("references/refine.md", "references/refine.md"): "9d249a2447ecbd44350341e72d8425a25bd6329cb391380b3630762fde3d68c9",
+    ("references/review.md", "references/review.md"): "160a091d70f1b76f55e5b94b0ccc64265521d72c7e9dad9212030352b1d840d7",
 }
 
 

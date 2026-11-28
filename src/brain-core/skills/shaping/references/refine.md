@@ -23,6 +23,12 @@ Classify each item before asking about it:
 - **Resolved or superseded:** keep any useful history, but remove it from the
   active agenda.
 
+Resolve decisions when there’s a clear, good outcome or the brief and context
+give you enough basis to make a good call. Bring back into shaping any decision
+the user has reserved and any material choices where the user is better placed
+to weigh the trade-offs. Examples include key product decisions, consequential
+trade-offs, and choices that narrow later options.
+
 ## Refinement loop
 
 1. Choose the next action by dependency leverage, material impact,
