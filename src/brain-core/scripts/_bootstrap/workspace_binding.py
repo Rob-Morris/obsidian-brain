@@ -719,17 +719,18 @@ LINK_FIELDS = ("brain", "slug")
 
 
 def link_fields(manifest: dict[str, Any]) -> tuple[Any, Any]:
-    """Read observed identity; only legacy metadata uses links.workspace."""
-    links = manifest.get("links")
-    key = (links.get("workspace") if isinstance(links, dict) else None) if "schema_version" not in manifest else manifest.get("slug")
-    return manifest.get("brain"), key
+    """Read observed Brain and workspace identity in any supported schema."""
+    from _bootstrap.workspace_schema import declared_link
+
+    link = declared_link(manifest)
+    return link.brain, link.slug
 
 
 def states_a_link(manifest: dict[str, Any]) -> bool:
     """Whether metadata declares a binding, including malformed declarations."""
-    links = manifest.get("links")
-    return ("brain" in manifest or isinstance(links, dict) and "workspace" in links
-            or "schema_version" in manifest and "slug" in manifest)
+    from _bootstrap.workspace_schema import declared_link
+
+    return declared_link(manifest).declared
 
 
 def with_links(manifest: dict[str, Any], links: dict[str, Any]) -> dict[str, Any]:
@@ -771,6 +772,7 @@ class LinkVerdict(str, Enum):
     BRAIN_UNRESOLVED = "brain_unresolved"
     KEY_MISSING = "key_missing"
     KEY_INVALID = "key_invalid"
+    KEY_UNCONFIRMED = "key_unconfirmed"
     OTHER_BRAIN = "other_brain"
     OTHER_KEY = "other_key"
     UNSUPPORTED_SCHEMA = "unsupported_schema"
@@ -845,7 +847,8 @@ def classify_link(vault_root: Path, folder: Path, key: str) -> LinkClassificatio
     manifest. Absence proves nothing: a ``brain`` ID that does not resolve on
     this machine is ``BRAIN_UNRESOLVED``, never ``OTHER_BRAIN``, and a hub key
     that is missing or not a valid key is ``KEY_MISSING`` or ``KEY_INVALID``,
-    never ``OTHER_KEY``. Only the two ``OTHER_*`` verdicts are positive
+    never ``OTHER_KEY``. An older unversioned top-level slug that differs is
+    ``KEY_UNCONFIRMED``. Only the two ``OTHER_*`` verdicts are positive
     disagreement.
     """
     try:
@@ -864,8 +867,9 @@ def classify_link(vault_root: Path, folder: Path, key: str) -> LinkClassificatio
         return LinkClassification(LinkVerdict.UNREADABLE, detail=str(exc), snapshot=snapshot)
     if state.data is None:
         return LinkClassification(LinkVerdict.NO_MANIFEST, state, snapshot=snapshot)
-    from _bootstrap.workspace_schema import classify_workspace_manifest, WorkspaceSchemaError
+    from _bootstrap.workspace_schema import classify_workspace_manifest, declared_link, WorkspaceSchemaError
 
+    link = declared_link(state.data)
     try:
         classify_workspace_manifest(state.data)
     except WorkspaceSchemaError as exc:
@@ -874,10 +878,9 @@ def classify_link(vault_root: Path, folder: Path, key: str) -> LinkClassificatio
                       if exc.code != "future_version" else
                       f"{exc}. Install a compatible Brain CLI/runtime before attempting to change this manifest.")
             return LinkClassification(LinkVerdict.UNSUPPORTED_SCHEMA, state, detail, snapshot)
-        brain, linked_key = link_fields(state.data)
-        if isinstance(brain, str) and brain and is_valid_key(linked_key):
+        if isinstance(link.brain, str) and link.brain and is_valid_key(link.slug):
             return LinkClassification(LinkVerdict.UNREADABLE, state, str(exc), snapshot)
-    brain, linked_key = link_fields(state.data)
+    brain, linked_key = link.brain, link.slug
     if not isinstance(brain, str) or not brain:
         return LinkClassification(LinkVerdict.BRAIN_UNRESOLVED, state, snapshot=snapshot)
     try:
@@ -893,7 +896,8 @@ def classify_link(vault_root: Path, folder: Path, key: str) -> LinkClassificatio
     if not is_valid_key(linked_key):
         return LinkClassification(LinkVerdict.KEY_INVALID, state, snapshot=snapshot)
     if linked_key != key:
-        return LinkClassification(LinkVerdict.OTHER_KEY, state, snapshot=snapshot)
+        verdict = LinkVerdict.OTHER_KEY if link.authoritative else LinkVerdict.KEY_UNCONFIRMED
+        return LinkClassification(verdict, state, snapshot=snapshot)
     return LinkClassification(LinkVerdict.MATCHES, state, snapshot=snapshot)
 
 
@@ -913,6 +917,7 @@ def describe_link(classification: LinkClassification) -> str | None:
         LinkVerdict.BRAIN_UNRESOLVED: "its manifest's Brain ID does not resolve on this machine",
         LinkVerdict.KEY_MISSING: "its manifest names no workspace key",
         LinkVerdict.KEY_INVALID: "its manifest's workspace key is not a valid key",
+        LinkVerdict.KEY_UNCONFIRMED: "its manifest's older unversioned slug differs, so it cannot confirm this link",
         LinkVerdict.OTHER_BRAIN: "its manifest names another Brain",
         LinkVerdict.OTHER_KEY: "its manifest names another workspace",
     }[verdict]

@@ -102,6 +102,43 @@ def test_upgrade_verifies_legacy_identity_and_recovers_missing_row(linked):
     assert not again.committed_effects
 
 
+def test_upgrade_migrates_older_top_level_slug_binding_then_ordinary_use_works(linked):
+    from types import SimpleNamespace
+    from _local_cli import main
+    from _local_cli.runtime import SelectedBrain
+
+    root, folder, ctx = linked
+    (folder / ".brain/local/workspace.yaml").write_text(dump_mapping_text(
+        {"brain": "selected", "slug": "shared", "defaults": {"tags": ["kept"]}, "unknown": "retained"}))
+    result = execute_upgrade(ctx, WorkspaceUpgradeRequest())
+    assert result.result.complete, result
+    assert read_workspace_manifest(folder) == {"schema_version": 1, "brain": "selected", "slug": "shared",
+                                               "defaults": {"tags": ["kept"]}, "unknown": "retained"}
+    assert workspace_registry.load_registry_strict(root)[str(folder.resolve())]["slug"] == "shared"
+    read = main._invoke_application(SelectedBrain(root, folder, "explicit_vault"), "runtime.status", {},
+                                    SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
+    assert read["status"] == "ok", read
+
+
+def test_upgrade_refuses_older_slug_that_disagrees_with_the_folder_registration(linked):
+    from _application.workspace.create import WorkspaceCreateRequest
+    from test_workspace_membership_policy import application
+
+    root, folder, ctx = linked
+    assert application(root).invoke(WorkspaceCreateRequest("elsewhere")).status == "ok"
+    workspace_registry.register_workspace(root, "shared", folder)
+    manifest = folder / ".brain/local/workspace.yaml"
+    manifest.write_text(dump_mapping_text({"brain": "selected", "slug": "elsewhere"}))
+    before = manifest.read_bytes()
+    registry_before = workspace_registry.load_registry_strict(root)
+    result = execute_upgrade(ctx, WorkspaceUpgradeRequest())
+    assert not result.result.complete
+    assert result.result.folders[0].status == "blocked"
+    assert "disagree" in result.result.folders[0].message
+    assert manifest.read_bytes() == before
+    assert workspace_registry.load_registry_strict(root) == registry_before
+
+
 def test_preview_has_no_writes_and_reports_files(linked):
     root, folder, ctx = linked
     before = {str(path): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
@@ -128,6 +165,8 @@ def test_upgrade_preserves_other_paths_sharing_slug(linked, tmp_path):
     {"schema_version": True},
     {"brain": "selected", "links": {"workspace": "missing"}},
     {"brain": "other", "links": {"workspace": "shared"}},
+    {"brain": "selected", "slug": "missing"},
+    {"brain": "selected", "slug": "Not A Slug"},
 ])
 def test_unsupported_or_unverifiable_identity_has_no_metadata_writes(linked, mutate):
     root, folder, ctx = linked

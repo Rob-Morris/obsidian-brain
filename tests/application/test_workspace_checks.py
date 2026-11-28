@@ -187,7 +187,8 @@ def _unverifiable(reason):
     ("brain: unknown-here\nslug: s\nlinks:\n  workspace: key\n", _unverifiable("brain_unresolved")),
     (None, _unverifiable("no_manifest")),
     ("brain: [unclosed\n", _unverifiable("unreadable")),
-    ("brain: brain\nslug: bind-era\n", _unverifiable("key_missing")),
+    ("brain: brain\nslug: bind-era\n", _unverifiable("key_unconfirmed")),
+    ("brain: brain\nslug: key\n", None),
     # A hub key that is not a valid key names no hub, so it proves nothing (never other_key).
     ("brain: brain\nlinks:\n  workspace: 5\n", _unverifiable("key_invalid")),
     ("brain: brain\nlinks:\n  workspace: ''\n", _unverifiable("key_invalid")),

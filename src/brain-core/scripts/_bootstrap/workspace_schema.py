@@ -60,6 +60,42 @@ class WorkspaceMigrationPlan:
     changed: bool
 
 
+@dataclass(frozen=True)
+class DeclaredLink:
+    """Binding fields exactly as a manifest states them, before validation.
+
+    ``authoritative`` is false only for the older unversioned top-level slug,
+    which may have been a folder-derived local name: it can confirm a recorded
+    identity or seed a verified migration, but never contradicts a recorded one.
+    """
+
+    declared: bool
+    brain: Any = None
+    slug: Any = None
+    slug_field: str = "slug"
+    authoritative: bool = True
+
+
+def declared_link(manifest: dict[str, Any]) -> DeclaredLink:
+    """Locate the stated Brain and workspace slug for any supported schema.
+
+    Current metadata keeps the slug at top level. Unversioned metadata has two
+    historical shapes: ``links.workspace`` is authoritative when present, else
+    a stated ``brain`` pairs with the older top-level ``slug``. A top-level slug
+    without a Brain was only ever a local name, so it states no link.
+    """
+    links = manifest.get("links")
+    stated_link = isinstance(links, dict) and "workspace" in links
+    if "schema_version" in manifest:
+        return DeclaredLink("brain" in manifest or "slug" in manifest or stated_link,
+                            manifest.get("brain"), manifest.get("slug"))
+    if stated_link:
+        return DeclaredLink(True, manifest.get("brain"), links["workspace"], "links.workspace")
+    if "brain" in manifest:
+        return DeclaredLink(True, manifest["brain"], manifest.get("slug"), authoritative=False)
+    return DeclaredLink(False)
+
+
 def classify_workspace_manifest(
     manifest: dict[str, Any] | None,
     *,
@@ -87,20 +123,20 @@ def classify_workspace_manifest(
     links = manifest.get("links", {})
     if not isinstance(links, dict):
         raise WorkspaceSchemaError("malformed_manifest", "Workspace links must be a mapping")
-    brain = manifest.get("brain")
-    identity_present = "workspace" in links if legacy else "slug" in manifest
-    slug = links.get("workspace") if legacy else manifest.get("slug")
     if not legacy and "workspace" in links:
-        raise WorkspaceSchemaError("malformed_binding", "Current metadata must not declare links.workspace")
-    if "brain" in manifest or identity_present:
-        if not is_valid_brain_id(brain):
-            raise WorkspaceSchemaError("malformed_binding", "Binding requires a valid Brain ID and canonical workspace slug",
+        raise WorkspaceSchemaError("malformed_binding", "Current metadata must not declare links.workspace",
+                                   field="links.workspace")
+    link = declared_link(manifest)
+    brain, slug = None, None
+    if link.declared:
+        if not is_valid_brain_id(link.brain):
+            raise WorkspaceSchemaError("malformed_binding", "Binding field brain must be a valid Brain ID",
                                        field="brain")
-        if not is_valid_key(slug):
-            raise WorkspaceSchemaError("malformed_binding", "Binding requires a valid Brain ID and canonical workspace slug",
-                                       field="links.workspace" if legacy else "slug")
-    else:
-        brain, slug = None, None
+        if not is_valid_key(link.slug):
+            raise WorkspaceSchemaError("malformed_binding",
+                                       f"Binding field {link.slug_field} must be a canonical workspace slug",
+                                       field=link.slug_field)
+        brain, slug = link.brain, link.slug
     return ManifestClassification(
         ManifestCompatibility.LEGACY if legacy else ManifestCompatibility.CURRENT,
         location, version, brain, slug,
@@ -129,7 +165,7 @@ def plan_workspace_migration(
     payload["schema_version"] = SCHEMA_VERSION
     if classification.linked:
         payload["slug"] = classification.slug
-        del payload["links"]["workspace"]
+        payload.get("links", {}).pop("workspace", None)
     else:
         payload.pop("slug", None)
     return WorkspaceMigrationPlan(classification, payload, True)

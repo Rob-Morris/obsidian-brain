@@ -68,7 +68,11 @@ def test_valid_discovery_envelope_is_preserved_despite_stderr(monkeypatch, tmp_p
     assert capsys.readouterr() == ("", "")
 
 
-def test_legacy_bound_use_returns_structured_pinned_upgrade_without_writes(command_vault_clone, tmp_path):
+@pytest.mark.parametrize("legacy", [
+    "brain: schema-brain\nslug: old-local-name\nlinks:\n  workspace: canonical-key\n",
+    "brain: schema-brain\nslug: canonical-key\n",
+])
+def test_legacy_bound_use_returns_structured_pinned_upgrade_without_writes(command_vault_clone, tmp_path, legacy):
     import vault_registry
 
     root = command_vault_clone.vault_root
@@ -76,7 +80,7 @@ def test_legacy_bound_use_returns_structured_pinned_upgrade_without_writes(comma
     workspace = tmp_path / "folder with spaces"
     manifest = workspace / ".brain/local/workspace.yaml"
     manifest.parent.mkdir(parents=True)
-    manifest.write_text("brain: schema-brain\nslug: old-local-name\nlinks:\n  workspace: canonical-key\n")
+    manifest.write_text(legacy)
     original = manifest.read_bytes()
     result = main._invoke_application(SelectedBrain(root, workspace, "explicit_vault"),
         "runtime.status", {}, SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
@@ -105,6 +109,28 @@ def test_legacy_bound_use_returns_structured_pinned_upgrade_without_writes(comma
 
     assert details["remediation_command"] in content
     assert "upgrade_required" in content
+    assert manifest.read_bytes() == original
+
+
+def test_malformed_bound_metadata_names_its_actual_problem_without_writes(command_vault_clone, tmp_path):
+    import vault_registry
+
+    root = command_vault_clone.vault_root
+    vault_registry.register(root, "schema-brain")
+    workspace = tmp_path / "malformed"
+    manifest = workspace / ".brain/local/workspace.yaml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("brain: schema-brain\nslug: Not A Slug\n")
+    original = manifest.read_bytes()
+    result = main._invoke_application(SelectedBrain(root, workspace, "explicit_vault"),
+        "runtime.status", {}, SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
+    assert result["status"] == "error"
+    assert result["error"]["code"] == "conflict"
+    assert "Binding field slug must be a canonical workspace slug" in result["error"]["message"]
+    details = result["error"]["details"]
+    assert details["reason"] == "malformed_binding"
+    assert details["folder"] == str(workspace)
+    assert "brain workspace upgrade --brain schema-brain" in details["remediation_command"]
     assert manifest.read_bytes() == original
 
 

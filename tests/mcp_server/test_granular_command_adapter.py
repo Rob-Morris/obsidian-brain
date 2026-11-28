@@ -490,7 +490,7 @@ def test_stale_workspace_context_returns_structured_local_recovery():
     catalogue = current_application_catalogue()
     mcp = MCPServer("workspace-compatibility")
     def compose(**metadata):
-        raise WorkspaceCompatibilityError("Workspace metadata requires upgrade", folder="/local/folder",
+        raise WorkspaceCompatibilityError("Workspace metadata requires upgrade", reason="upgrade_required", folder="/local/folder",
             detected_version=None, supported_version=1,
             remediation_command="brain workspace upgrade --brain test-brain --workspace /local/folder")
     register_application_tools(mcp, catalogue=catalogue, resolver=current_request_resolver(),

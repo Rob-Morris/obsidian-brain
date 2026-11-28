@@ -309,7 +309,12 @@ Brain. An explicit selection must agree with the registration target.
 
 Ordinary use of supported legacy metadata returns a no-effect `conflict` with
 `details.reason: upgrade_required`, the affected folder, detected/supported
-schema versions and an exact Brain-pinned `remediation_command`. Bootstrap
+schema versions and an exact Brain-pinned `remediation_command`. When the
+declared Brain resolves to the selected Brain, unusable metadata returns the
+same shape with the refusal code as `details.reason` (`malformed_manifest`,
+`malformed_binding`, `invalid_version` or `future_version`); its message names
+the offending field, and the pinned upgrade command reports the folder as
+blocked with its guidance and changes nothing. Bootstrap
 remains available and includes the same local recovery guidance; reads do not
 upgrade a manifest.
 

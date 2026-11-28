@@ -114,7 +114,9 @@ def _folder(tmp_path, manifest):
     ("brain: unknown-here\nlinks:\n  workspace: key\n", "brain_unresolved"),
     ("brain: other-brain\nlinks:\n  workspace: key\n", "other_brain"),
     ("brain: this-brain\nlinks:\n  workspace: another\n", "other_key"),
-    ("brain: this-brain\nslug: bind-era\n", "key_missing"),
+    ("brain: this-brain\nslug: bind-era\n", "key_unconfirmed"),
+    ("brain: this-brain\nslug: key\n", "matches"),
+    ("brain: this-brain\n", "key_missing"),
 ])
 def test_classify_link_gives_one_verdict_per_folder(tmp_path, linked_brain, manifest, verdict):
     from _bootstrap.workspace_binding import classify_link
@@ -131,6 +133,21 @@ def test_classify_link_reports_an_unreachable_folder_and_a_vault_root(tmp_path, 
 
     assert classify_link(linked_brain, tmp_path / "gone", "key").verdict is LinkVerdict.UNREACHABLE
     assert classify_link(linked_brain, linked_brain, "key").verdict is LinkVerdict.VAULT_ROOT
+
+
+@pytest.mark.parametrize(("manifest", "fields", "declared"), [
+    ({"brain": "b", "slug": "older"}, ("b", "older"), True),
+    ({"brain": "b", "slug": "local", "links": {"workspace": "hub"}}, ("b", "hub"), True),
+    ({"schema_version": 1, "brain": "b", "slug": "current"}, ("b", "current"), True),
+    ({"schema_version": 1, "links": {"workspace": "k"}}, (None, None), True),
+    ({"slug": "local-name-only"}, (None, None), False),
+    ({"links": {"project": "p"}}, (None, None), False),
+])
+def test_link_fields_read_every_supported_binding_shape(manifest, fields, declared):
+    from _bootstrap.workspace_binding import link_fields, states_a_link
+
+    assert link_fields(manifest) == fields
+    assert states_a_link(manifest) is declared
 
 
 def test_unlinked_payload_removes_only_the_link_fields():

@@ -8,7 +8,8 @@ def lifecycle_guard_observations(context, router, subjects, *, archiving=False, 
     from _common import normalize_artefact_key, parse_frontmatter, read_exact_file_content, UnreadableVaultTextFilesError, vault_text_failure
     from _lifecycle.frontmatter_repairs import iter_candidate_artefact_markdown_files
     from _common._workspace import is_terminal, membership
-    from _bootstrap.workspace_binding import load_workspace_manifest_state, link_fields
+    from _bootstrap.workspace_binding import load_workspace_manifest_state
+    from _bootstrap.workspace_schema import declared_link
 
     protected = {}
     for path, old_reference, new_reference, before, after in subjects:
@@ -79,8 +80,8 @@ def lifecycle_guard_observations(context, router, subjects, *, archiving=False, 
             and context.workspace_dir.resolve() != root.resolve()):
         state = load_workspace_manifest_state(context.workspace_dir)
         manifest = state.data or {}
-        _, link = link_fields(manifest)
-        identity_field = "slug" if "schema_version" in manifest else "links.workspace"
+        declared = declared_link(manifest)
+        link, identity_field = declared.slug, declared.slug_field
         parent = normalize_artefact_key((manifest.get("defaults") or {}).get("parent"))
         for reference, (hub, default_parent) in protected.items():
             if hub and link == reference.removeprefix("workspace/"):

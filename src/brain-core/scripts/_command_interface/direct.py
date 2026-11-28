@@ -60,13 +60,13 @@ class InvalidResultSession(ValueError):
 
 
 class WorkspaceCompatibilityError(DirectContextError):
-    """Known no-effect schema refusal, shared by local and MCP projections."""
+    """Known no-effect workspace metadata refusal, shared by local and MCP projections."""
 
-    def __init__(self, message, *, folder, detected_version, supported_version, remediation_command):
+    def __init__(self, message, *, reason, folder, detected_version, supported_version, remediation_command):
         super().__init__(message)
         from _application.results import WorkspaceCompatibilityDetails
 
-        self.details = WorkspaceCompatibilityDetails("upgrade_required", str(folder), detected_version,
+        self.details = WorkspaceCompatibilityDetails(reason, str(folder), detected_version,
                                                      supported_version, remediation_command)
 
     def result(self, entry):
@@ -637,14 +637,17 @@ def _resolve_workspace(root: Path, workspace_dir: Path | None, *, require_bindin
     try:
         require_current_workspace_manifest(workspace, manifest)
     except WorkspaceBindingError as exc:
-        if exc.code == "workspace_upgrade_required":
-            from _bootstrap.workspace_schema import SCHEMA_VERSION
-            from _bootstrap.workspace_binding import workspace_upgrade_command
+        from _bootstrap.workspace_schema import SCHEMA_VERSION
+        from _bootstrap.workspace_binding import workspace_upgrade_command
 
-            raise WorkspaceCompatibilityError(str(exc), folder=workspace,
-                detected_version=manifest.get("schema_version"), supported_version=SCHEMA_VERSION,
-                remediation_command=workspace_upgrade_command(workspace, manifest)) from exc
-        raise DirectContextError(str(exc)) from exc
+        # Every refusal here is a schema verdict on local metadata; the upgrade
+        # preview reports the same verdict with its folder-level guidance.
+        version = manifest.get("schema_version")
+        raise WorkspaceCompatibilityError(str(exc),
+            reason="upgrade_required" if exc.code == "workspace_upgrade_required" else exc.code,
+            folder=workspace, detected_version=version if type(version) is int else None,
+            supported_version=SCHEMA_VERSION,
+            remediation_command=workspace_upgrade_command(workspace, manifest)) from exc
     return workspace
 
 

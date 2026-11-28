@@ -221,7 +221,12 @@ read-only `workspace.discover` roots for unregistered folders.
 
 Pre-version linked manifests migrate using verified legacy `links.workspace`,
 even when the old local slug differs; migration removes that redundant field
-and preserves descriptive metadata. Genuinely unlinked metadata has no Brain,
+and preserves descriptive metadata. The older pre-version form with only
+`brain` and top-level `slug` migrates that declared slug under the same Brain,
+active-hub and registration checks. Its slug can confirm a registration but
+never counts as disagreement with one, so registry repair keeps such rows.
+A top-level slug without `brain` was only a local name and is dropped.
+Genuinely unlinked metadata has no Brain,
 canonical slug or workspace link and retains permitted global use. Embedded
 locations remain implicit known locations backed by an existing hub. The vault
 itself is not a folder registration and needs no workspace manifest.

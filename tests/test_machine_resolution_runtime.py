@@ -218,6 +218,29 @@ def test_resolve_payload_surfaces_invalid_binding_from_malformed_workspace_manif
     assert payload["session_resolution"]["context"]["workspace_env"] == str(workspace)
 
 
+@pytest.mark.parametrize("manifest", [
+    "schema_version: 1\nlinks:\n  workspace: hub\n",
+    "links:\n  workspace: hub\n",
+])
+def test_resolve_payload_refuses_a_brainless_workspace_link_without_fallback(tmp_path, monkeypatch, manifest):
+    home = tmp_path / "home"
+    home.mkdir()
+    workspace = tmp_path / "workspace"
+    manifest_dir = workspace / ".brain" / "local"
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "workspace.yaml").write_text(manifest)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("BRAIN_WORKSPACE_DIR", str(workspace))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("BRAIN_VAULT_ROOT", raising=False)
+
+    payload = resolve_payload(start_dir=tmp_path)
+
+    assert payload["vault_root"] is None
+    assert payload["session_resolution"]["code"] == "invalid_binding"
+    assert "declares a workspace link but has no valid Brain identity" in payload["message"]
+
+
 def test_resolve_payload_treats_slug_only_manifest_as_missing_binding(
     tmp_path, monkeypatch
 ):
