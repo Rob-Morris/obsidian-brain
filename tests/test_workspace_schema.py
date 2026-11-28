@@ -36,6 +36,38 @@ def test_legacy_link_is_authoritative_and_preserves_descriptive_metadata(locatio
     assert original == saved
 
 
+@pytest.mark.parametrize("extra", [{}, {"links": {"project": "optional"}, "defaults": {"tags": ["kept"]}}])
+def test_older_top_level_slug_binding_migrates_its_declared_identity(extra):
+    original = {"brain": "brain", "slug": "agent-skills", **deepcopy(extra)}
+    saved = deepcopy(original)
+    plan = plan_workspace_migration(original)
+    assert plan.classification.compatibility is ManifestCompatibility.LEGACY
+    assert (plan.classification.brain, plan.classification.slug) == ("brain", "agent-skills")
+    assert plan.payload == {**saved, "schema_version": 1}
+    assert plan.changed
+    assert original == saved
+    assert not plan_workspace_migration(plan.payload).changed
+    with pytest.raises(WorkspaceSchemaError) as failure:
+        require_current_workspace_manifest(original)
+    assert failure.value.code == "upgrade_required"
+
+
+@pytest.mark.parametrize("manifest, field", [
+    ({"brain": "brain", "slug": "Bad Key"}, "slug"),
+    ({"brain": "brain"}, "slug"),
+    ({"brain": "brain", "slug": "ignored", "links": {"workspace": "Bad Key"}}, "links.workspace"),
+    ({"brain": "Bad ID", "slug": "fine"}, "brain"),
+    ({"schema_version": 1, "brain": "brain"}, "slug"),
+    ({"schema_version": 1, "brain": "brain", "slug": "fine", "links": {"workspace": "fine"}}, "links.workspace"),
+])
+def test_malformed_binding_names_the_offending_field(manifest, field):
+    with pytest.raises(WorkspaceSchemaError) as failure:
+        classify_workspace_manifest(manifest)
+    assert failure.value.code == "malformed_binding"
+    assert failure.value.field == field
+    assert field in str(failure.value)
+
+
 @pytest.mark.parametrize("manifest", [{}, {"slug": "never-adopt"},
                                      {"slug": 12, "links": {"project": "description"}}])
 def test_unlinked_legacy_never_infers_identity(manifest):
@@ -94,7 +126,7 @@ def test_future_schema_refuses_before_interpreting_its_fields():
 
 
 @pytest.mark.parametrize("manifest", [
-    [], {"links": None}, {"links": []}, {"brain": "brain", "slug": "local"},
+    [], {"links": None}, {"links": []}, {"brain": "brain"}, {"brain": "brain", "slug": None},
     {"links": {"workspace": "canonical"}}, {"brain": None},
     {"brain": "brain", "links": {"workspace": None}},
     {"brain": "brain", "links": {"workspace": "Invalid Key"}},

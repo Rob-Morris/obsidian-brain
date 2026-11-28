@@ -477,7 +477,12 @@ explicit scope/roots; MCP cannot configure a connecting agent's filesystem.
 
 Outdated local workspace metadata returns a structured no-effect recovery
 diagnostic with `details.reason: upgrade_required`, schema versions, affected
-folder and a pinned local `workspace upgrade` command. `session.start`, discovery
+folder and a pinned local `workspace upgrade` command. When the declared Brain
+resolves to the selected Brain, unusable metadata returns the same shape with
+the refusal as `details.reason` (`malformed_manifest`, `malformed_binding`,
+`invalid_version` or `future_version`) and a message naming the offending
+field; the pinned upgrade command then reports that folder as blocked with its
+guidance and changes nothing. `session.start`, discovery
 and access controls remain usable; MCP cannot perform that local migration.
 
 `workspace.list` / `workspace.read` return canonical metadata and collections of
