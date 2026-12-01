@@ -47,7 +47,7 @@ def test_version_precedes_live_owners(argv, tmp_path, monkeypatch, capsys):
         assert captured.out.splitlines() == [
             f"brain {facts.cli_version}",
             f"Distributed with Brain Core: {facts.distributed_with_core_version}",
-            f"Full support from Brain Core: {facts.full_support_core_version or 'unknown (pending release)'}",
+            f"Full support from Brain Core: {facts.full_support_core_version}",
         ]
     after = sorted((str(path.relative_to(tmp_path)), path.read_bytes()) for path in tmp_path.rglob("*") if path.is_file())
     assert after == before

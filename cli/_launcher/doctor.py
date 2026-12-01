@@ -585,10 +585,11 @@ def run_vault_check(vault_root: Path, *, actionable: bool, severity: str | None)
     from _common._venv import ROLE_CLI, run_managed
     from _local_cli.execution import application_process_diagnostic, validate_application_envelope
     from _local_cli.runtime import SelectedBrain, command_python
+    from _version_contract import CoreSupport
     from .doctor_results import complete_check_result
 
     selected = SelectedBrain(vault_root, None, "doctor")
-    if not selected.supports_command_interface:
+    if selected.support is CoreSupport.NO_COMMAND_INTERFACE:
         return None
     payload = {"actionable": actionable}
     if severity is not None:

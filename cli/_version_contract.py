@@ -1,12 +1,27 @@
-"""Pure parser and coherence model for shipped Brain component versions."""
+"""Pure parser and coherence model for shipped Brain component versions, and the
+CLI's Core support thresholds and classification."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from enum import Enum
 
 
+# The oldest Brain Core this CLI fully supports. Raised only by deliberate
+# decision, with changelog rationale; older Cores are recovery-only.
 CLI_FULL_SUPPORT_CORE_VERSION = "0.76.0"
+# Brains gained command.py at 0.55.0. This decides only how recovery reaches
+# an old Brain; it never grants support.
+COMMAND_INTERFACE_CORE_VERSION = "0.55.0"
+
+
+class CoreSupport(Enum):
+    """What this CLI offers a Brain at a given Core version."""
+
+    FULL = "full"
+    RECOVERY_ONLY = "recovery_only"
+    NO_COMMAND_INTERFACE = "no_command_interface"
 
 
 SEMVER_PATTERN = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
@@ -15,6 +30,24 @@ _SUMMARY_VERSION_SUFFIX = re.compile(
     rf"\s+(?:as\s+)?\(?v{SEMVER_PATTERN}\)?$",
     re.IGNORECASE,
 )
+
+
+def version_tuple(value: str | None) -> tuple[int, int, int] | None:
+    """Parse an exact semantic version; anything else is ``None``."""
+    if value is None or not SEMVER_RE.fullmatch(value):
+        return None
+    major, minor, patch = value.split(".")
+    return int(major), int(minor), int(patch)
+
+
+def core_support(core_version: str | None) -> CoreSupport:
+    """Classify a Brain's declared Core version; an unreadable one has no interface."""
+    parsed = version_tuple(core_version)
+    if parsed is None or parsed < version_tuple(COMMAND_INTERFACE_CORE_VERSION):
+        return CoreSupport.NO_COMMAND_INTERFACE
+    if parsed < version_tuple(CLI_FULL_SUPPORT_CORE_VERSION):
+        return CoreSupport.RECOVERY_ONLY
+    return CoreSupport.FULL
 
 
 def release_summary_problems(summary: str) -> tuple[str, ...]:
@@ -37,7 +70,7 @@ class SourceVersions:
 class CliVersionFacts:
     cli_version: str
     distributed_with_core_version: str
-    full_support_core_version: str | None
+    full_support_core_version: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +124,7 @@ def parse_version_contract(
     core_version = core.strip() if core and SEMVER_RE.fullmatch(core.strip()) else None
     declarations = {
         "full_support_core_version": _declaration(
-            rf'^CLI_FULL_SUPPORT_CORE_VERSION = "({SEMVER_PATTERN}|next-release)"$',
+            rf'^CLI_FULL_SUPPORT_CORE_VERSION = "({SEMVER_PATTERN})"$',
             version_contract, flags=re.MULTILINE,
         ),
         "readme": _declaration(rf"version-({SEMVER_PATTERN})-blue", readme),

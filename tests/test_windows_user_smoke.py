@@ -323,8 +323,7 @@ def test_native_windows_install_and_granular_mcp_round_trip(tmp_path):
     version_payload = json.loads(cli_version.stdout)["result"]
     assert version_payload["cli_version"] == CLI_VERSION
     assert version_payload["distributed_with_core_version"] == (BRAIN_CORE / "VERSION").read_text().strip()
-    assert version_payload["full_support_core_version"] == (
-        None if FULL_SUPPORT_CORE_VERSION == "next-release" else FULL_SUPPORT_CORE_VERSION)
+    assert version_payload["full_support_core_version"] == FULL_SUPPORT_CORE_VERSION
 
     environment = asyncio.run(_call_installed_environment_read(vault, env))
     assert Path(environment["vault_root"]) == vault

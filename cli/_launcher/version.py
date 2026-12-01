@@ -19,16 +19,13 @@ from .contracts import Ok
 class BrainVersionPayload:
     cli_version: str
     distributed_with_core_version: str
-    full_support_core_version: str | None
+    full_support_core_version: str
     launcher_catalogue_schema: str
     launcher_catalogue_fingerprint: str
     launcher_command_count: int
 
     def __post_init__(self) -> None:
-        versions = (self.cli_version, self.distributed_with_core_version)
-        if self.full_support_core_version is not None:
-            versions += (self.full_support_core_version,)
-        for value in versions:
+        for value in (self.cli_version, self.distributed_with_core_version, self.full_support_core_version):
             if not SEMVER_RE.fullmatch(value):
                 raise ValueError("brain.version metadata must contain semantic versions")
         if not self.launcher_catalogue_schema.startswith("brain.launcher-catalogue/"):
@@ -56,12 +53,9 @@ def read_cli_version_facts(source_root: Path) -> CliVersionFacts:
         )
     except (OSError, ValueError) as exc:
         raise ValueError(f"CLI version metadata is missing or corrupt: {exc}") from exc
-    if CLI_FULL_SUPPORT_CORE_VERSION != "next-release" and not SEMVER_RE.fullmatch(CLI_FULL_SUPPORT_CORE_VERSION):
+    if not SEMVER_RE.fullmatch(CLI_FULL_SUPPORT_CORE_VERSION):
         raise ValueError("CLI full-support Core baseline is invalid")
-    return CliVersionFacts(
-        versions.cli_version, versions.brain_core_version,
-        None if CLI_FULL_SUPPORT_CORE_VERSION == "next-release" else CLI_FULL_SUPPORT_CORE_VERSION,
-    )
+    return CliVersionFacts(versions.cli_version, versions.brain_core_version, CLI_FULL_SUPPORT_CORE_VERSION)
 
 
 def version_result():
@@ -88,7 +82,7 @@ def version_text(payload: BrainVersionPayload) -> str:
     return (
         f"brain {payload.cli_version}\n"
         f"Distributed with Brain Core: {payload.distributed_with_core_version}\n"
-        f"Full support from Brain Core: {payload.full_support_core_version or 'unknown (pending release)'}\n"
+        f"Full support from Brain Core: {payload.full_support_core_version}\n"
     )
 
 

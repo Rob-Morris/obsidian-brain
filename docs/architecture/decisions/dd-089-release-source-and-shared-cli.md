@@ -49,11 +49,12 @@ existing upgrade journal.
 Expose exactly three offline version facts before live Brain attachment,
 discovery or provisioning: CLI component version, distributed-with Core version
 and earliest full-support Core baseline. Supported local Python is still needed.
-The baseline is advisory for older Core, not a blanket execution ban. The next
-release is the first supported baseline; earlier interoperability is best-effort
-and non-gating. Development may declare a pending next-release baseline; release
-preparation stamps it and candidate certification requires a concrete baseline
-at or below candidate Core.
+The baseline is the CLI's enforced support floor: application commands for a
+Brain below it return `upgrade_required`, while version, doctor, install and
+upgrade remain available for recovery. It is always a concrete version, raised
+only by deliberate decision with changelog rationale; candidate certification
+requires it at or below candidate Core. (Amended: the baseline was first
+advisory and could be declared as a pending `next-release` placeholder.)
 
 Publication retains certified version commits. Verify required exact-commit CI
 for every newly published ledger release, then atomically update main and its

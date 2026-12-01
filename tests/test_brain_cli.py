@@ -24,6 +24,8 @@ def _shell_value(name):
 
 
 CLI_VERSION = _shell_value("BRAIN_CLI_VERSION")
+FLOOR = re.search(r'^CLI_FULL_SUPPORT_CORE_VERSION = "([^"]+)"$',
+                  (REPO_ROOT / "cli" / "_version_contract.py").read_text(), re.MULTILINE).group(1)
 
 
 def _run(tmp_path, *args, cwd=None, env=None):
@@ -47,7 +49,7 @@ def _run(tmp_path, *args, cwd=None, env=None):
     )
 
 
-def _brain(tmp_path, version="0.55.0"):
+def _brain(tmp_path, version=FLOOR):
     root = tmp_path / "Brain"
     scripts = root / ".brain-core" / "scripts"
     scripts.mkdir(parents=True)
@@ -188,6 +190,32 @@ def test_pre_cutover_brain_exposes_launcher_recovery_but_not_application_emulati
     assert payload["error"]["code"] == "upgrade_required"
     assert payload["error"]["details"]["brain_core_version"] == "0.54.59"
     assert payload["error"]["next_action"]["command"] == "brain.upgrade"
+
+
+def test_below_floor_brain_is_recovery_only(tmp_path):
+    brain = _brain(tmp_path, "0.75.9")
+    _command_stub(brain)
+
+    refused = {
+        "vault.check": _run(tmp_path, "vault", "check", "--vault", str(brain), "--json"),
+        "command.list": _run(tmp_path, "command", "list", "--vault", str(brain), "--json"),
+        "command.describe": _run(tmp_path, "command", "describe", "vault.check", "--owner", "application",
+                                 "--vault", str(brain), "--json"),
+    }
+    session = _run(tmp_path, "session", "run", "--vault", str(brain), "--", "true")
+    version = _run(tmp_path, "version", "--json")
+
+    for command_id, result in refused.items():
+        payload = json.loads(result.stdout)
+        assert result.returncode == 4, command_id
+        assert payload["command"] == command_id
+        assert payload["error"]["code"] == "upgrade_required"
+        assert payload["error"]["details"] == {"brain_core_version": "0.75.9", "required_version": FLOOR}
+        assert payload["error"]["next_action"]["command"] == "brain.upgrade"
+    assert session.returncode == 4
+    assert "upgrade_required" in session.stderr
+    assert version.returncode == 0
+    assert json.loads(version.stdout)["result"]["full_support_core_version"] == FLOOR
 
 
 def test_application_dispatch_discovers_then_invokes_selected_brain_owner(tmp_path):

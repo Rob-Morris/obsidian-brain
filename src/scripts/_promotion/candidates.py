@@ -210,7 +210,7 @@ def validate_candidate(root: Path, candidate: GitCommit, branch: str | None = No
     if baseline is None or not release.SEMVER_RE.fullmatch(baseline) or version_tuple(baseline) > version_tuple(facts.core):
         raise PromotionError("candidate requires a concrete full-support Core baseline at or below its Core version")
     previous = release.release_facts(root, ledger)
-    if previous.full_support_core_version and previous.full_support_core_version != "next-release":
+    if previous.full_support_core_version:
         if version_tuple(baseline) < version_tuple(previous.full_support_core_version):
             raise PromotionError("candidate full-support baseline cannot decrease")
         if baseline != previous.full_support_core_version and facts.cli_unix == previous.cli_unix:

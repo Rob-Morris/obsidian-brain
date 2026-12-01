@@ -14,13 +14,13 @@ import uuid
 from _launcher.context import LauncherContext, ProviderBindings, launcher_state_home
 from _launcher.contracts import OutcomeReceipt, ReceiptState
 from _launcher.version import read_cli_version_facts
+from _version_contract import CoreSupport, core_support
 
 
 try:
     CLI_VERSION = read_cli_version_facts(Path(__file__).resolve().parents[2]).cli_version
 except ValueError:
     CLI_VERSION = None
-CUTOVER_BRAIN_VERSION = (0, 55, 0)
 
 # Mirrors the vault receipt store's ReceiptPolicy bounds.
 _RECEIPT_RETENTION_SECONDS = 7 * 24 * 3600
@@ -65,9 +65,8 @@ class SelectedBrain:
             return None
 
     @property
-    def supports_command_interface(self) -> bool:
-        parsed = _version_tuple(self.version)
-        return parsed is not None and parsed >= CUTOVER_BRAIN_VERSION
+    def support(self) -> CoreSupport:
+        return core_support(self.version)
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,15 +306,6 @@ def _require_brain(path: Path) -> Path:
     if version.is_symlink() or not version.is_file():
         raise ValueError(f"not an installed local Brain: {path}")
     return root
-
-
-def _version_tuple(value: str | None) -> tuple[int, int, int] | None:
-    if value is None:
-        return None
-    parts = value.split(".")
-    if len(parts) != 3 or any(not part.isdigit() for part in parts):
-        return None
-    return tuple(int(part) for part in parts)
 
 
 def _installed_cli_version(binary: Path, distribution_root: Path) -> str:

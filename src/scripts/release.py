@@ -269,22 +269,16 @@ def _prepare_changes(args: ReleaseRequest) -> dict[str, str]:
     proxy_version = args.proxy_version or current.proxy
     if cli_version is None or proxy_version is None:
         raise ReleaseError("current CLI/proxy versions are not uniquely readable")
+    if current.full_support_core_version is None:
+        raise ReleaseError("current CLI full-support Core baseline is not uniquely readable")
     baseline = args.full_support_core_version or current.full_support_core_version
-    if baseline is None:
-        raise ReleaseError("CLI full-support Core baseline is not uniquely readable")
-    if baseline == "next-release":
-        baseline = args.core_version
     version_key = lambda value: tuple(int(part) for part in value.split("."))
     if version_key(baseline) > version_key(args.core_version):
         raise ReleaseError("CLI full-support Core baseline exceeds the distribution Core version")
-    if args.full_support_core_version is not None:
-        if current.full_support_core_version is None:
-            raise ReleaseError("current CLI full-support Core baseline is invalid")
-        if current.full_support_core_version != "next-release" and version_key(baseline) < version_key(current.full_support_core_version):
-            raise ReleaseError("CLI full-support Core baseline cannot decrease")
-        if (current.full_support_core_version != "next-release"
-                and baseline != current.full_support_core_version and cli_version == current.cli_unix):
-            raise ReleaseError("advancing the CLI full-support Core baseline requires a CLI version change")
+    if version_key(baseline) < version_key(current.full_support_core_version):
+        raise ReleaseError("CLI full-support Core baseline cannot decrease")
+    if baseline != current.full_support_core_version and cli_version == current.cli_unix:
+        raise ReleaseError("advancing the CLI full-support Core baseline requires a CLI version change")
     paths = (
         VERSION_PATH,
         README_PATH,
@@ -303,7 +297,7 @@ def _prepare_changes(args: ReleaseRequest) -> dict[str, str]:
     changed[VERSION_PATH] = args.core_version + "\n"
     changed[VERSION_CONTRACT_PATH] = _replace_one(
         original[VERSION_CONTRACT_PATH],
-        rf'^CLI_FULL_SUPPORT_CORE_VERSION = "(?:{SEMVER}|next-release)"$',
+        rf'^CLI_FULL_SUPPORT_CORE_VERSION = "{SEMVER}"$',
         f'CLI_FULL_SUPPORT_CORE_VERSION = "{baseline}"',
         VERSION_CONTRACT_PATH,
     )

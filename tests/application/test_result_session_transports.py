@@ -363,9 +363,10 @@ def test_session_run_accepts_result_file_for_private_initialisation(monkeypatch)
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "cli"))
     import _local_cli.main as cli_main
     import _local_cli.session as cli_session
+    from _version_contract import CoreSupport
     common, command = cli_main._parse_common([
         "--result-session-file", "/private/context", "session", "run", "--", "program"])
-    selected = SimpleNamespace()
+    selected = SimpleNamespace(support=CoreSupport.FULL)
     monkeypatch.setattr(cli_main, "_resolve_optional", lambda *a, **kw: selected)
     monkeypatch.setattr(cli_main, "_invoke_application", lambda *a, **kw: {
         "schema": "brain.command-result/1", "command": "command.list", "status": "ok",
@@ -558,6 +559,7 @@ def test_composed_application_discovery_keeps_delivery_context(monkeypatch, caps
     import json
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "cli"))
     import _local_cli.main as cli
+    from _version_contract import CoreSupport
     source = {"schema": "brain.command-result/1", "command": "command.list", "command_version": 1,
         "status": "ok", "result_session_file": "/private/client", "delivery": {
             "result_id": "r" * 64, "view_id": "v", "page": 1, "total_pages": 3,
@@ -567,7 +569,7 @@ def test_composed_application_discovery_keeps_delivery_context(monkeypatch, caps
             "next_cursor": {"snapshot_token": "snapshot", "command_id": "test.read"}}}
     monkeypatch.setattr(cli, "_invoke_application", lambda *a, **kw: source)
     common, argv = cli._parse_common(["command", "list", "--owner", "application", "--json"])
-    assert cli._run_discovery(argv, common=common, selected=SimpleNamespace(supports_command_interface=True),
+    assert cli._run_discovery(argv, common=common, selected=SimpleNamespace(support=CoreSupport.FULL),
                               cli_binary=None, distribution_root=None) == 0
     delivered = json.loads(capsys.readouterr().out)
     assert delivered["entries"][0]["command_id"] == "test.read"

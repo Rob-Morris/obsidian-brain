@@ -23,6 +23,7 @@ from launcher_catalogue import LAUNCHER_CATALOGUE
 from _launcher.adapter import LauncherAdapter, project_launcher_result
 from _launcher.discovery import describe_command, list_commands
 from _launcher.version import version_result, version_text
+from _version_contract import CLI_FULL_SUPPORT_CORE_VERSION, CoreSupport
 
 from .discovery import (
     ApplicationDiscoveryPage,
@@ -198,7 +199,7 @@ def _run(argv, attachment) -> int:
             ).invoke(entry, payload)
         else:
             selected = selected or _resolve_optional(common, required=True)
-            if not selected.supports_command_interface:
+            if selected.support is not CoreSupport.FULL:
                 projection = _upgrade_required(command_id, selected)
             else:
                 entry = _application_entry(selected, command_id, common)
@@ -547,6 +548,8 @@ def _run_session(command_argv, common) -> int:
     if common.request_json is not None or common.operation is not None or common.dry_run or common.json_mode:
         raise LocalCliUsageError("session run accepts target/credential options and a program after --")
     selected = _resolve_optional(common, required=True)
+    if selected.support is not CoreSupport.FULL:
+        return _write_projection(_upgrade_required("session.run", selected), common)
     # A new job does not reuse an outer job's principal or target ownership.
     discovery = SimpleNamespace(operator_key=common.operator_key, owner_attachment=None)
     envelope = _invoke_application(selected, "command.list", {"owner": "application", "page_size": 1},
@@ -643,10 +646,8 @@ def _run_discovery(command_argv, *, common, selected, cli_binary, distribution_r
         launcher = None
         if arguments.owner in {"application", "all"}:
             selected = selected or _resolve_optional(common, required=True)
-            if not selected.supports_command_interface:
-                raise CliError(
-                    f"selected Brain {selected.version or 'unknown'} requires upgrade before application discovery"
-                )
+            if selected.support is not CoreSupport.FULL:
+                return _write_projection(_upgrade_required("command.list", selected), common)
             envelope = _invoke_application(
                 selected,
                 "command.list",
@@ -728,8 +729,8 @@ def _run_discovery(command_argv, *, common, selected, cli_binary, distribution_r
         if arguments.owner == "launcher":
             raise LocalCliUsageError("launcher command is not installed")
         selected = selected or _resolve_optional(common, required=True)
-        if not selected.supports_command_interface:
-            raise CliError("selected Brain requires upgrade before application discovery")
+        if selected.support is not CoreSupport.FULL:
+            return _write_projection(_upgrade_required("command.describe", selected), common)
         envelope = _invoke_application(
             selected,
             "command.describe",
@@ -763,6 +764,13 @@ def _ok_payload(envelope: Mapping[str, object], command_id: str) -> Mapping[str,
     return envelope["result"]
 
 
+def _upgrade_required_message(selected: SelectedBrain) -> str:
+    if selected.support is CoreSupport.NO_COMMAND_INTERFACE:
+        return "The selected Brain predates the canonical command interface."
+    return (f"The selected Brain (Core {selected.version}) is below this CLI's full-support floor "
+            f"(Core {CLI_FULL_SUPPORT_CORE_VERSION}) and is recovery-only until upgraded.")
+
+
 def _upgrade_required(command_id: str, selected: SelectedBrain) -> LocalExecutionProjection:
     envelope = {
         "schema": "brain.command-result/1",
@@ -773,10 +781,10 @@ def _upgrade_required(command_id: str, selected: SelectedBrain) -> LocalExecutio
         "result": None,
         "error": {
             "code": "upgrade_required",
-            "message": "The selected Brain predates the canonical command interface.",
+            "message": _upgrade_required_message(selected),
             "details": {
                 "brain_core_version": selected.version,
-                "required_version": ".".join(str(item) for item in (0, 55, 0)),
+                "required_version": CLI_FULL_SUPPORT_CORE_VERSION,
             },
             "next_action": {"command": "brain.upgrade", "arguments": {}},
             "effects": "none",
@@ -794,6 +802,13 @@ def _upgrade_required(command_id: str, selected: SelectedBrain) -> LocalExecutio
         True,
         4,
     )
+
+
+def _write_projection(projection: LocalExecutionProjection, common) -> int:
+    stdout, stderr, code = render_local_result(projection, json_mode=common.json_mode)
+    sys.stdout.write(stdout)
+    sys.stderr.write(stderr)
+    return code
 
 
 def _render_discovery(payload: Mapping[str, object], json_mode: bool) -> int:

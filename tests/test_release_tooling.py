@@ -235,16 +235,19 @@ def test_full_support_baseline_is_stamped_only_on_explicit_intent(tmp_path, monk
     assert release.release_facts(root, "worktree").full_support_core_version == "1.0.0"
 
 
-def test_next_release_baseline_uses_selected_release_number(tmp_path, monkeypatch):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_pending_baseline_placeholder_is_refused(tmp_path, monkeypatch, explicit):
+    """The floor is always a concrete version; a placeholder is never stamped."""
     root = _release_repo(tmp_path)
     _write(root, release.VERSION_CONTRACT_PATH, 'CLI_FULL_SUPPORT_CORE_VERSION = "next-release"\n')
     monkeypatch.setattr(release, "_render_command_catalogue_route", lambda root: "{}\n")
-    changes = release.prepare_release(
-        root, core_version="1.1.0", cli_version="2.1.0",
-        summary="Introduce support metadata", release_date="2026-10-18",
-        release_type="Additive", changes=["Report CLI support metadata."],
-    )
-    assert changes[release.VERSION_CONTRACT_PATH] == 'CLI_FULL_SUPPORT_CORE_VERSION = "1.1.0"\n'
+    with pytest.raises(release.ReleaseError, match="not uniquely readable"):
+        release.prepare_release(
+            root, core_version="1.1.0", cli_version="2.1.0",
+            full_support_core_version="1.1.0" if explicit else None,
+            summary="Stamp pending baseline", release_date="2026-10-18",
+            release_type="Additive", changes=["Declare the selected release baseline."],
+        )
 
 
 def test_export_materialises_only_the_selected_commit(tmp_path, capsys):
@@ -441,15 +444,3 @@ def test_release_stage_cleanup_failure_does_not_mask_initiating_error(
     assert caught.value.recovery_paths[0].name.endswith(".release")
 
 
-@pytest.mark.parametrize("explicit", [False, True])
-def test_pending_baseline_explicit_and_automatic_stamp_have_same_result(tmp_path, monkeypatch, explicit):
-    root = _release_repo(tmp_path)
-    _write(root, release.VERSION_CONTRACT_PATH, 'CLI_FULL_SUPPORT_CORE_VERSION = "next-release"\n')
-    monkeypatch.setattr(release, "_render_command_catalogue_route", lambda root: "{}\n")
-    changes = release.prepare_release(
-        root, core_version="1.1.0", cli_version=None,
-        full_support_core_version="1.1.0" if explicit else None,
-        summary="Stamp pending baseline", release_date="2026-10-18",
-        release_type="Additive", changes=["Declare the selected release baseline."],
-    )
-    assert changes[release.VERSION_CONTRACT_PATH] == 'CLI_FULL_SUPPORT_CORE_VERSION = "1.1.0"\n'

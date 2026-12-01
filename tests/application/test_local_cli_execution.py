@@ -36,6 +36,7 @@ from _launcher.contracts import (
 from _launcher.owners import LAUNCHER_OWNERS
 from _launcher.owners import LauncherOwners
 from _launcher.version import BrainVersionRequest
+from _version_contract import CoreSupport
 from _local_cli.discovery import ComposedCommandEntry
 from _local_cli.execution import (
     ApplicationProcessInvoker,
@@ -800,7 +801,7 @@ def test_cli_discovery_json_input_and_flat_page_preserve_continuation(tmp_path, 
         return canonical_result_envelope(app.invoke(resolver.resolve(command_id, request)))
 
     monkeypatch.setattr(main, "_invoke_application", invoke)
-    selected = SimpleNamespace(supports_command_interface=True)
+    selected = SimpleNamespace(support=CoreSupport.FULL)
 
     def page(request):
         common = SimpleNamespace(request_json=json.dumps(request), json_mode=True)

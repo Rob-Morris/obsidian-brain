@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 import re
 
+from _version_contract import COMMAND_INTERFACE_CORE_VERSION, version_tuple
 
-CUTOVER_VERSION = (0, 55, 0)
+
+_COMMAND_INTERFACE = version_tuple(COMMAND_INTERFACE_CORE_VERSION)
 REGISTRY_SCHEMA_MAX = 2
 _HEADER = re.compile(r"^# brain registry v([0-9]+)\b")
 _BRAIN_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -75,9 +77,9 @@ def preflight(
     remote: list[str] = []
     paths: dict[Path, str] = {}
     source_version = _version(source_brain_core_version, "source Brain Core")
-    if source_version < CUTOVER_VERSION:
+    if source_version < _COMMAND_INTERFACE:
         raise CutoverPreflightError(
-            "the coordinated cutover requires Brain Core 0.55.0 or newer"
+            f"the coordinated cutover requires Brain Core {COMMAND_INTERFACE_CORE_VERSION} or newer"
         )
     # Absence and an unreadable declaration are honest launcher identities,
     # not version numbers. Neither participates in a version comparison.
@@ -135,7 +137,7 @@ def preflight(
                 str(resolved),
                 version_text,
                 vault_registry.row_matches(entry, selected),
-                parsed < CUTOVER_VERSION,
+                parsed < _COMMAND_INTERFACE,
                 parsed >= (0, 70, 0),
             )
         )
