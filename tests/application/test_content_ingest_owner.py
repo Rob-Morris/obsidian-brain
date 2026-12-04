@@ -7,6 +7,7 @@ import pytest
 import process
 import _application.content.ingest as content_ingest
 from _application._mutation_support import InlineContent, StagedContent
+from _application.access.prepare import AccessPrepareRequest, PrepareCommand
 from _application.content.classify import ContentClassifyMode
 from _application.content.ingest import (
     ContentIngestAction,
@@ -28,6 +29,47 @@ def _managed(root, **kwargs):
     return application_for(root, dependency_tier=DependencyTier.MANAGED, **kwargs)
 
 
+def test_content_ingest_is_disabled_before_reading_or_mutating(command_vault_clone, monkeypatch):
+    root = command_vault_clone.vault_root
+    target = root / "Ideas" / "Command Fixture Candidate.md"
+    before = target.read_bytes()
+    body = "Do not append this."
+    handle = stage_body(str(root), body)["handle"]
+    app = _managed(root)
+
+    def fail(*_args, **_kwargs):
+        pytest.fail("disabled ingestion entered the ingestion pipeline")
+
+    monkeypatch.setattr(content_ingest, "load_ingestion_inputs", fail)
+    monkeypatch.setattr(content_ingest, "_ingest_locked", fail)
+    prepared = app.invoke(AccessPrepareRequest(PrepareCommand("content.ingest", {
+        "content": {"source": "stage", "handle": handle},
+        "type_key": "ideas",
+        "title": "Command Fixture Candidate",
+    })))
+    result = app.invoke(ContentIngestRequest(
+        StagedContent(handle), type_key="ideas", title="Command Fixture Candidate",
+    ))
+
+    assert prepared.status == "error"
+    assert prepared.error.message == process.INGESTION_DISABLED_MESSAGE
+    assert prepared.effects == "none"
+    assert result.error.code is ErrorCode.CAPABILITY_UNAVAILABLE
+    assert result.error.message == process.INGESTION_DISABLED_MESSAGE
+    assert result.effects == "none"
+    assert all(intent.command_id != "content.ingest"
+               for intent in app._context.authorisation.receipts.intents.values())
+    assert target.read_bytes() == before
+    assert read_staged_body(str(root), handle) == body
+
+    monkeypatch.setattr(process.branch_guard, "operation", fail)
+    with pytest.raises(ValueError, match="Automated ingestion is disabled"):
+        process.ingest_content(None, root, body)
+    with pytest.raises(ValueError, match="Automated ingestion is disabled"):
+        process.apply_ingestion_plan(None, root, {})
+
+
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_creates_typed_artefact(command_vault_clone):
     root = command_vault_clone.vault_root
     result = _managed(root).invoke(
@@ -45,6 +87,7 @@ def test_content_ingest_creates_typed_artefact(command_vault_clone):
     assert (root / result.result.path).is_file()
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_updates_exact_existing_title(command_vault_clone, monkeypatch):
     root = command_vault_clone.vault_root
     target = root / "Ideas" / "Command Fixture Candidate.md"
@@ -71,6 +114,7 @@ def test_content_ingest_updates_exact_existing_title(command_vault_clone, monkey
     assert target.read_text() != before
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_pauses_for_explicit_classification_without_effect(
     command_vault_clone,
     monkeypatch,
@@ -102,6 +146,7 @@ def test_content_ingest_pauses_for_explicit_classification_without_effect(
     assert result.committed_effects == ()
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_consumes_stage_only_after_commit(command_vault_clone):
     root = str(command_vault_clone.vault_root)
     handle = stage_body(root, "# Staged Ingest Candidate\n\nBody.\n")["handle"]
@@ -117,6 +162,7 @@ def test_content_ingest_consumes_stage_only_after_commit(command_vault_clone):
         read_staged_body(root, handle)
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_retains_stage_when_decision_is_required(
     command_vault_clone,
 ):
@@ -144,6 +190,7 @@ def test_content_ingest_requires_managed_tier(command_vault_clone):
     assert "tier:managed" in result.error.details.missing
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_embedding_mode_requires_semantic_provider(
     command_vault_clone,
 ):
@@ -158,6 +205,7 @@ def test_content_ingest_embedding_mode_requires_semantic_provider(
     assert result.effects == "none"
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_rejects_dry_run_without_effect(command_vault_clone):
     result = _managed(command_vault_clone.vault_root, dry_run=True).invoke(
         ContentIngestRequest(InlineContent("Body."), type_key="ideas")
@@ -167,6 +215,7 @@ def test_content_ingest_rejects_dry_run_without_effect(command_vault_clone):
     assert result.effects == "none"
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_content_ingest_post_commit_failure_is_honestly_unknown(
     command_vault_clone,
     monkeypatch,

@@ -429,9 +429,11 @@ def verify_explicit_truncated_repair(result, relative, raw, prefix, suffix, *, p
 
 @pytest.mark.parametrize('entry,role', CASES, ids=[e.command_id + ':' + r.name for e, r in CASES])
 @pytest.mark.parametrize('encoding', ('utf-8', 'utf-16', 'truncated-utf8'))
-def test_catalogue_mutation_text_role(command_vault_clone, entry, role, encoding):
+def test_catalogue_mutation_text_role(command_vault_clone, entry, role, encoding, request):
+    if entry.command_id == 'content.ingest':
+        request.getfixturevalue("enable_unfinished_ingestion")
     root = command_vault_clone.vault_root
-    relative, request = setup(root, entry, role)
+    relative, build_request = setup(root, entry, role)
     path = root / relative
     original = path.read_text(encoding='utf-8')
     text = original + '\nEncoding sentinel: café 🦘\n'
@@ -455,7 +457,7 @@ def test_catalogue_mutation_text_role(command_vault_clone, entry, role, encoding
             pass
     before = text_files(root)
     refused_before = refusal_files(root)
-    arguments = request()
+    arguments = build_request()
     if entry.command_id == 'vault.repair-text' and encoding == 'utf-8':
         # Explicit path selection requires a finding; the healthy control is
         # the documented automatic selection, which must be a genuine no-op.

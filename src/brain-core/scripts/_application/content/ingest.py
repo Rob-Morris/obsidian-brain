@@ -119,12 +119,19 @@ class _IngestionOutcome:
 
 
 def execute(context: InvocationContext, request: ContentIngestRequest):
+    import process
     from _common import (
         MutationLockError,
         PartialApplyError,
         public_mutation_error_message,
     )
 
+    if not process.INGESTION_ENABLED:
+        return no_effect_error(
+            ContentIngestRequest,
+            ErrorCode.CAPABILITY_UNAVAILABLE,
+            process.INGESTION_DISABLED_MESSAGE,
+        )
     if context.dry_run:
         return no_effect_error(
             ContentIngestRequest,

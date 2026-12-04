@@ -32,6 +32,17 @@ import _semantic.model as _semantic_model
 import _semantic.runtime as _semantic
 
 
+# Ingestion is unfinished. Re-enabling it requires a Core source change.
+INGESTION_ENABLED = False
+INGESTION_DISABLED_MESSAGE = "Automated ingestion is disabled. Use explicit artefact creation or editing."
+
+
+def require_ingestion_enabled():
+    """Refuse ingestion when this Core build has it disabled."""
+    if not INGESTION_ENABLED:
+        raise ValueError(INGESTION_DISABLED_MESSAGE)
+
+
 def infer_title(content):
     """Extract title from content: first H1 heading, else first non-empty line.
 
@@ -551,6 +562,7 @@ def plan_ingestion(
 
 def apply_ingestion_plan(router, vault_root, prepared):
     """Apply exactly the create/append target selected by the observational planner."""
+    require_ingestion_enabled()
     with branch_guard.operation(vault_root):
         result = dict(prepared)
         plan = result.pop("plan", None)
@@ -565,6 +577,7 @@ def ingest_content(router, vault_root, content, title=None, type_hint=None, inde
                    type_embeddings=None, type_embeddings_meta=None, doc_embeddings=None,
                    doc_embeddings_meta=None, query_encoder=None, classification_mode="auto"):
     """Classify and resolve once, then apply that validated ingestion plan."""
+    require_ingestion_enabled()
     with branch_guard.operation(vault_root):
         prepared = plan_ingestion(router, vault_root, content, title, type_hint, index,
                                   type_embeddings, type_embeddings_meta, doc_embeddings,

@@ -11,6 +11,10 @@ the dependency admission and runtime policy are recorded in
 
 ## Tool grammar and discovery
 
+`content.ingest` (MCP `content_ingest`) is disabled in Brain Core. Calls to
+run or prepare automated ingestion are refused. To save content, use
+`artefact.create` or edit a specific artefact with the document commands.
+
 `type_status` v3 accepts library keys or their mapped frontmatter types in
 `type_keys`; `type_sync` v3 accepts either in `type_key`. For example,
 `living/notes` and `living/note` select the same library entry. This lookup is

@@ -62,6 +62,7 @@ def test_all_managed_families_declare_preparation():
     assert all(entries[command].preparation.owner_guarded for command in commands)
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_exact_ingestion_append_rejects_changed_target(command_vault_clone):
     root = command_vault_clone.vault_root
     context = context_for(root)
@@ -76,6 +77,7 @@ def test_exact_ingestion_append_rejects_changed_target(command_vault_clone):
     assert admission.calls == 0
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_ingestion_successful_choice_observation_admits_once(command_vault_clone):
     context = context_for(command_vault_clone.vault_root)
     request = ContentIngestRequest(InlineContent("Undecided content."), mode=ContentClassifyMode.CONTEXT_ASSEMBLY)
@@ -87,6 +89,7 @@ def test_ingestion_successful_choice_observation_admits_once(command_vault_clone
     assert admission.calls == 1
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_staged_ingestion_uses_private_body_after_global_source_changes(command_vault_clone):
     root = command_vault_clone.vault_root
     context = context_for(root)
@@ -188,6 +191,7 @@ def test_shared_config_participates_in_maintenance_binding(command_vault_clone):
     assert prepare_maintenance(context, command).digest != before.digest
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 def test_ingestion_reloads_definition_after_waiting_for_guard(command_vault_clone, monkeypatch):
     from contextlib import contextmanager
     import _common

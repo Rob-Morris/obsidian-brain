@@ -169,7 +169,11 @@ def test_semantic_callers_request_only_the_arrays_they_use(
     command_request,
     selection,
     dependency_tier,
+    request,
 ):
+    if module is content_ingest:
+        request.getfixturevalue("enable_unfinished_ingestion")
+
     class SemanticProvider:
         provider_id = "semantic_retrieval"
 
