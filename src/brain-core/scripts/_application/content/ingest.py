@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import _ingestion_policy
+
 from .._text_warnings import raise_nonstandard_text_error
 
 from ..types import InitialAuthorisationClass
@@ -46,6 +48,7 @@ from ..types import (
     DependencyTier,
     EffectClass,
     Locality,
+    ProjectionEligibility,
     RetryClass,
 )
 from .classify import (
@@ -125,6 +128,12 @@ def execute(context: InvocationContext, request: ContentIngestRequest):
         public_mutation_error_message,
     )
 
+    if not _ingestion_policy.INGESTION_ENABLED:
+        return no_effect_error(
+            ContentIngestRequest,
+            ErrorCode.CAPABILITY_UNAVAILABLE,
+            _ingestion_policy.INGESTION_DISABLED_MESSAGE,
+        )
     if context.dry_run:
         return no_effect_error(
             ContentIngestRequest,
@@ -371,6 +380,12 @@ def decode(payload: Mapping[str, object]) -> ContentIngestRequest:
 def catalogue_entry():
     from ..catalogue import ALL_APPLICATION_PROJECTIONS, ApplicationEntry
 
+    projections = ALL_APPLICATION_PROJECTIONS
+    if not _ingestion_policy.INGESTION_ENABLED:
+        projections = tuple(
+            ProjectionEligibility(item.projection, False, _ingestion_policy.INGESTION_DISABLED_MESSAGE)
+            for item in projections
+        )
     return ApplicationEntry(
         initial_class=InitialAuthorisationClass.CONTENT,
         preparation=INGESTION,
@@ -383,5 +398,5 @@ def catalogue_entry():
         authority=Authority.CONTRIBUTOR,
         effect_class=EffectClass.SELECTED_BRAIN_MUTATION,
         retry_class=RetryClass.RECEIPT_REQUIRED,
-        projections=ALL_APPLICATION_PROJECTIONS,
+        projections=projections,
     )

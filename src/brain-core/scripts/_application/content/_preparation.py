@@ -3,6 +3,8 @@
 from datetime import datetime
 from pathlib import Path
 
+from _ingestion_policy import require_ingestion_enabled
+
 from ..preparation import ObservedResource, OperationPreparation, bind_operation, canonical_json, content_digest, prepare_content
 
 
@@ -48,6 +50,8 @@ def prepare_ingestion(context, request, *, frozen_inputs=None):
     from _common import vault_mutation_lock
     from ..results import Error
     from .ingest import load_ingestion_inputs
+
+    require_ingestion_enabled()
     with vault_mutation_lock(context.selected_brain.vault_root):
         inputs = load_ingestion_inputs(context, request)
         if isinstance(inputs, Error):

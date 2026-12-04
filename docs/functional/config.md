@@ -89,9 +89,8 @@ defaults:
     semantic_retrieval: true
 ```
 
-- `semantic_processing` enables embedding-backed `content.classify`,
-  `content.resolve`, and `content.ingest` behaviour. When false, degraded
-  non-embedding modes remain available.
+- `semantic_processing` enables embedding-backed `content.classify` and
+  `content.resolve`. When false, degraded non-embedding modes remain available.
 - `semantic_retrieval` enables semantic and hybrid artefact search. When true,
   `artefact.search` accepts `mode="semantic"` and `mode="hybrid"`, and omitted
   `mode` defaults to hybrid when the embeddings sidecars and dependencies are

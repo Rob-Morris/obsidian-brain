@@ -318,11 +318,8 @@
       "version": 2,
       "owner": "application",
       "classification": "content",
-      "mcp": "content_ingest",
-      "cli": [
-        "content",
-        "ingest"
-      ],
+      "mcp": null,
+      "cli": [],
       "authority": "contributor"
     },
     {
@@ -1349,5 +1346,5 @@
       "authority": "reader"
     }
   ],
-  "fingerprint": "sha256:2e7e118066ffbfb3aecf081571a9323f3839a278357abbe544c6f625fd13e493"
+  "fingerprint": "sha256:e8dbdb5c59185c59aaf574bca18cf4bdbdb218b7b8e5df650b07a7f304727d9c"
 }

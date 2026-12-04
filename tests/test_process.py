@@ -396,6 +396,7 @@ class TestResolve:
         assert result["candidates"] == ["Wiki/rust-ownership.md"]
 
 
+@pytest.mark.usefixtures("enable_unfinished_ingestion")
 class TestIngest:
     def test_creates_new_artefact(self, vault, router):
         result = process.ingest_content(

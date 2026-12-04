@@ -35,7 +35,7 @@ def test_discovery_pages_fit_encoded_budget_without_losing_entries(tmp_path, vie
         cursor = result.result.next_cursor
         if cursor is None:
             break
-    assert found == [entry.command_id for entry in catalogue.entries]
+    assert found == [entry.command_id for entry in catalogue.entries if entry.eligible_projections]
 
 
 def test_discovery_distinguishes_capability_from_authorisation(tmp_path):
@@ -96,7 +96,7 @@ def test_discovery_names_match_supported_projections_and_description(tmp_path, v
         cursor = result.result.next_cursor
         if cursor is None:
             break
-    assert found == [entry.command_id for entry in catalogue.entries]
+    assert found == [entry.command_id for entry in catalogue.entries if entry.eligible_projections]
 
 
 def test_discovery_does_not_invent_mcp_names_for_cli_only_commands(tmp_path):
@@ -131,7 +131,9 @@ def test_discovery_reads_one_batched_observation_without_consuming_consent(tmp_p
     listed = app.invoke(CommandListRequest(view=CommandListView.DETAILED))
     assert listed.status == "ok"
     assert len(reads) == 1
-    assert len(reads[0]) == len(current_application_catalogue().entries)
+    assert reads[0] == tuple(
+        entry.command_id for entry in current_application_catalogue().entries if entry.eligible_projections
+    )
     described = app.invoke(CommandDescribeRequest("invocation.read"))
     assert described.result.access is CommandAccess.AUTHORISED
     assert len(reads) == 2
