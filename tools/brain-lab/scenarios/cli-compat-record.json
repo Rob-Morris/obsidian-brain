@@ -1,0 +1,85 @@
+{
+  "steps": [
+    {
+      "operation": "base.build",
+      "request": {
+        "image": "ubuntu:24.04",
+        "platform": "linux/arm64",
+        "timeout_seconds": 1800
+      }
+    },
+    {
+      "operation": "source.capture",
+      "request": {
+        "kind": "git",
+        "repository": ".",
+        "ref": "<release-commit>",
+        "platform": "linux/arm64"
+      }
+    },
+    {
+      "operation": "seed.template",
+      "request": {
+        "source_id": "${steps.1.resource.id}"
+      }
+    },
+    {
+      "operation": "baseline.prepare",
+      "request": {
+        "base_id": "${steps.0.resource.id}",
+        "source_id": "${steps.1.resource.id}",
+        "seed_id": "${steps.2.resource.id}",
+        "mode": "template",
+        "timeout_seconds": 1800
+      }
+    },
+    {
+      "operation": "run.start",
+      "request": {
+        "baseline_id": "${steps.3.resource.id}",
+        "network": "none"
+      }
+    },
+    {
+      "operation": "run.exec",
+      "request": {
+        "id": "${steps.4.resource.id}",
+        "argv": [
+          "/usr/bin/python3.12",
+          "/usr/local/lib/brain-lab/cli_compat_record.py",
+          "record",
+          "--vault",
+          "/home/brain/vault",
+          "--workspace",
+          "/home/brain/cli-compat-workspace",
+          "--output",
+          "/home/brain/cli-compat-recording",
+          "--source-ref",
+          "<release-commit>"
+        ],
+        "working_directory": "/home/brain",
+        "timeout_seconds": 1800
+      }
+    },
+    {
+      "operation": "run.copy-out",
+      "request": {
+        "id": "${steps.4.resource.id}",
+        "source": "/home/brain/cli-compat-recording",
+        "destination": "/nonexistent-cli-compat-destination/recording"
+      }
+    },
+    {
+      "operation": "run.discard",
+      "request": {
+        "id": "${steps.4.resource.id}"
+      }
+    }
+  ],
+  "host_state": {
+    "worktrees": [
+      "."
+    ],
+    "vaults": []
+  }
+}

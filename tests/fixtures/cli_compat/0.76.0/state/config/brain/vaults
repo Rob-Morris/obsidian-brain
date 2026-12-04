@@ -1,0 +1,2 @@
+# brain registry v2 — one Brain per line, <brain-id>\t<kind>\t<value>
+vault	local	<vault>

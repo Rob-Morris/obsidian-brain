@@ -1,0 +1,24 @@
+{
+  "options": {
+    "--initialise-job-owner": {
+      "required": true,
+      "takes_value": false
+    },
+    "--operator-key": {
+      "required": false,
+      "takes_value": true
+    },
+    "--result-session-file": {
+      "required": false,
+      "takes_value": true
+    },
+    "--vault": {
+      "required": true,
+      "takes_value": true
+    },
+    "--workspace": {
+      "required": false,
+      "takes_value": true
+    }
+  }
+}

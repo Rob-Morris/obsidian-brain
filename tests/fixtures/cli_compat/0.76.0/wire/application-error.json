@@ -1,0 +1,168 @@
+[
+  {
+    "command": "command.describe",
+    "request": {
+      "target_command_id": "artefact.read"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "command.describe",
+      "command_version": 5,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": null,
+        "first_item": 1,
+        "has_more": false,
+        "has_more_outside_selection": false,
+        "last_item": 31,
+        "page": 1,
+        "page_size": 25,
+        "remaining_pages": 0,
+        "result_id": "<result-id-1>",
+        "status": "complete",
+        "total_items": 31,
+        "total_pages": 1,
+        "unit": "fields",
+        "view_id": "9d81ce39c828a0dd19ca4212405f4bb1"
+      },
+      "result": {
+        "access": "authorised",
+        "authority": "reader",
+        "availability": "available",
+        "availability_freshness": "fresh",
+        "catalogue_fingerprint": "sha256:9d830416b5b7f7ce30000b4faf8fbc7ce53936cf5f459a7575ea385a78023ca4",
+        "catalogue_schema": "brain.command-catalogue/1",
+        "cli_argv": [
+          "artefact",
+          "read"
+        ],
+        "command_id": "artefact.read",
+        "command_version": 5,
+        "dependency_tier": "portable",
+        "effect_class": "none",
+        "error_codes": [
+          "invalid_request",
+          "not_found",
+          "conflict",
+          "authority_denied",
+          "authorisation_required",
+          "capability_unavailable",
+          "command_outcome_unknown",
+          "internal_error"
+        ],
+        "examples": [
+          {
+            "cli_argv": [
+              "artefact",
+              "read"
+            ],
+            "label": "minimal",
+            "mcp_tool": "artefact_read",
+            "request_json": "{\"reference\":\"example\"}"
+          }
+        ],
+        "initial_class": "observation",
+        "lifecycle": "active",
+        "locality": "selected_brain_local",
+        "mcp_tool": "artefact_read",
+        "optional_providers": [],
+        "owner": "application",
+        "permission_management": null,
+        "projections": [
+          {
+            "projection": "mcp",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "cli",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "script",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "python",
+            "reason": null,
+            "supported": true
+          }
+        ],
+        "replacement_command_id": null,
+        "request_schema_json": "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"reference\":{\"type\":\"string\",\"description\":\"Reference\"},\"location\":{\"enum\":[\"active\",\"archived\"],\"description\":\"Location\",\"default\":\"active\"}},\"required\":[\"reference\"]}",
+        "required_providers": [],
+        "result_schema_json": "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"reference\":{\"type\":\"string\",\"description\":\"Reference\"},\"location\":{\"type\":\"string\",\"enum\":[\"active\",\"archived\"],\"description\":\"Location\"},\"content\":{\"type\":\"string\",\"description\":\"Content\"},\"revision\":{\"type\":\"string\",\"description\":\"Revision\"}},\"required\":[\"reference\",\"location\",\"content\",\"revision\"]}",
+        "result_type": "_application.artefact.read:ArtefactReadPayload",
+        "result_variants": [
+          {
+            "description": "The command completed with a typed result.",
+            "status": "ok"
+          },
+          {
+            "description": "The command completed without a typed result.",
+            "status": "error"
+          }
+        ],
+        "retry_class": "safe",
+        "static_disclosure": false,
+        "summary": "Read an active or archived note by path or reference, including its revision for safe edits.",
+        "warning_codes": [
+          "degraded_capability",
+          "stale_snapshot",
+          "follow_up_required"
+        ]
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-33c4e0695c181379658dfa8165ca35b8/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "artefact.read",
+    "request": {
+      "reference": "Ideas/cli-compat-missing.md"
+    },
+    "returncode": 2,
+    "stderr": "",
+    "stdout": {
+      "command": "artefact.read",
+      "command_version": 5,
+      "delivery": {
+        "availability": "available",
+        "continuation": null,
+        "has_more": false,
+        "has_more_outside_selection": false,
+        "page": 1,
+        "page_size": 25,
+        "remaining_pages": 0,
+        "result_id": "<result-id-2>",
+        "status": "complete",
+        "total_items": 0,
+        "total_pages": 0,
+        "unit": "fields",
+        "view_id": "9d81ce39c828a0dd19ca4212405f4bb1"
+      },
+      "error": {
+        "code": "not_found",
+        "details": {
+          "field": "reference",
+          "reason": "file not found: Ideas/cli-compat-missing.md"
+        },
+        "effects": "none",
+        "message": "file not found: Ideas/cli-compat-missing.md",
+        "next_action": null,
+        "retryable": false
+      },
+      "result": null,
+      "result_session_file": "<vault>/.brain/local/result-clients/client-f802f39de42150be51af63bcac38240b/session",
+      "schema": "brain.command-result/1",
+      "status": "error",
+      "warnings": []
+    }
+  }
+]

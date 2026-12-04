@@ -1,0 +1,175 @@
+[
+  {
+    "command": "command.describe",
+    "request": {
+      "target_command_id": "session.start"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "command.describe",
+      "command_version": 5,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": null,
+        "first_item": 1,
+        "has_more": false,
+        "has_more_outside_selection": false,
+        "last_item": 31,
+        "page": 1,
+        "page_size": 25,
+        "remaining_pages": 0,
+        "result_id": "<result-id-1>",
+        "status": "complete",
+        "total_items": 31,
+        "total_pages": 1,
+        "unit": "fields",
+        "view_id": "9d81ce39c828a0dd19ca4212405f4bb1"
+      },
+      "result": {
+        "access": "authorised",
+        "authority": "reader",
+        "availability": "unavailable",
+        "availability_freshness": "fresh",
+        "catalogue_fingerprint": "sha256:9d830416b5b7f7ce30000b4faf8fbc7ce53936cf5f459a7575ea385a78023ca4",
+        "catalogue_schema": "brain.command-catalogue/1",
+        "cli_argv": [
+          "session",
+          "start"
+        ],
+        "command_id": "session.start",
+        "command_version": 9,
+        "dependency_tier": "managed",
+        "effect_class": "derived_cache_write",
+        "error_codes": [
+          "invalid_request",
+          "not_found",
+          "conflict",
+          "authority_denied",
+          "authorisation_required",
+          "capability_unavailable",
+          "command_outcome_unknown",
+          "internal_error"
+        ],
+        "examples": [
+          {
+            "cli_argv": [
+              "session",
+              "start"
+            ],
+            "label": "minimal",
+            "mcp_tool": "session_start",
+            "request_json": "{}"
+          }
+        ],
+        "initial_class": "control",
+        "lifecycle": "active",
+        "locality": "selected_brain_local",
+        "mcp_tool": "session_start",
+        "optional_providers": [
+          "obsidian_cli"
+        ],
+        "owner": "application",
+        "permission_management": null,
+        "projections": [
+          {
+            "projection": "mcp",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "cli",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "script",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "python",
+            "reason": null,
+            "supported": true
+          }
+        ],
+        "replacement_command_id": null,
+        "request_schema_json": "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{}}",
+        "required_providers": [],
+        "result_schema_json": "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"brain_core_version\":{\"type\":\"string\",\"description\":\"Brain core version\"},\"content\":{\"type\":\"string\",\"description\":\"Content\"},\"revision\":{\"type\":\"string\",\"description\":\"Revision\"}},\"required\":[\"brain_core_version\",\"content\",\"revision\"]}",
+        "result_type": "_application.session.start:SessionStartPayload",
+        "result_variants": [
+          {
+            "description": "The command completed with a typed result.",
+            "status": "ok"
+          },
+          {
+            "description": "A known subset committed and is enumerated in committed effects.",
+            "status": "partial"
+          },
+          {
+            "description": "The command completed without a typed result.",
+            "status": "error"
+          }
+        ],
+        "retry_class": "safe",
+        "static_disclosure": false,
+        "summary": "Load Brain instructions, preferences and discovery routes before doing vault work.",
+        "warning_codes": [
+          "degraded_capability",
+          "stale_snapshot",
+          "follow_up_required"
+        ]
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-6c2053cdab1e3b424476d574610a2831/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "session.start",
+    "request": {},
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "session.start",
+      "command_version": 9,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": "t1_gN22bZi3FuVP-2GvijlAe1sxMjcsWyJkYzM3NzJlYzlmZjYzNDQwOTUwNzk2NzNjYzUzYTVlMyIsMiwxLDEsbnVsbCw0MDAwLCJieXRlcyJdXQ",
+        "first_item": 1,
+        "has_more": true,
+        "has_more_outside_selection": false,
+        "last_item": 3743,
+        "message": "Call result.read with result_id and continuation, keeping the same result session.",
+        "page": 1,
+        "page_size": 4000,
+        "reason": "bounded_page",
+        "remaining_pages": 4,
+        "result_id": "<result-id-2>",
+        "status": "truncated",
+        "total_items": 15686,
+        "total_pages": 5,
+        "unit": "bytes",
+        "view_id": "dc3772ec9ff6344095079673cc53a5e3"
+      },
+      "result": {
+        "brain_core_version": "0.76.2",
+        "content": "<!-- Generated by .brain-core/scripts/session.py. Do not edit directly. -->\n\n# Brain Session\n\n**brain-core version:** `0.76.2`\n**compiled at:** `2026-12-04T07:19:43.198974+00:00`\n\n## Command Discovery\n\n- Use command.list (MCP command_list) for filtered, paginated discovery.\n- Use command.describe (MCP command_describe) for one complete contract.\n\n`.brain-core/` is read-only. Never edit files here directly — changes will be overwritten on version upgrade.\n\n## Using Command Discovery\n\nBefore concluding a command is missing, use filtered discovery, for example\nMCP `command_list({\"domain\":\"document\"})`. Follow `next_cursor` with the same\nfilters for more results; use `projection:\"mcp\"` to restrict the transport.\nSearch `query` accepts command IDs, supported MCP/CLI spellings and summary text.\nUse `command_describe({\"target_command_id\":\"document.structured-edit\"})` for its\nschema and examples, not a full MCP schema dump.\n\nEach entry gives `mcp_tool` and `cli_argv` (arguments after `brain`); null means\nthat transport is unsupported. Use the exact returned name. Canonical IDs such\nas `document.structured-edit` identify commands in discovery and consent;\nMCP changes the dot to `_`, preserving hyphens within words. Clients may wrap\ntool names; use their exposed callable for that exact server tool.\n\n`projections` describes transport support, `availability` describes runtime\ndependencies, and `access` describes current authorisation. An unknown runtime\nobservation is not a missing command or a permission denial. A listed command\ncan be denied; `static_disclosure` is metadata, not permission to call it.\nPrefer connected MCP for supported vault operations. CLI is appropriate for\nlocal-only commands or unavailable MCP, never to bypass a denial.\n\nAfter a known upgrade, `interface_changed`, a recovery warning, or a listed\nMCP tool missing from the host's callable tools, call `brain_proxy_status({})`.\nFollow its highest-priority `next_action`: repair external prerequisites first;\nuse `brain_proxy_refresh` for eligible Core refresh or `brain_proxy_restart`\nfor supported idle installed proxy/runtime replacement. Neither refreshes host tools.\nFor pending discovery, use an actually exposed host `tools/list` refresh facility\nand follow every `nextCursor`; Brain `command_list`/`command_describe` cannot do this.\nAsk the user to reconnect Brain MCP if discovery remains pending and host refresh\nis unavailable/unverified, or the diagnostic requires a new connection. Codex-specific\nguidance uses negotiated identity and pending dispatch mappings, not a client version. Use the current affected contract;\ndo not replay a completed call. If still blocked, report the diagnostic instead of looping.\n\n## Key Idea\n\nAll content in the vault is an **artefact**:\n\n1. **Living** (in vault root) — evolve over time, source of truth\n2. **Temporal** (in `_Temporal/`) — bound to a moment, historic record\n\nSystem folders start with `_` or `.` — these are infrastructure, not artefacts. The top-level `_Archive/` directory holds soft-deleted artefacts, excluded from the vault's active namespace.\n\nThe system is self-extending. When content has no appropriate home, add a new artefact type following documented procedures rather than forcing it into an existing folder.\n\n## Principles\n\n1. **Every file belongs in a folder** — no content files in the vault root\n2. **Self-extending vault** — when content has no home, add a new artefact type before creating the file\n3. **Always link related things** — connect artefacts with wikilinks when they relate by origin, topic, or reference\n4. **Save each step before building on it** — multi-stage work produces an artefact at each stage\n5. **Keep instruction files lean** — rou",
+        "content_range": {
+          "end": 3725,
+          "start": 0,
+          "total": 15616
+        },
+        "revision": "sha256:825f55004e27adb0109ba92f2d3579f90f56e24e2dede6a4ebed385194e5de0b"
+      },
+      "result_session_file": "<workspace>-session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  }
+]

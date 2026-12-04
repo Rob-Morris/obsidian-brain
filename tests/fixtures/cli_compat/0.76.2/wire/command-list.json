@@ -1,0 +1,237 @@
+[
+  {
+    "command": "command.list",
+    "request": {
+      "owner": "application",
+      "page_size": 25,
+      "refresh": false
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "command.list",
+      "command_version": 5,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": "t1_LRCsPXbmDIG415aLsrWdQlsxMjcsWyJkMzJhMTZkZjEwMTY4YWMxMDZhZjllOWFkNmUzZjAyZSIsMiwxLDEsbnVsbCwyNSwicmVjb3JkcyJdXQ",
+        "first_item": 1,
+        "has_more": true,
+        "has_more_outside_selection": false,
+        "last_item": 8,
+        "message": "Call result.read with result_id and continuation, keeping the same result session.",
+        "page": 1,
+        "page_size": 25,
+        "reason": "bounded_page",
+        "remaining_pages": 3,
+        "result_id": "<result-id-1>",
+        "status": "truncated",
+        "total_items": 25,
+        "total_pages": 4,
+        "unit": "records",
+        "view_id": "d32a16df10168ac106af9e9ad6e3f02e"
+      },
+      "result": {
+        "availability_freshness": "fresh",
+        "catalogue_fingerprint": "sha256:9d830416b5b7f7ce30000b4faf8fbc7ce53936cf5f459a7575ea385a78023ca4",
+        "catalogue_schema": "brain.command-catalogue/1",
+        "entries": [
+          {
+            "access": "authorised",
+            "authority": "reader",
+            "availability": "available",
+            "cli_argv": [
+              "access",
+              "prepare"
+            ],
+            "command_id": "access.prepare",
+            "command_version": 1,
+            "effect_class": "selected_brain_mutation",
+            "initial_class": "control",
+            "mcp_tool": "access_prepare",
+            "permission_management": null,
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": false,
+            "summary": "Prepare or inspect exact operation consent without entering the target operation."
+          },
+          {
+            "access": "authorised",
+            "authority": "reader",
+            "availability": "available",
+            "cli_argv": [
+              "access",
+              "reduce"
+            ],
+            "command_id": "access.reduce",
+            "command_version": 2,
+            "effect_class": "selected_brain_mutation",
+            "initial_class": "control",
+            "mcp_tool": "access_reduce",
+            "permission_management": null,
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": false,
+            "summary": "Revoke grants, discard preparations, or narrow initial authorisation in this context."
+          },
+          {
+            "access": "authorised",
+            "authority": "reader",
+            "availability": "available",
+            "cli_argv": [
+              "access",
+              "request"
+            ],
+            "command_id": "access.request",
+            "command_version": 2,
+            "effect_class": "selected_brain_mutation",
+            "initial_class": "control",
+            "mcp_tool": "access_request",
+            "permission_management": null,
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": false,
+            "summary": "Explicitly authorise one prepared operation or one command in this Brain context."
+          },
+          {
+            "access": "authorised",
+            "authority": "reader",
+            "availability": "available",
+            "cli_argv": [
+              "access",
+              "status"
+            ],
+            "command_id": "access.status",
+            "command_version": 4,
+            "effect_class": "none",
+            "initial_class": "control",
+            "mcp_tool": "access_status",
+            "permission_management": null,
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": false,
+            "summary": "Inspect permissions, current authorisation and canonical command consent reviews."
+          },
+          {
+            "access": "authorised",
+            "authority": "contributor",
+            "availability": "available",
+            "cli_argv": [
+              "artefact",
+              "archive"
+            ],
+            "command_id": "artefact.archive",
+            "command_version": 3,
+            "effect_class": "selected_brain_mutation",
+            "initial_class": "content",
+            "mcp_tool": "artefact_archive",
+            "permission_management": null,
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": false,
+            "summary": "Move a note to the archive while preserving its content and identity."
+          },
+          {
+            "access": "authorised",
+            "authority": "contributor",
+            "availability": "available",
+            "cli_argv": [
+              "artefact",
+              "convert"
+            ],
+            "command_id": "artefact.convert",
+            "command_version": 3,
+            "effect_class": "selected_brain_mutation",
+            "initial_class": "content",
+            "mcp_tool": "artefact_convert",
+            "permission_management": null,
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": false,
+            "summary": "Convert for artefact."
+          },
+          {
+            "access": "authorised",
+            "authority": "contributor",
+            "availability": "available",
+            "cli_argv": [
+              "artefact",
+              "create"
+            ],
+            "command_id": "artefact.create",
+            "command_version": 5,
+            "effect_class": "selected_brain_mutation",
+            "initial_class": "content",
+            "mcp_tool": "artefact_create",
+            "permission_management": null,
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": false,
+            "summary": "Create a typed note from inline content or a staged source using its configured naming and frontmatter."
+          },
+          {
+            "access": "denied",
+            "authority": "administrator",
+            "availability": "unknown",
+            "cli_argv": [
+              "artefact",
+              "delete"
+            ],
+            "command_id": "artefact.delete",
+            "command_version": 3,
+            "effect_class": "selected_brain_mutation",
+            "initial_class": "exceptional",
+            "mcp_tool": "artefact_delete",
+            "permission_management": "permission.set-profile via an appropriately authorised CLI on this Brain",
+            "projections": [
+              "mcp",
+              "cli",
+              "script",
+              "python"
+            ],
+            "static_disclosure": true,
+            "summary": "Permanently remove a note through an administrator-authorized command."
+          }
+        ],
+        "interface_epoch": 3,
+        "next_cursor": {
+          "command_id": "command.list",
+          "snapshot_token": "direct:27be9b6b-4c47-49a9-ad88-142888014aa8"
+        },
+        "snapshot_token": "direct:27be9b6b-4c47-49a9-ad88-142888014aa8"
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-af2ddbe7f321eed6730eb3f2c3f30d78/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  }
+]

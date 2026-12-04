@@ -134,31 +134,39 @@ def test_malformed_bound_metadata_names_its_actual_problem_without_writes(comman
     assert manifest.read_bytes() == original
 
 
-@pytest.mark.parametrize("nested", [False, True])
-def test_description_continuations_keep_source_contract(monkeypatch, nested):
-    initial = {"schema": "brain.command-result/1", "command": "command.describe", "status": "ok",
-               "result_session_file": "/private/context", "delivery": {"result_id": "retained", "continuation": {"page": 2}},
-               "result": {"root_type": "dict", "fields": [{"field": "summary", "value": "A command"}]}}
+_DESCRIBE_INITIAL = {"schema": "brain.command-result/1", "command": "command.describe", "status": "ok",
+                     "result_session_file": "/private/context", "delivery": {"result_id": "retained", "continuation": {"page": 2}},
+                     "result": {"root_type": "dict", "fields": [{"field": "summary", "value": "A command"}]}}
+
+
+def test_description_continuations_keep_source_contract(monkeypatch):
     source = {"schema": "brain.command-result/1", "command": "command.describe", "status": "ok",
               "result": {"root_type": "dict", "fields": [{"field": "dependency_tier", "value": "stdlib"}]},
               "delivery": {"continuation": None}}
-    frame = ({"schema": "brain.command-result/1", "command": "result.read", "status": "ok",
-              "result": {"envelope": source}, "delivery": source["delivery"]} if nested else source)
-    monkeypatch.setattr(main, "_invoke_application", lambda *_args, **_kwargs: frame)
-    resolved = main._application_description_metadata(None, initial, SimpleNamespace())
+    monkeypatch.setattr(main, "_invoke_application", lambda *_args, **_kwargs: source)
+    resolved = main._application_description_metadata(None, _DESCRIBE_INITIAL, SimpleNamespace())
     assert resolved == {"summary": "A command", "dependency_tier": "stdlib"}
 
 
-@pytest.mark.parametrize("legacy_fragments", [False, True])
-def test_description_detail_reads_text_once_across_core_contracts(monkeypatch, legacy_fragments):
-    envelope = {"command": "command.describe", "result_session_file": "/private/context", "delivery": {"result_id": "retained"}}
-    payload = ({"fragments": [{"text": "std", "line_ending": ""}, {"text": "lib", "line_ending": ""}]} if legacy_fragments
-               else {"content": "stdlib", "content_range": {"start": 0, "end": 6, "total": 6}})
-    source = {"schema": "brain.command-result/1", "command": "command.describe", "status": "ok", "result": payload}
-    frame = ({"schema": "brain.command-result/1", "command": "result.read", "status": "ok",
-              "result": {"envelope": source}, "delivery": {"next_detail": None}} if legacy_fragments
-             else {**source, "delivery": {"next_detail": None}})
+@pytest.mark.parametrize("frame,message", [
+    ({"schema": "brain.command-result/1", "command": "result.read", "status": "error",
+      "error": {"code": "not_found", "message": "Result expired"}}, "Result expired"),
+    ({"schema": "brain.command-result/1", "command": "result.read", "status": "ok",
+      "result": {"envelope": {"command": "command.describe"}}}, "wrong source"),
+    ({"schema": "brain.command-result/1", "command": "artefact.read", "status": "ok", "result": {}}, "wrong source"),
+])
+def test_description_continuation_refuses_a_failed_or_foreign_read(monkeypatch, frame, message):
     monkeypatch.setattr(main, "_invoke_application", lambda *_args, **_kwargs: frame)
+    with pytest.raises(main.CliError, match=message):
+        main._application_description_metadata(None, _DESCRIBE_INITIAL, SimpleNamespace())
+
+
+def test_description_detail_reads_text_once(monkeypatch):
+    envelope = {"command": "command.describe", "result_session_file": "/private/context", "delivery": {"result_id": "retained"}}
+    source = {"schema": "brain.command-result/1", "command": "command.describe", "status": "ok",
+              "result": {"content": "stdlib", "content_range": {"start": 0, "end": 6, "total": 6}},
+              "delivery": {"next_detail": None}}
+    monkeypatch.setattr(main, "_invoke_application", lambda *_args, **_kwargs: source)
     assert main._application_detail(None, envelope, "tier", SimpleNamespace()) == "stdlib"
 
 
@@ -182,9 +190,6 @@ def test_retained_process_validation_keeps_navigation_failures_distinct():
     failure = {"schema": "brain.command-result/1", "command": "result.read", "command_version": 2,
                "status": "error", "error": {"code": "not_found", "message": "Result expired"}}
     validate_application_envelope(failure, "result.read", 2, command_version=2, result_id="retained")
-    nested = {"schema": "brain.command-result/1", "command": "result.read", "command_version": 2,
-              "status": "ok", "result": {"envelope": failure}}
-    validate_application_envelope(nested, "result.read", 0, command_version=2, result_id="retained")
     with pytest.raises(RuntimeError, match="identity changed"):
         validate_application_envelope(failure, "result.read", 2, command_version=3, result_id="retained")
     source = {"schema": "brain.command-result/1", "command": "artefact.read", "command_version": 5,

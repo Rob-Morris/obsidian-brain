@@ -3,7 +3,7 @@ PYTHON := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
 PYTEST := $(VENV)/bin/pytest
 
-.PHONY: venv install install-semantic dependencies-check dependencies-update test test-parallel test-brain-lab test-brain-lab-docker test-brain-lab-docker-configuration test-brain-lab-current-docker test-brain-lab-upgrade-docker test-brain-lab-killed-upgrade-docker lint lint-docstrings lint-command-docs clean hooks sync-template sync-template-check dev-link precommit-check release-status promotion-status promotion-prepare promotion-finish promotion-publish promotion-adopt promotion-discard
+.PHONY: venv install install-semantic dependencies-check dependencies-update test test-parallel test-brain-lab test-brain-lab-docker test-brain-lab-docker-configuration test-brain-lab-current-docker test-brain-lab-upgrade-docker test-brain-lab-killed-upgrade-docker record-cli-compat lint lint-docstrings lint-command-docs clean hooks sync-template sync-template-check dev-link precommit-check release-status promotion-status promotion-prepare promotion-finish promotion-publish promotion-adopt promotion-discard
 .PHONY: promotion-recover-plan promotion-recover-stage promotion-recover-status promotion-recover-apply promotion-recover-abort
 .PHONY: promotion-cleanup
 
@@ -54,6 +54,31 @@ test-brain-lab-upgrade-docker:
 
 test-brain-lab-killed-upgrade-docker:
 	tools/brain-lab/brain-lab --state-dir "$(BRAIN_LAB_STATE_DIR)" --json scenario run --request-json - < tools/brain-lab/scenarios/killed-upgrade.json
+
+# Record the CLI compatibility fixture set of one release:
+#   make record-cli-compat CLI_COMPAT_REF=v0.76.3   (a tag or commit)
+# Sets are append-only. To add surfaces a new CLI reader needs to an existing
+# set, name them; only those files are recorded and appended:
+#   make record-cli-compat CLI_COMPAT_REF=v0.76.3 CLI_COMPAT_SURFACES="wire/new-route.json"
+# The run copies out to a staging directory outside the worktree, because the
+# scenario fingerprints untracked files. Preparation refuses before the run
+# starts; adoption (or the append) prints the set's index digest to pin.
+CLI_COMPAT_SURFACE_ARGS = $(foreach surface,$(CLI_COMPAT_SURFACES),--surface $(surface))
+CLI_COMPAT_ADOPTION = $(if $(strip $(CLI_COMPAT_SURFACES)),append,adopt)
+
+record-cli-compat:
+	@test -n "$(CLI_COMPAT_REF)" || { echo "record-cli-compat: set CLI_COMPAT_REF to a release tag or commit" >&2; exit 2; }; \
+	staging="$$(mktemp -d "$${TMPDIR:-/tmp}/brain-cli-compat.XXXXXX")" || exit 1; \
+	request="$$($(PYTHON) tools/brain-lab/cli_compat_workflow.py prepare "$(CLI_COMPAT_REF)" \
+		tools/brain-lab/scenarios/cli-compat-record.json tests/fixtures/cli_compat "$$staging" \
+		$(CLI_COMPAT_SURFACE_ARGS))" || exit 1; \
+	tools/brain-lab/brain-lab --state-dir "$(BRAIN_LAB_STATE_DIR)" --json scenario run --request-json - \
+		< "$$request" > "$$staging/scenario.json" \
+		|| { echo "record-cli-compat: scenario failed; result kept at $$staging/scenario.json" >&2; exit 1; }; \
+	$(PYTHON) tools/brain-lab/cli_compat_workflow.py $(CLI_COMPAT_ADOPTION) \
+		"$$staging/recording" tests/fixtures/cli_compat \
+		|| { echo "record-cli-compat: recording kept at $$staging/recording" >&2; exit 1; }; \
+	echo "record-cli-compat: scenario result kept at $$staging/scenario.json"
 
 lint: lint-docstrings lint-command-docs
 

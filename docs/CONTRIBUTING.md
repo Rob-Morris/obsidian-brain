@@ -448,6 +448,8 @@ Examples of traced consumer sets (recheck references when these owners change):
 |---|---|
 | Promotion orchestration | `tests/test_promotion*.py`, `tests/repo/test_promotion_canary.py`; Lab compatibility changes also include `tests/repo/brain_lab/test_compatibility.py` |
 | Installer-source assembly (`copy_install_source`) | `tests/test_install_fixture.py`, `tests/test_install_script.py`, `tests/test_install_core.py`, `tests/test_install_then_doctor.py`, `tests/test_install_script_vault_registry.py`, `tests/test_install_approvals.py`; shared template ignore changes also include `tests/test_compile_colours.py` |
+| A CLI reader of selected-Brain output or Brain state (`cli/_local_cli/`, `cli/_launcher/`) | The owner's tests and `tests/application/test_cli_compat_fixtures.py` (see [CLI compatibility fixtures](#cli-compatibility-fixtures)) |
+| CLI compatibility recording (`tools/brain-lab/container/cli_compat_*.py`, `scenarios/cli-compat-record.json`, `make record-cli-compat`) | `tests/repo/brain_lab/test_cli_compat_recording.py` and `tests/application/test_cli_compat_fixtures.py` |
 | Other owner or helper | Trace its actual consumer closure and record the selected files; if that closure cannot be established confidently, run the full suite |
 
 File-access changes additionally trace source selection, inference, cache reuse,
@@ -468,6 +470,120 @@ pause. Do not silently restart a full suite after interruption or evidence
 mismatch: explain which evidence remains valid and choose the necessary work.
 Promotion preparation currently runs its full candidate suite; this dev policy
 does not add a promotion-evidence receipt or bypass that gate.
+
+### CLI compatibility fixtures
+
+`tests/application/test_cli_compat_fixtures.py` runs in `make test` without
+Docker. It checks the current CLI against the recorded contract of every released
+Core version from the support floor (`CLI_FULL_SUPPORT_CORE_VERSION` in
+`cli/_version_contract.py`) upwards. Each set in `tests/fixtures/cli_compat/<version>/`
+is recorded from that release's own source and records the Core's contract, not
+answers to a particular CLI:
+
+- **What the Core accepts:** the closed request schema that `command.describe`
+  publishes for every catalogue command, with detail-referenced schemas resolved;
+  the flags of that release's `command.py` parser; and the options its private
+  job-initialisation parser declares.
+- **What the Core returns,** on the application wire: command discovery, result
+  envelopes and their `result.read` navigation, the invalid result-session
+  refusal, a workspace-bound invocation, the `session run` interface epoch and a
+  workspace-bound owner-initialisation handoff with a result-session file, and
+  Doctor's paged `vault.check`. Each route's file is self-contained.
+- **The Brain state the launcher reads with its bundled Core:**
+  `.brain-core/VERSION`, the runtime dependency exports and runtime contract, the
+  approval contract, the workspace schema contract, a workspace manifest, and the
+  vault and workspace registries.
+
+The test checks every `command.py` and job-initialisation argv the CLI builds
+against the flags of the version under test, including `--workspace`,
+`--operator-key`, `--dry-run`, `--operation` and `--result-session-file`, and
+validates every request against that version's schemas. Beyond the requests the
+replayed routes provoke, it builds every `command list` request the CLI's own
+parser can produce (each application filter, view, refresh, page-size bound and
+a recorded cursor) and every Doctor `vault.check` request (each actionable mode
+and severity filter), and validates each against every set. Validation is
+`jsonschema`'s Draft 2020-12 validator behind a gate that every schema must pass
+first: the gate admits exactly the JSON-schema vocabulary Core emits and fails
+closed on any other keyword or type, an unresolvable reference, or an open
+object (`additionalProperties` omitted, `true`, `{}` or annotation-only). Objects
+Core declares free-form on purpose are listed by command and path in the test's
+`OPEN_BY_DESIGN`, each with its reason, so a new one needs review. The CLI's
+readers are driven with the recorded responses, matched by command within a
+route; a `result.read` matches by the `result_id`, `continuation` or `detail`
+that came from a recorded response, so CLI-chosen values such as `page_size` are
+validated but never matched.
+
+Each set's `index.json` holds its `schema`, Core facts and provenance
+(`core_version` and the `source_ref` commit) and `files`, which maps every other
+file in the set to the `sha256:` digest of its bytes. The test checks every file
+against its row, the file set against the index and against `READERS` (the
+maintained index of which CLI readers consume each file), and, where the
+`v<version>` tag exists locally, that `source_ref` is that tag's commit (shallow
+clones lack tags, so the check runs only where it can). It pins the digest of
+each set's `index.json` in `RECORDED`, so an append shows in review as added
+index rows and an edit to a recorded file as a changed row.
+
+Not covered: the compiled router, the `permission_admin` helper wire, live
+owner-socket frames, a job initialisation that authenticates an operator
+key (the flag is validated, but no recorded handoff carries a key), a description delivered as paged
+fields (no released Core pages one at its defaults, so the continuation branch of
+the CLI's description reader has no evidence), value limits that Core checks
+in code rather than in its schemas (the release Lab run covers those),
+`brain mcp serve`'s launch of the selected Brain's MCP proxy (the argv and
+environment in `cli/_mcp_stdio.py`), and the Core stderr diagnostics the CLI
+matches verbatim in `cli/_local_cli/execution.py` (unbound workspace, workspace
+metadata schema, unresolvable workspace), where a Core rewording silently
+degrades to the generic message. Release preparation does not yet record the
+candidate's set automatically, so until it does the set is recorded by hand from
+the candidate.
+
+**Sets are append-only: a set gains files, and a recorded file never changes.**
+Each set's index is pinned by digest in the test's `RECORDED`. A failing
+compatibility test means a shim or a floor raise, never a fixture edit. When a
+change breaks a supported Core, either:
+
+- add a shim in `cli/_compat/`, which is created with its first shim; or
+- raise the floor deliberately, with changelog rationale, and delete the sets
+  below it.
+
+When the CLI starts reading a new surface, add its file to `READERS`, then record
+that surface from each supported release's own source and append it beside the
+existing files: `make record-cli-compat CLI_COMPAT_REF=v<version>
+CLI_COMPAT_SURFACES="<fixture path>"`. Appending refuses a set from another
+version or commit, a set whose files no longer match its index, and any file the
+set already holds, whatever its bytes. Move each index pin in the same commit.
+Every set must hold exactly the files `READERS` lists, so a new reader needs
+that backfill for every supported version.
+
+Released versions are the `docs/changelog/v<version>.md` entries; the repository
+contract requires the current version's entry, and entries are never removed.
+Every released version from the floor up to, but not including, the version in
+`src/brain-core/VERSION` must have a set; the current version's set is optional
+until it is recorded from the release candidate. Sets below the floor, above the
+current version, or for an unreleased version are refused. Record version N from
+its tag with `make record-cli-compat CLI_COMPAT_REF=v<N>` before bumping
+`VERSION` past it.
+
+`make record-cli-compat` (Brain Lab with Docker) runs the host workflow
+`tools/brain-lab/cli_compat_workflow.py` around the scenario. Before the run
+starts, it resolves the commit and requires the release's local `v<version>`
+tag to name it; only the worktree's own `VERSION`, the release being prepared,
+may be recorded untagged, so any other version without a local tag refuses
+until tags are fetched, and a git failure refuses rather than reading as an
+untagged release. It then refuses an existing set, or for an append any set the
+recording cannot append to, and writes the scenario request
+(`tools/brain-lab/scenarios/cli-compat-record.json`) with a staging directory
+outside the worktree. After the run it adopts the recording into
+`tests/fixtures/cli_compat/<version>/`, or appends its files and rewrites the
+index, and prints the index digest for `RECORDED`. The set format (sanitising,
+encoding, the index and its digests) is
+`tools/brain-lab/container/cli_compat_fixture.py`, shared by the host workflow,
+the recorder and the test. The recorder `cli_compat_record.py` is baked into the
+Brain Lab image beside it and reads the catalogue, the parsers and the job
+initialiser through the recorded Core's own modules and source, so a Core that
+changes that layout needs a recorder change. The host workflow stays outside
+`container/`, so changing it does not change the Lab base build. The recording
+tools' own tests are `tests/repo/brain_lab/test_cli_compat_recording.py`.
 
 ### Controlling long development tests
 

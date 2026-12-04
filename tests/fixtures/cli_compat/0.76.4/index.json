@@ -1,0 +1,28 @@
+{
+  "core_version": "0.76.4",
+  "files": {
+    "contract/command-flags.json": "sha256:28087777b447690e151c7ce725bc2d1a2ad6ea4678f89d13738f54569daa48db",
+    "contract/initialise-flags.json": "sha256:7fdfdf72e36361216840f4514d6de61d218112dec6309499b58f467c3c9aae8f",
+    "contract/request-schemas.json": "sha256:b96e1b04dc053c9ad8f14029ab26045197bf028bef329f7ac16b96cf855c8c2f",
+    "state/config/brain/vaults": "sha256:93bb47b5cc2b0f829a9d8cae56950af122cd1c0b96e8173a046068704ae0b625",
+    "state/vault/.brain-core/VERSION": "sha256:81b7b0f1ca13ca578c1c50c53852f12dd2550eabbb337f3b5111a90a52448909",
+    "state/vault/.brain-core/approval-contract.json": "sha256:08948bd1095a90e08e7aecd5c47c2ccd9afe0aa6ac8df01931746eda89ee214f",
+    "state/vault/.brain-core/brain_mcp/requirements-semantic.txt": "sha256:1b02fbbb50aaed9650f189b350d74524a02df7eb4c28391d58bbccedf6ea2afb",
+    "state/vault/.brain-core/brain_mcp/requirements.txt": "sha256:cf6fe2613c99016bb7001340dab7c6739789739036cbad9d691c432ff9d7a672",
+    "state/vault/.brain-core/scripts/_bootstrap/workspace_schema.py": "sha256:88ff3665d98c9d734e03083ec8acc344c3b28cad9f345a4832a3192f28ffcd06",
+    "state/vault/.brain-core/scripts/_common/_venv.py": "sha256:38cefa2cfee0e7a285794ee75537bc7fffcc84956239f94f21d1e7fd6b823d07",
+    "state/vault/.brain/local/workspaces.json": "sha256:185657a0c6a734d4c1d6b230efafa52b70272d75271f119551e51e88f7051fa4",
+    "state/workspace/.brain/local/workspace.yaml": "sha256:c52fc0b049315407b6722d1f6b56ac5cdb9aa5637ad5ebf5733fa917c68349f9",
+    "wire/application-error.json": "sha256:54c308d02d9887287df2dbd684a854608f1501b8e71c3495a10ee8e1bb7aa65f",
+    "wire/bad-session.json": "sha256:632a44c4c298452226999b9b3662295d1e1173a1f23fe66bf0af42c7401b009d",
+    "wire/command-describe.json": "sha256:b73f4dada7b04b5cdf82fd6df9056d1f7667451e032607171898d181e5b6f79c",
+    "wire/command-list.json": "sha256:76c937af1919aca258191cc9c5618c42a5289f71e7750eef2a3cee41eb6e9194",
+    "wire/result-read.json": "sha256:fc964bc6a8304f7ebfe0a25485c972e0aa15b865229e66f20850c048a5371eee",
+    "wire/session-run.json": "sha256:a3fa0133005a8f92413e8ad9ee9c18b08a455af1ec18091cd79f7f7f031ac205",
+    "wire/session-start.json": "sha256:47026f12218d8b331c13a2dc6c52da83dd4eccf26571542c309a205ebf40420d",
+    "wire/vault-check.json": "sha256:aeb6a829c87d3e036e56bba4fb22f5abba29235e73be127f7eba4f04022c6764",
+    "wire/workspace-session-start.json": "sha256:1efa81dd7163b2bd1c06b5b612e23e83441684140145e4c747e4b95133e0abe8"
+  },
+  "schema": "brain.cli-compat-fixtures/1",
+  "source_ref": "aa043ef9649b78ddd68c14f24fda3619cb50bbf3"
+}

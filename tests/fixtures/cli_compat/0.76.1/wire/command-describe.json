@@ -1,0 +1,235 @@
+[
+  {
+    "command": "command.describe",
+    "request": {
+      "target_command_id": "document.structured-edit"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "command.describe",
+      "command_version": 5,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": null,
+        "first_item": 1,
+        "has_more": false,
+        "has_more_outside_selection": false,
+        "last_item": 31,
+        "page": 1,
+        "page_size": 25,
+        "remaining_pages": 0,
+        "result_id": "<result-id-1>",
+        "status": "complete",
+        "total_items": 31,
+        "total_pages": 1,
+        "unit": "fields",
+        "view_id": "9d81ce39c828a0dd19ca4212405f4bb1"
+      },
+      "result": {
+        "access": "authorised",
+        "authority": "contributor",
+        "availability": "available",
+        "availability_freshness": "fresh",
+        "catalogue_fingerprint": "sha256:9d830416b5b7f7ce30000b4faf8fbc7ce53936cf5f459a7575ea385a78023ca4",
+        "catalogue_schema": "brain.command-catalogue/1",
+        "cli_argv": [
+          "document",
+          "structured-edit"
+        ],
+        "command_id": "document.structured-edit",
+        "command_version": 3,
+        "dependency_tier": "portable",
+        "effect_class": "selected_brain_mutation",
+        "error_codes": [
+          "invalid_request",
+          "not_found",
+          "conflict",
+          "authority_denied",
+          "authorisation_required",
+          "capability_unavailable",
+          "command_outcome_unknown",
+          "internal_error"
+        ],
+        "examples": [
+          {
+            "cli_argv": [
+              "document",
+              "structured-edit"
+            ],
+            "label": "minimal",
+            "mcp_tool": "document_structured-edit",
+            "request_json": "{\"document\":{\"resource\":\"artefact\",\"reference\":\"Designs/Example.md\"},\"expected_revision\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"change\":{\"operation\":\"replace\",\"selection\":{\"kind\":\"heading\",\"text\":\"Open Decisions\",\"level\":2,\"part\":\"body\"},\"content\":{\"source\":\"inline\",\"content\":\"No open decisions.\\n\"}}}"
+          }
+        ],
+        "initial_class": "content",
+        "lifecycle": "active",
+        "locality": "selected_brain_local",
+        "mcp_tool": "document_structured-edit",
+        "optional_providers": [],
+        "owner": "application",
+        "permission_management": null,
+        "projections": [
+          {
+            "projection": "mcp",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "cli",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "script",
+            "reason": null,
+            "supported": true
+          },
+          {
+            "projection": "python",
+            "reason": null,
+            "supported": true
+          }
+        ],
+        "replacement_command_id": null,
+        "request_schema_json": {
+          "action": "result.read",
+          "consistency": "immutable-output",
+          "detail": "0920d696d98bfea26454d3e945c98f46",
+          "detail_reference": "0920d696d98bfea26454d3e945c98f46",
+          "fields_available": [
+            "content"
+          ]
+        },
+        "required_providers": [],
+        "result_schema_json": {
+          "action": "result.read",
+          "consistency": "immutable-output",
+          "detail": "c96c7269e1dfdb367b856d895ecc00f2",
+          "detail_reference": "c96c7269e1dfdb367b856d895ecc00f2",
+          "fields_available": [
+            "content"
+          ]
+        },
+        "result_type": "_application._document_mutation:DocumentStructuredEditPayload",
+        "result_variants": [
+          {
+            "description": "The command completed with a typed result.",
+            "status": "ok"
+          },
+          {
+            "description": "A known subset committed and is enumerated in committed effects.",
+            "status": "partial"
+          },
+          {
+            "description": "The command completed without a typed result.",
+            "status": "error"
+          }
+        ],
+        "retry_class": "receipt_required",
+        "static_disclosure": false,
+        "summary": "Edit a heading section or other structural target using its expected revision.",
+        "warning_codes": [
+          "degraded_capability",
+          "stale_snapshot",
+          "follow_up_required"
+        ]
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-aecbec89d14558af5f63f477cfd309c7/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "result.read",
+    "request": {
+      "detail": "0920d696d98bfea26454d3e945c98f46",
+      "result_id": "<result-id-1>"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "command.describe",
+      "command_version": 5,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": "t1_ueNGsfooD7IAqxwCJ5Pp1FsyMjQsWzQwMDAsImJ5dGVzIiwiMDkyMGQ2OTZkOThiZmVhMjY0NTRkM2U5NDVjOThmNDY6MiJdXQ",
+        "detail_id": "0920d696d98bfea26454d3e945c98f46",
+        "first_item": 1,
+        "has_more": true,
+        "has_more_outside_selection": false,
+        "last_item": 3446,
+        "next_detail": "0920d696d98bfea26454d3e945c98f46:2",
+        "page": 1,
+        "page_size": 4000,
+        "reason": "bounded_page",
+        "remaining_pages": 1,
+        "result_id": "<result-id-1>",
+        "status": "truncated",
+        "total_items": 6506,
+        "total_pages": 2,
+        "unit": "bytes",
+        "view_id": "detail:0920d696d98bfea26454d3e945c98f46"
+      },
+      "result": {
+        "content": "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"workspace_context\":{\"anyOf\":[{\"type\":\"null\"},{\"const\":\"global\",\"type\":\"string\"},{\"type\":\"string\",\"pattern\":\"^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$\"}],\"description\":\"Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path.\",\"default\":null},\"relationship_dispositions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"identity\":{\"type\":\"string\",\"description\":\"Identity\"},\"expected_revision\":{\"type\":\"string\",\"description\":\"Expected revision\"},\"explanation\":{\"type\":[\"object\",\"null\"],\"additionalProperties\":false,\"properties\":{\"kind\":{\"enum\":[\"artefact\",\"relationship\",\"occurrence\",\"predicate\",\"event\",\"literal\"],\"description\":\"Kind\"},\"reference\":{\"type\":\"string\",\"description\":\"Reference\"},\"value\":{\"type\":[\"string\",\"number\",\"boolean\",\"null\"],\"description\":\"Value\"}},\"required\":[\"kind\"],\"description\":\"Explanation\"}},\"required\":[\"identity\",\"expected_revision\"]},\"description\":\"Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.\",\"default\":[]},\"document\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"resource\":{\"enum\":[\"artefact\",\"memory\",\"skill\",\"style\",\"template\"],\"description\":\"Kind of editable Brain document.\"},\"reference\":{\"type\":\"string\",\"description\":\"Artefact key/path or named memory, skill, style or template.\"}},\"required\":[\"resource\",\"reference\"],\"description\":\"Existing editable Brain document.\"},\"expected_revision\":{\"type\":\"string\",\"description\":\"Revision returned by the most recent document read.\"},\"change\":{\"anyOf\":[{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"selection\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_2582c0ac2f\"},{\"$ref\":\"#/$defs/shape_cefd4a168c\"},{\"$ref\":\"#/$defs/shape_218bf203b9\"}],\"description\":\"Selection\"},\"content\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_31593fb399\"},{\"$ref\":\"#/$defs/shape_3ae2c1f28f\"}],\"description\":\"Content\"},\"operation\":{\"enum\":[\"replace\"],\"description\":\"Operation\"}},\"required\":[\"selection\",\"content\",\"operation\"]},{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"selection\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_2582c0ac2f\"},{\"$ref\":\"#/$defs/shape_cefd4a168c\"},{\"$ref\":\"#/$defs/shape_218bf203b9\"}],\"description\":\"Selection\"},\"position\":{\"enum\":[\"start\",\"end\"],\"description\":\"Position\"},\"content\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_31593fb399\"},{\"$ref\":\"#/$defs/shape_3ae2c1f28f\"}],\"description\":\"Content\"},\"operation\":{\"enum\":[\"insert\"],\"description\":\"Operation\"}},\"required\":[\"selection\",\"position\",\"content\",\"operation\"]},{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"selection\":{\"anyOf\":[{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"Text\"},\"level\":{\"type\":[\"integer\",\"null\"],\"description\":\"Level\"},\"occurrence\":{\"type\":[\"integer\",\"null\"],\"description\":\"Occurrence\"},\"ancestors\":{\"type\":\"array\",\"items\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_171c5896fc\"},{\"$ref\":\"#/$defs/shape_f02b6fa84a\"}]},\"description\":\"Ancestors\"},\"kind\":{\"enum\":[\"heading\"],\"description\":\"Kind\"}},\"required\":[\"text\",\"kind\"]},{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"callout_type\":{\"type\":\"string\",\"description\":\"Callout type\"},\"title\":{\"type\":[\"string\",\"null\"],\"description\":\"Title\"},\"occurrence\":{\"type\":[\"integer\",\"null\"],\"description\":\"Occurrence\"},\"ancestors\":",
+        "content_range": {
+          "end": 3446,
+          "start": 0,
+          "total": 6506
+        }
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-aecbec89d14558af5f63f477cfd309c7/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "result.read",
+    "request": {
+      "detail": "0920d696d98bfea26454d3e945c98f46:2",
+      "result_id": "<result-id-1>"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "command.describe",
+      "command_version": 5,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": null,
+        "detail_id": "0920d696d98bfea26454d3e945c98f46:2",
+        "first_item": 3447,
+        "has_more": false,
+        "has_more_outside_selection": false,
+        "last_item": 6506,
+        "page": 2,
+        "page_size": 4000,
+        "remaining_pages": 0,
+        "result_id": "<result-id-1>",
+        "status": "complete",
+        "total_items": 6506,
+        "total_pages": 2,
+        "unit": "bytes",
+        "view_id": "detail:0920d696d98bfea26454d3e945c98f46:2"
+      },
+      "result": {
+        "content": "{\"type\":\"array\",\"items\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_171c5896fc\"},{\"$ref\":\"#/$defs/shape_f02b6fa84a\"}]},\"description\":\"Ancestors\"},\"kind\":{\"enum\":[\"callout\"],\"description\":\"Kind\"}},\"required\":[\"callout_type\",\"kind\"]}],\"description\":\"Selection\"},\"operation\":{\"enum\":[\"delete\"],\"description\":\"Operation\"}},\"required\":[\"selection\",\"operation\"]}],\"description\":\"Replace, insert into, or delete a selected Markdown structure.\"},\"fix_links\":{\"type\":\"boolean\",\"description\":\"Resolve safe wikilink substitutions for an artefact document.\",\"default\":false}},\"required\":[\"document\",\"expected_revision\",\"change\"],\"$defs\":{\"shape_171c5896fc\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"Text\"},\"level\":{\"type\":[\"integer\",\"null\"],\"description\":\"Level\"},\"occurrence\":{\"type\":[\"integer\",\"null\"],\"description\":\"Occurrence\"},\"kind\":{\"enum\":[\"heading\"],\"description\":\"Kind\"}},\"required\":[\"text\",\"kind\"]},\"shape_218bf203b9\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"callout_type\":{\"type\":\"string\",\"description\":\"Callout type\"},\"part\":{\"enum\":[\"section\",\"body\",\"header\"],\"description\":\"Part\"},\"title\":{\"type\":[\"string\",\"null\"],\"description\":\"Title\"},\"occurrence\":{\"type\":[\"integer\",\"null\"],\"description\":\"Occurrence\"},\"ancestors\":{\"type\":\"array\",\"items\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_171c5896fc\"},{\"$ref\":\"#/$defs/shape_f02b6fa84a\"}]},\"description\":\"Ancestors\"},\"kind\":{\"enum\":[\"callout\"],\"description\":\"Kind\"}},\"required\":[\"callout_type\",\"part\",\"kind\"]},\"shape_2582c0ac2f\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"kind\":{\"enum\":[\"document\"],\"description\":\"Kind\"},\"part\":{\"enum\":[\"intro\"],\"description\":\"Part\"}},\"required\":[\"kind\",\"part\"]},\"shape_31593fb399\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"content\":{\"type\":\"string\",\"description\":\"Content\"},\"source\":{\"enum\":[\"inline\"],\"description\":\"Source\"}},\"required\":[\"content\",\"source\"]},\"shape_3ae2c1f28f\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"handle\":{\"type\":\"string\",\"description\":\"Handle\"},\"source\":{\"enum\":[\"stage\"],\"description\":\"Source\"}},\"required\":[\"handle\",\"source\"]},\"shape_cefd4a168c\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"Text\"},\"part\":{\"enum\":[\"section\",\"body\",\"intro\",\"heading\"],\"description\":\"Part\"},\"level\":{\"type\":[\"integer\",\"null\"],\"description\":\"Level\"},\"occurrence\":{\"type\":[\"integer\",\"null\"],\"description\":\"Occurrence\"},\"ancestors\":{\"type\":\"array\",\"items\":{\"anyOf\":[{\"$ref\":\"#/$defs/shape_171c5896fc\"},{\"$ref\":\"#/$defs/shape_f02b6fa84a\"}]},\"description\":\"Ancestors\"},\"kind\":{\"enum\":[\"heading\"],\"description\":\"Kind\"}},\"required\":[\"text\",\"part\",\"kind\"]},\"shape_f02b6fa84a\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"callout_type\":{\"type\":\"string\",\"description\":\"Callout type\"},\"title\":{\"type\":[\"string\",\"null\"],\"description\":\"Title\"},\"occurrence\":{\"type\":[\"integer\",\"null\"],\"description\":\"Occurrence\"},\"kind\":{\"enum\":[\"callout\"],\"description\":\"Kind\"}},\"required\":[\"callout_type\",\"kind\"]}}}",
+        "content_range": {
+          "end": 6506,
+          "start": 3446,
+          "total": 6506
+        }
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-aecbec89d14558af5f63f477cfd309c7/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  }
+]

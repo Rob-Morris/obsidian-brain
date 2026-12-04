@@ -1,0 +1,13 @@
+[
+  {
+    "command": "command.list",
+    "request": {
+      "owner": "application",
+      "page_size": 25,
+      "refresh": false
+    },
+    "returncode": 2,
+    "stderr": "command.py: invalid request — invalid result session; select its private file or run session start --result-session-file <new-private-path>\n",
+    "stdout": ""
+  }
+]

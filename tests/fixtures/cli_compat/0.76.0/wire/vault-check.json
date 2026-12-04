@@ -1,0 +1,996 @@
+[
+  {
+    "command": "vault.check",
+    "request": {
+      "actionable": true
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "vault.check",
+      "command_version": 3,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": null,
+        "first_item": 1,
+        "has_more": false,
+        "has_more_outside_selection": false,
+        "last_item": 4,
+        "page": 1,
+        "page_size": 25,
+        "remaining_pages": 0,
+        "result_id": "<result-id-1>",
+        "status": "complete",
+        "total_items": 4,
+        "total_pages": 1,
+        "unit": "fields",
+        "view_id": "9d81ce39c828a0dd19ca4212405f4bb1"
+      },
+      "result": {
+        "errors": 60,
+        "findings": {
+          "action": "result.read",
+          "consistency": "immutable-output",
+          "detail": "4e937e54a237e1c94cae0e260bbc4b1c",
+          "detail_reference": "4e937e54a237e1c94cae0e260bbc4b1c"
+        },
+        "info": 0,
+        "warnings": 1
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-4a003f705eadf50173c75801141134b4/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "result.read",
+    "request": {
+      "detail": "4e937e54a237e1c94cae0e260bbc4b1c",
+      "result_id": "<result-id-1>"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "vault.check",
+      "command_version": 3,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": "t1_HFh8soOleMZXs0VkMti5PFsyMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzoyIl1d",
+        "detail_id": "4e937e54a237e1c94cae0e260bbc4b1c",
+        "first_item": 1,
+        "has_more": true,
+        "has_more_outside_selection": false,
+        "last_item": 13,
+        "next_detail": "4e937e54a237e1c94cae0e260bbc4b1c:2",
+        "page": 1,
+        "page_size": 25,
+        "reason": "bounded_page",
+        "remaining_pages": 4,
+        "result_id": "<result-id-1>",
+        "status": "truncated",
+        "total_items": 61,
+        "total_pages": 5,
+        "unit": "fields",
+        "view_id": "detail:4e937e54a237e1c94cae0e260bbc4b1c"
+      },
+      "result": {
+        "fields": [
+          {
+            "index": 0,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-18.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 1,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-59.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 2,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-54.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 3,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-29.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 4,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-32.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 5,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-45.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 6,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-8.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 7,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-53.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 8,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-23.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 9,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-16.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 10,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-36.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 11,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-9.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 12,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-38.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          }
+        ],
+        "root_type": "list"
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-4a003f705eadf50173c75801141134b4/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "result.read",
+    "request": {
+      "continuation": "t1_HFh8soOleMZXs0VkMti5PFsyMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzoyIl1d",
+      "result_id": "<result-id-1>"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "vault.check",
+      "command_version": 3,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": "t1_R9K_JEWL5Zd3EAGoMIrBu1syMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzozIl1d",
+        "detail_id": "4e937e54a237e1c94cae0e260bbc4b1c:2",
+        "first_item": 14,
+        "has_more": true,
+        "has_more_outside_selection": false,
+        "last_item": 26,
+        "next_detail": "4e937e54a237e1c94cae0e260bbc4b1c:3",
+        "page": 2,
+        "page_size": 25,
+        "reason": "bounded_page",
+        "remaining_pages": 3,
+        "result_id": "<result-id-1>",
+        "status": "truncated",
+        "total_items": 61,
+        "total_pages": 5,
+        "unit": "fields",
+        "view_id": "detail:4e937e54a237e1c94cae0e260bbc4b1c:2"
+      },
+      "result": {
+        "fields": [
+          {
+            "index": 13,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-34.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 14,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-24.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 15,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-15.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 16,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-28.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 17,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-39.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 18,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-42.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 19,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-60.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 20,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-50.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 21,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-56.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 22,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-5.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 23,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-3.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 24,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-51.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 25,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-41.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          }
+        ],
+        "root_type": "list"
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-4a003f705eadf50173c75801141134b4/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "result.read",
+    "request": {
+      "continuation": "t1_R9K_JEWL5Zd3EAGoMIrBu1syMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzozIl1d",
+      "result_id": "<result-id-1>"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "vault.check",
+      "command_version": 3,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": "t1_QsXhNNsyO5O1SKolDoLJ8lsyMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzo0Il1d",
+        "detail_id": "4e937e54a237e1c94cae0e260bbc4b1c:3",
+        "first_item": 27,
+        "has_more": true,
+        "has_more_outside_selection": false,
+        "last_item": 39,
+        "next_detail": "4e937e54a237e1c94cae0e260bbc4b1c:4",
+        "page": 3,
+        "page_size": 25,
+        "reason": "bounded_page",
+        "remaining_pages": 2,
+        "result_id": "<result-id-1>",
+        "status": "truncated",
+        "total_items": 61,
+        "total_pages": 5,
+        "unit": "fields",
+        "view_id": "detail:4e937e54a237e1c94cae0e260bbc4b1c:3"
+      },
+      "result": {
+        "fields": [
+          {
+            "index": 26,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-43.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 27,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-44.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 28,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-1.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 29,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-37.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 30,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-12.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 31,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-14.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 32,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-13.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 33,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-46.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 34,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-47.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 35,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-27.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 36,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-58.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 37,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-40.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 38,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-35.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          }
+        ],
+        "root_type": "list"
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-4a003f705eadf50173c75801141134b4/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "result.read",
+    "request": {
+      "continuation": "t1_QsXhNNsyO5O1SKolDoLJ8lsyMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzo0Il1d",
+      "result_id": "<result-id-1>"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "vault.check",
+      "command_version": 3,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": "t1_HzNtwuJlMaD6wZqcQvRlsFsyMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzo1Il1d",
+        "detail_id": "4e937e54a237e1c94cae0e260bbc4b1c:4",
+        "first_item": 40,
+        "has_more": true,
+        "has_more_outside_selection": false,
+        "last_item": 52,
+        "next_detail": "4e937e54a237e1c94cae0e260bbc4b1c:5",
+        "page": 4,
+        "page_size": 25,
+        "reason": "bounded_page",
+        "remaining_pages": 1,
+        "result_id": "<result-id-1>",
+        "status": "truncated",
+        "total_items": 61,
+        "total_pages": 5,
+        "unit": "fields",
+        "view_id": "detail:4e937e54a237e1c94cae0e260bbc4b1c:4"
+      },
+      "result": {
+        "fields": [
+          {
+            "index": 39,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-19.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 40,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-49.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 41,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-21.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 42,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-17.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 43,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-6.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 44,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-20.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 45,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-31.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 46,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-7.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 47,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-4.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 48,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-48.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 49,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-57.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 50,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-25.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 51,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-10.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          }
+        ],
+        "root_type": "list"
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-4a003f705eadf50173c75801141134b4/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  },
+  {
+    "command": "result.read",
+    "request": {
+      "continuation": "t1_HzNtwuJlMaD6wZqcQvRlsFsyMjQsWzI1LCJmaWVsZHMiLCI0ZTkzN2U1NGEyMzdlMWM5NGNhZTBlMjYwYmJjNGIxYzo1Il1d",
+      "result_id": "<result-id-1>"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "command": "vault.check",
+      "command_version": 3,
+      "committed_effects": [],
+      "delivery": {
+        "availability": "available",
+        "continuation": null,
+        "detail_id": "4e937e54a237e1c94cae0e260bbc4b1c:5",
+        "first_item": 53,
+        "has_more": false,
+        "has_more_outside_selection": false,
+        "last_item": 61,
+        "page": 5,
+        "page_size": 25,
+        "remaining_pages": 0,
+        "result_id": "<result-id-1>",
+        "status": "complete",
+        "total_items": 61,
+        "total_pages": 5,
+        "unit": "fields",
+        "view_id": "detail:4e937e54a237e1c94cae0e260bbc4b1c:5"
+      },
+      "result": {
+        "fields": [
+          {
+            "index": 52,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-26.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 53,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-11.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 54,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-33.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 55,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-2.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 56,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-52.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 57,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-30.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 58,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-55.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 59,
+            "value": {
+              "check": "living_key_fields",
+              "code": null,
+              "file": "Ideas/cli-compat-finding-22.md",
+              "fix": "Run `migrate_to_0_31_0.py` (or backfill a canonical key by hand) and recompile the router",
+              "message": "Living artefact missing a valid key field",
+              "repair": null,
+              "severity": "error"
+            }
+          },
+          {
+            "index": 60,
+            "value": {
+              "check": "lexical_index",
+              "code": null,
+              "file": null,
+              "fix": null,
+              "message": "Lexical retrieval index cache is stale or unreadable (document-path-drift).",
+              "repair": {
+                "command_id": "retrieval.refresh-lexical",
+                "description": "Rebuild the lexical retrieval index cache.",
+                "scope": "lexical"
+              },
+              "severity": "warning"
+            }
+          }
+        ],
+        "root_type": "list"
+      },
+      "result_session_file": "<vault>/.brain/local/result-clients/client-4a003f705eadf50173c75801141134b4/session",
+      "schema": "brain.command-result/1",
+      "status": "ok",
+      "warnings": []
+    }
+  }
+]

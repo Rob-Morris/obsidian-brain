@@ -40,6 +40,8 @@ COPY container/tree_manifest.py /usr/local/lib/brain-lab/tree_manifest.py
 COPY container/changed_content.py /usr/local/lib/brain-lab/changed_content.py
 COPY container/historical_upgrade_acceptance.py /usr/local/lib/brain-lab/historical_upgrade_acceptance.py
 COPY container/killed_upgrade_acceptance.py /usr/local/lib/brain-lab/killed_upgrade_acceptance.py
+COPY container/cli_compat_fixture.py /usr/local/lib/brain-lab/cli_compat_fixture.py
+COPY container/cli_compat_record.py /usr/local/lib/brain-lab/cli_compat_record.py
 
 ENV HOME=/home/brain \
     XDG_CONFIG_HOME=/home/brain/.config \

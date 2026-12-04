@@ -1,0 +1,48 @@
+{
+  "options": {
+    "--dry-run": {
+      "required": false,
+      "takes_value": false
+    },
+    "--help": {
+      "required": false,
+      "takes_value": false
+    },
+    "--json": {
+      "required": false,
+      "takes_value": false
+    },
+    "--operation": {
+      "required": false,
+      "takes_value": true
+    },
+    "--operator-key": {
+      "required": false,
+      "takes_value": true
+    },
+    "--request-json": {
+      "required": false,
+      "takes_value": true
+    },
+    "--result-session-file": {
+      "required": false,
+      "takes_value": true
+    },
+    "--vault": {
+      "required": false,
+      "takes_value": true
+    },
+    "--workspace": {
+      "required": false,
+      "takes_value": true
+    },
+    "-h": {
+      "required": false,
+      "takes_value": false
+    }
+  },
+  "positionals": [
+    "noun",
+    "verb"
+  ]
+}

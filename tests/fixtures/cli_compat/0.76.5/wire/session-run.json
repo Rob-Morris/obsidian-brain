@@ -1,0 +1,102 @@
+{
+  "exchanges": [
+    {
+      "command": "command.list",
+      "request": {
+        "owner": "application",
+        "page_size": 1
+      },
+      "returncode": 0,
+      "stderr": "",
+      "stdout": {
+        "command": "command.list",
+        "command_version": 5,
+        "committed_effects": [],
+        "delivery": {
+          "availability": "available",
+          "continuation": null,
+          "first_item": 1,
+          "has_more": false,
+          "has_more_outside_selection": false,
+          "last_item": 1,
+          "page": 1,
+          "page_size": 25,
+          "remaining_pages": 0,
+          "result_id": "<result-id-1>",
+          "status": "complete",
+          "total_items": 1,
+          "total_pages": 1,
+          "unit": "records",
+          "view_id": "d32a16df10168ac106af9e9ad6e3f02e"
+        },
+        "result": {
+          "availability_freshness": "fresh",
+          "catalogue_fingerprint": "sha256:530b52c45f0a0211a0dc9adbd4666c36c881addcef08a9d984b9064ff503dce4",
+          "catalogue_schema": "brain.command-catalogue/1",
+          "entries": [
+            {
+              "access": "authorised",
+              "authority": "reader",
+              "availability": "available",
+              "cli_argv": [
+                "access",
+                "prepare"
+              ],
+              "command_id": "access.prepare",
+              "command_version": 1,
+              "effect_class": "selected_brain_mutation",
+              "initial_class": "control",
+              "mcp_tool": "access_prepare",
+              "permission_management": null,
+              "projections": [
+                "mcp",
+                "cli",
+                "script",
+                "python"
+              ],
+              "static_disclosure": false,
+              "summary": "Prepare or inspect exact operation consent without entering the target operation."
+            }
+          ],
+          "interface_epoch": 3,
+          "next_cursor": {
+            "command_id": "access.prepare",
+            "snapshot_token": "direct:03ad510e-e953-484e-be77-07d8ac09b7bb"
+          },
+          "snapshot_token": "direct:03ad510e-e953-484e-be77-07d8ac09b7bb"
+        },
+        "result_session_file": "<vault>/.brain/local/result-clients/client-71dbd1c1f108cd8357b299fa48039a46/session",
+        "schema": "brain.command-result/1",
+        "status": "ok",
+        "warnings": []
+      }
+    }
+  ],
+  "owner_initialisation": {
+    "argv": [
+      "<vault>/.brain-core/scripts/command.py",
+      "--initialise-job-owner",
+      "--vault",
+      "<vault>",
+      "--result-session-file",
+      "<home>/cli-compat-job-session",
+      "--workspace",
+      "<workspace>"
+    ],
+    "process_context": {
+      "value": {
+        "context_id": "<owner-context-id>",
+        "initialise_owner": true,
+        "kind": "cli-job",
+        "schema": "brain.process-context/1"
+      },
+      "variable": "BRAIN_PROCESS_CONTEXT"
+    },
+    "returncode": 0,
+    "stderr": "",
+    "stdout": {
+      "context_id": "<owner-context-id>",
+      "schema": "brain.owner-initialised/1"
+    }
+  }
+}

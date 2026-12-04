@@ -1,0 +1,6008 @@
+{
+  "access.prepare": {
+    "additionalProperties": false,
+    "properties": {
+      "preparation": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "arguments": {
+                "additionalProperties": {},
+                "description": "Arguments",
+                "type": "object"
+              },
+              "command_id": {
+                "description": "Command id",
+                "type": "string"
+              },
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "operation"
+                ]
+              }
+            },
+            "required": [
+              "command_id",
+              "arguments",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cursor": {
+                "additionalProperties": false,
+                "description": "Cursor",
+                "properties": {
+                  "offset": {
+                    "description": "Offset",
+                    "type": "integer"
+                  },
+                  "revision": {
+                    "description": "Revision",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "offset"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "inspect"
+                ]
+              },
+              "max_characters": {
+                "description": "Max characters",
+                "type": "integer"
+              },
+              "operation_id": {
+                "description": "Operation id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation_id",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Prepare a target command with its ordinary arguments, or inspect a context-owned preparation. This does not grant authorisation or enter the target."
+      }
+    },
+    "required": [
+      "preparation"
+    ],
+    "type": "object"
+  },
+  "access.reduce": {
+    "additionalProperties": false,
+    "properties": {
+      "reduction": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "grant_ids": {
+                "description": "Grant ids",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "grants"
+                ]
+              }
+            },
+            "required": [
+              "grant_ids",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "operations"
+                ]
+              },
+              "operation_ids": {
+                "description": "Operation ids",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "operation_ids",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "commands": {
+                "description": "Commands",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "commands"
+                ]
+              }
+            },
+            "required": [
+              "commands",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "all-grants"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Revoke grants, discard prepared operations, or narrow initial commands. Never restores authorisation."
+      }
+    },
+    "required": [
+      "reduction"
+    ],
+    "type": "object"
+  },
+  "access.request": {
+    "additionalProperties": false,
+    "properties": {
+      "consent": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "digest": {
+                "description": "Digest",
+                "type": "string"
+              },
+              "operation_id": {
+                "description": "Operation id",
+                "type": "string"
+              },
+              "review": {
+                "description": "Review",
+                "type": "string"
+              },
+              "scope": {
+                "description": "Scope",
+                "enum": [
+                  "operation"
+                ]
+              }
+            },
+            "required": [
+              "operation_id",
+              "digest",
+              "review",
+              "scope"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "command_id": {
+                "description": "Command id",
+                "type": "string"
+              },
+              "review": {
+                "description": "Review",
+                "type": "string"
+              },
+              "scope": {
+                "description": "Scope",
+                "enum": [
+                  "command"
+                ]
+              }
+            },
+            "required": [
+              "command_id",
+              "review",
+              "scope"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Echo the exact canonical review from access.prepare or access.status. Command consent covers that command throughout this Brain until this context ends or is revoked."
+      }
+    },
+    "required": [
+      "consent"
+    ],
+    "type": "object"
+  },
+  "access.status": {
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Repeat the same view and command filter with the returned continuation.",
+        "properties": {
+          "after": {
+            "description": "After",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision",
+            "type": "integer"
+          },
+          "scope": {
+            "description": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "after",
+          "scope"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "page_size": {
+        "default": 16,
+        "description": "Maximum rows, 1–64; the byte budget can return fewer.",
+        "type": "integer"
+      },
+      "target_command_id": {
+        "default": null,
+        "description": "Optional exact command; returns canonical command_review for explicit blanket consent.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "view": {
+        "default": "grants",
+        "description": "List grants, prepared operations, or initial command authorisation.",
+        "enum": [
+          "grants",
+          "operations",
+          "initial"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "artefact.archive": {
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "recursive": {
+        "default": false,
+        "description": "Recursive",
+        "type": "boolean"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "type": "object"
+  },
+  "artefact.convert": {
+    "additionalProperties": false,
+    "properties": {
+      "parent": {
+        "default": null,
+        "description": "Parent",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "recursive": {
+        "default": false,
+        "description": "Recursive",
+        "type": "boolean"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "target_type": {
+        "description": "Target type",
+        "type": "string"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path",
+      "target_type"
+    ],
+    "type": "object"
+  },
+  "artefact.create": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "Content",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "inline"
+                ]
+              }
+            },
+            "required": [
+              "content",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "description": "Handle",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "stage"
+                ]
+              }
+            },
+            "required": [
+              "handle",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Content"
+      },
+      "fix_links": {
+        "default": false,
+        "description": "Fix links",
+        "type": "boolean"
+      },
+      "frontmatter": {
+        "additionalProperties": {
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array"
+          ]
+        },
+        "default": {},
+        "description": "Frontmatter",
+        "propertyNames": {
+          "pattern": "\\S"
+        },
+        "type": "object"
+      },
+      "key": {
+        "default": null,
+        "description": "Key",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "parent": {
+        "description": "Explicit structural parent; null suppresses defaults. Omission uses destination defaults. Without an explicit workspace_context, a non-null parent selects its own workspace.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "title": {
+        "description": "Title",
+        "type": "string"
+      },
+      "type": {
+        "description": "Type",
+        "type": "string"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Destination workspace/{key} or global. Omission uses an explicit parent's membership, otherwise validated startup context. Destination policy supplies defaults; never a filesystem path."
+      }
+    },
+    "required": [
+      "type",
+      "title"
+    ],
+    "type": "object"
+  },
+  "artefact.delete": {
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "recursive": {
+        "default": false,
+        "description": "Recursive",
+        "type": "boolean"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "type": "object"
+  },
+  "artefact.list": {
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "default": null,
+        "description": "Cursor",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "location": {
+        "default": "active",
+        "description": "Location",
+        "enum": [
+          "active",
+          "archived",
+          "all"
+        ]
+      },
+      "modified_since": {
+        "default": null,
+        "description": "Modified since",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "modified_until": {
+        "default": null,
+        "description": "Modified until",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "page_size": {
+        "default": 25,
+        "description": "Page size",
+        "type": "integer"
+      },
+      "parent": {
+        "default": null,
+        "description": "Parent",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "since": {
+        "default": null,
+        "description": "Since",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sort": {
+        "default": "date_desc",
+        "description": "Sort",
+        "enum": [
+          "date_desc",
+          "date_asc",
+          "modified_desc",
+          "modified_asc",
+          "title"
+        ]
+      },
+      "tag": {
+        "default": null,
+        "description": "Tag",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "type_filter": {
+        "default": null,
+        "description": "Type filter",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "until": {
+        "default": null,
+        "description": "Until",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "workspace": {
+        "default": null,
+        "description": "Optional canonical workspace/{key} discovery filter; does not grant authority or require an existing active target. Omit for vault-wide discovery.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "workspace_match": {
+        "default": "relevant",
+        "description": "Match primary membership or relevant membership (primary plus canonical workspace tags).",
+        "enum": [
+          "relevant",
+          "primary"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "artefact.migrate-naming": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "artefact.outline": {
+    "additionalProperties": false,
+    "properties": {
+      "reference": {
+        "description": "Reference",
+        "type": "string"
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "type": "object"
+  },
+  "artefact.read": {
+    "additionalProperties": false,
+    "properties": {
+      "location": {
+        "default": "active",
+        "description": "Location",
+        "enum": [
+          "active",
+          "archived"
+        ]
+      },
+      "reference": {
+        "description": "Reference",
+        "type": "string"
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "type": "object"
+  },
+  "artefact.rename": {
+    "additionalProperties": false,
+    "properties": {
+      "dest": {
+        "description": "Dest",
+        "type": "string"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "source": {
+        "description": "Source",
+        "type": "string"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "source",
+      "dest"
+    ],
+    "type": "object"
+  },
+  "artefact.repair": {
+    "additionalProperties": false,
+    "properties": {
+      "scope": {
+        "description": "Scope",
+        "enum": [
+          "frontmatter",
+          "ownership",
+          "empty_folders"
+        ]
+      }
+    },
+    "required": [
+      "scope"
+    ],
+    "type": "object"
+  },
+  "artefact.reparent": {
+    "additionalProperties": false,
+    "properties": {
+      "parent": {
+        "description": "Parent",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path",
+      "parent"
+    ],
+    "type": "object"
+  },
+  "artefact.reparent-children": {
+    "additionalProperties": false,
+    "properties": {
+      "mode": {
+        "description": "Mode",
+        "enum": [
+          "source-parent",
+          "top-level",
+          "parent"
+        ]
+      },
+      "parent": {
+        "default": null,
+        "description": "Parent",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "source": {
+        "description": "Source",
+        "type": "string"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "source",
+      "mode"
+    ],
+    "type": "object"
+  },
+  "artefact.search": {
+    "additionalProperties": false,
+    "properties": {
+      "mode": {
+        "default": "auto",
+        "description": "Mode",
+        "enum": [
+          "auto",
+          "lexical",
+          "semantic",
+          "hybrid"
+        ]
+      },
+      "query": {
+        "description": "Query",
+        "type": "string"
+      },
+      "status": {
+        "default": null,
+        "description": "Status",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "tag": {
+        "default": null,
+        "description": "Tag",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "top_k": {
+        "default": 10,
+        "description": "Top k",
+        "type": "integer"
+      },
+      "type_filter": {
+        "default": null,
+        "description": "Type filter",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "workspace": {
+        "default": null,
+        "description": "Optional canonical workspace/{key} discovery filter; does not grant authority or require an existing active target. Omit for vault-wide discovery.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "workspace_match": {
+        "default": "relevant",
+        "description": "Match primary membership or relevant membership (primary plus canonical workspace tags).",
+        "enum": [
+          "relevant",
+          "primary"
+        ]
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "type": "object"
+  },
+  "artefact.set-key": {
+    "additionalProperties": false,
+    "properties": {
+      "key": {
+        "description": "Key",
+        "type": "string"
+      },
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path",
+      "key"
+    ],
+    "type": "object"
+  },
+  "artefact.set-naming-field": {
+    "additionalProperties": false,
+    "properties": {
+      "field": {
+        "description": "Field",
+        "type": "string"
+      },
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "value": {
+        "description": "Value",
+        "type": "string"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path",
+      "field",
+      "value"
+    ],
+    "type": "object"
+  },
+  "artefact.set-status": {
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "status": {
+        "description": "Status",
+        "type": "string"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path",
+      "status"
+    ],
+    "type": "object"
+  },
+  "artefact.set-workspace": {
+    "additionalProperties": false,
+    "properties": {
+      "clear_parent": {
+        "default": false,
+        "description": "Clear parent",
+        "type": "boolean"
+      },
+      "parent": {
+        "default": null,
+        "description": "Parent",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "recursive": {
+        "default": false,
+        "description": "Recursive",
+        "type": "boolean"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "type": "object"
+  },
+  "artefact.unarchive": {
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "description": "Path",
+        "type": "string"
+      },
+      "recursive": {
+        "default": false,
+        "description": "Recursive",
+        "type": "boolean"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "type": "object"
+  },
+  "attachment.upload": {
+    "additionalProperties": false,
+    "properties": {
+      "content_base64": {
+        "description": "Content base64",
+        "type": "string"
+      },
+      "destination_key": {
+        "description": "Destination key",
+        "type": "string"
+      },
+      "name": {
+        "description": "Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "destination_key",
+      "name",
+      "content_base64"
+    ],
+    "type": "object"
+  },
+  "command.describe": {
+    "additionalProperties": false,
+    "properties": {
+      "target_command_id": {
+        "description": "Target command id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "target_command_id"
+    ],
+    "type": "object"
+  },
+  "command.list": {
+    "additionalProperties": false,
+    "properties": {
+      "authority": {
+        "default": null,
+        "description": "Authority",
+        "enum": [
+          "reader",
+          "contributor",
+          "maintainer",
+          "operator",
+          "administrator",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "availability": {
+        "default": null,
+        "description": "Availability",
+        "enum": [
+          "available",
+          "unavailable",
+          "unknown",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "cursor": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Cursor",
+        "properties": {
+          "command_id": {
+            "description": "Command id",
+            "type": "string"
+          },
+          "snapshot_token": {
+            "description": "Snapshot token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_token",
+          "command_id"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "dependency_tier": {
+        "default": null,
+        "description": "Dependency tier",
+        "enum": [
+          "bootstrap",
+          "portable",
+          "managed",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "domain": {
+        "default": null,
+        "description": "Domain",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "effect_class": {
+        "default": null,
+        "description": "Effect class",
+        "enum": [
+          "none",
+          "derived_cache_write",
+          "selected_brain_mutation",
+          "selected_brain_and_caller_local_mutation",
+          "caller_local_mutation",
+          "machine_mutation",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "locality": {
+        "default": null,
+        "description": "Locality",
+        "enum": [
+          "selected_brain_local",
+          "selected_brain_and_caller_local",
+          "caller_local",
+          "machine_local",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "owner": {
+        "default": null,
+        "description": "Owner",
+        "enum": [
+          "application",
+          "launcher",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "page_size": {
+        "default": 25,
+        "description": "Page size",
+        "type": "integer"
+      },
+      "projection": {
+        "default": null,
+        "description": "Projection",
+        "enum": [
+          "mcp",
+          "cli",
+          "script",
+          "python",
+          "launcher",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "query": {
+        "default": null,
+        "description": "Case-insensitive substring of command ID, summary, supported MCP name or CLI spelling (with or without brain).",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "refresh": {
+        "default": false,
+        "description": "Refresh",
+        "type": "boolean"
+      },
+      "retry_class": {
+        "default": null,
+        "description": "Retry class",
+        "enum": [
+          "safe",
+          "receipt_required",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "view": {
+        "default": "brief",
+        "description": "View",
+        "enum": [
+          "brief",
+          "detailed"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "content.classify": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "description": "Content",
+        "type": "string"
+      },
+      "mode": {
+        "default": "auto",
+        "description": "Mode",
+        "enum": [
+          "auto",
+          "embedding",
+          "bm25_only",
+          "context_assembly"
+        ]
+      }
+    },
+    "required": [
+      "content"
+    ],
+    "type": "object"
+  },
+  "content.ingest": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "Content",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "inline"
+                ]
+              }
+            },
+            "required": [
+              "content",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "description": "Handle",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "stage"
+                ]
+              }
+            },
+            "required": [
+              "handle",
+              "source"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Content"
+      },
+      "mode": {
+        "default": "auto",
+        "description": "Mode",
+        "enum": [
+          "auto",
+          "embedding",
+          "bm25_only",
+          "context_assembly"
+        ]
+      },
+      "title": {
+        "default": null,
+        "description": "Title",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "type_key": {
+        "default": null,
+        "description": "Type key",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "content"
+    ],
+    "type": "object"
+  },
+  "content.resolve": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "description": "Content",
+        "type": "string"
+      },
+      "title": {
+        "description": "Title",
+        "type": "string"
+      },
+      "type_key": {
+        "description": "Type key",
+        "type": "string"
+      }
+    },
+    "required": [
+      "content",
+      "type_key",
+      "title"
+    ],
+    "type": "object"
+  },
+  "document.replace-text": {
+    "additionalProperties": false,
+    "properties": {
+      "document": {
+        "additionalProperties": false,
+        "description": "Existing editable Brain document.",
+        "properties": {
+          "reference": {
+            "description": "Artefact key/path, named memory, skill, style or template, or exact root README.md for file.",
+            "type": "string"
+          },
+          "resource": {
+            "description": "Kind of editable Brain document.",
+            "enum": [
+              "artefact",
+              "file",
+              "memory",
+              "skill",
+              "style",
+              "template"
+            ]
+          }
+        },
+        "required": [
+          "resource",
+          "reference"
+        ],
+        "type": "object"
+      },
+      "expected_revision": {
+        "description": "Revision returned by the most recent document read.",
+        "type": "string"
+      },
+      "fix_links": {
+        "default": false,
+        "description": "Resolve safe wikilink substitutions for an artefact document.",
+        "type": "boolean"
+      },
+      "match": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "description": "Mode",
+                "enum": [
+                  "unique",
+                  "all"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "description": "Mode",
+                "enum": [
+                  "occurrence"
+                ]
+              },
+              "occurrence": {
+                "description": "Occurrence",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "occurrence",
+              "mode"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Require a unique match, one occurrence, or all matches."
+      },
+      "new_text": {
+        "description": "Replacement body text, which may be empty.",
+        "type": "string"
+      },
+      "old_text": {
+        "description": "Exact non-empty body text to replace.",
+        "type": "string"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "document",
+      "expected_revision",
+      "old_text",
+      "new_text",
+      "match"
+    ],
+    "type": "object"
+  },
+  "document.structured-edit": {
+    "$defs": {
+      "shape_171c5896fc": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "heading"
+            ]
+          },
+          "level": {
+            "description": "Level",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "occurrence": {
+            "description": "Occurrence",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "shape_218bf203b9": {
+        "additionalProperties": false,
+        "properties": {
+          "ancestors": {
+            "description": "Ancestors",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/shape_171c5896fc"
+                },
+                {
+                  "$ref": "#/$defs/shape_f02b6fa84a"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "callout_type": {
+            "description": "Callout type",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "callout"
+            ]
+          },
+          "occurrence": {
+            "description": "Occurrence",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "Part",
+            "enum": [
+              "section",
+              "body",
+              "header"
+            ]
+          },
+          "title": {
+            "description": "Title",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "callout_type",
+          "part",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "shape_2582c0ac2f": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "document"
+            ]
+          },
+          "part": {
+            "description": "Part",
+            "enum": [
+              "intro"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "part"
+        ],
+        "type": "object"
+      },
+      "shape_31593fb399": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Content",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source",
+            "enum": [
+              "inline"
+            ]
+          }
+        },
+        "required": [
+          "content",
+          "source"
+        ],
+        "type": "object"
+      },
+      "shape_3ae2c1f28f": {
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "description": "Handle",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source",
+            "enum": [
+              "stage"
+            ]
+          }
+        },
+        "required": [
+          "handle",
+          "source"
+        ],
+        "type": "object"
+      },
+      "shape_cefd4a168c": {
+        "additionalProperties": false,
+        "properties": {
+          "ancestors": {
+            "description": "Ancestors",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/shape_171c5896fc"
+                },
+                {
+                  "$ref": "#/$defs/shape_f02b6fa84a"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "heading"
+            ]
+          },
+          "level": {
+            "description": "Level",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "occurrence": {
+            "description": "Occurrence",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "part": {
+            "description": "Part",
+            "enum": [
+              "section",
+              "body",
+              "intro",
+              "heading"
+            ]
+          },
+          "text": {
+            "description": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "part",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "shape_f02b6fa84a": {
+        "additionalProperties": false,
+        "properties": {
+          "callout_type": {
+            "description": "Callout type",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "callout"
+            ]
+          },
+          "occurrence": {
+            "description": "Occurrence",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Title",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "callout_type",
+          "kind"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "change": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/shape_31593fb399"
+                  },
+                  {
+                    "$ref": "#/$defs/shape_3ae2c1f28f"
+                  }
+                ],
+                "description": "Content"
+              },
+              "operation": {
+                "description": "Operation",
+                "enum": [
+                  "replace"
+                ]
+              },
+              "selection": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/shape_2582c0ac2f"
+                  },
+                  {
+                    "$ref": "#/$defs/shape_cefd4a168c"
+                  },
+                  {
+                    "$ref": "#/$defs/shape_218bf203b9"
+                  }
+                ],
+                "description": "Selection"
+              }
+            },
+            "required": [
+              "selection",
+              "content",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/shape_31593fb399"
+                  },
+                  {
+                    "$ref": "#/$defs/shape_3ae2c1f28f"
+                  }
+                ],
+                "description": "Content"
+              },
+              "operation": {
+                "description": "Operation",
+                "enum": [
+                  "insert"
+                ]
+              },
+              "position": {
+                "description": "Position",
+                "enum": [
+                  "start",
+                  "end"
+                ]
+              },
+              "selection": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/shape_2582c0ac2f"
+                  },
+                  {
+                    "$ref": "#/$defs/shape_cefd4a168c"
+                  },
+                  {
+                    "$ref": "#/$defs/shape_218bf203b9"
+                  }
+                ],
+                "description": "Selection"
+              }
+            },
+            "required": [
+              "selection",
+              "position",
+              "content",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "operation": {
+                "description": "Operation",
+                "enum": [
+                  "delete"
+                ]
+              },
+              "selection": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ancestors": {
+                        "description": "Ancestors",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/shape_171c5896fc"
+                            },
+                            {
+                              "$ref": "#/$defs/shape_f02b6fa84a"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
+                      "kind": {
+                        "description": "Kind",
+                        "enum": [
+                          "heading"
+                        ]
+                      },
+                      "level": {
+                        "description": "Level",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "occurrence": {
+                        "description": "Occurrence",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "text": {
+                        "description": "Text",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ancestors": {
+                        "description": "Ancestors",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/shape_171c5896fc"
+                            },
+                            {
+                              "$ref": "#/$defs/shape_f02b6fa84a"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
+                      "callout_type": {
+                        "description": "Callout type",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "Kind",
+                        "enum": [
+                          "callout"
+                        ]
+                      },
+                      "occurrence": {
+                        "description": "Occurrence",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "title": {
+                        "description": "Title",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "callout_type",
+                      "kind"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "description": "Selection"
+              }
+            },
+            "required": [
+              "selection",
+              "operation"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Replace, insert into, or delete a selected Markdown structure."
+      },
+      "document": {
+        "additionalProperties": false,
+        "description": "Existing editable Brain document.",
+        "properties": {
+          "reference": {
+            "description": "Artefact key/path, named memory, skill, style or template, or exact root README.md for file.",
+            "type": "string"
+          },
+          "resource": {
+            "description": "Kind of editable Brain document.",
+            "enum": [
+              "artefact",
+              "file",
+              "memory",
+              "skill",
+              "style",
+              "template"
+            ]
+          }
+        },
+        "required": [
+          "resource",
+          "reference"
+        ],
+        "type": "object"
+      },
+      "expected_revision": {
+        "description": "Revision returned by the most recent document read.",
+        "type": "string"
+      },
+      "fix_links": {
+        "default": false,
+        "description": "Resolve safe wikilink substitutions for an artefact document.",
+        "type": "boolean"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "document",
+      "expected_revision",
+      "change"
+    ],
+    "type": "object"
+  },
+  "document.update-frontmatter": {
+    "additionalProperties": false,
+    "properties": {
+      "document": {
+        "additionalProperties": false,
+        "description": "Existing editable Brain document.",
+        "properties": {
+          "reference": {
+            "description": "Artefact key/path, named memory, skill, style or template, or exact root README.md for file.",
+            "type": "string"
+          },
+          "resource": {
+            "description": "Kind of editable Brain document.",
+            "enum": [
+              "artefact",
+              "file",
+              "memory",
+              "skill",
+              "style",
+              "template"
+            ]
+          }
+        },
+        "required": [
+          "resource",
+          "reference"
+        ],
+        "type": "object"
+      },
+      "expected_revision": {
+        "description": "Revision returned by the most recent document read.",
+        "type": "string"
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "updates": {
+        "additionalProperties": {
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array"
+          ]
+        },
+        "description": "Non-empty field patch; null removes a field and omission preserves it.",
+        "minProperties": 1,
+        "propertyNames": {
+          "pattern": "\\S"
+        },
+        "type": "object"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "document",
+      "expected_revision",
+      "updates"
+    ],
+    "type": "object"
+  },
+  "document.write-body": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "Content",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "inline"
+                ]
+              }
+            },
+            "required": [
+              "content",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "description": "Handle",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "stage"
+                ]
+              }
+            },
+            "required": [
+              "handle",
+              "source"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Inline content or a staged-content handle."
+      },
+      "document": {
+        "additionalProperties": false,
+        "description": "Existing editable Brain document.",
+        "properties": {
+          "reference": {
+            "description": "Artefact key/path, named memory, skill, style or template, or exact root README.md for file.",
+            "type": "string"
+          },
+          "resource": {
+            "description": "Kind of editable Brain document.",
+            "enum": [
+              "artefact",
+              "file",
+              "memory",
+              "skill",
+              "style",
+              "template"
+            ]
+          }
+        },
+        "required": [
+          "resource",
+          "reference"
+        ],
+        "type": "object"
+      },
+      "expected_revision": {
+        "description": "Revision returned by the most recent document read.",
+        "type": "string"
+      },
+      "fix_links": {
+        "default": false,
+        "description": "Resolve safe wikilink substitutions for an artefact document.",
+        "type": "boolean"
+      },
+      "operation": {
+        "description": "Replace, append or prepend the complete Markdown body.",
+        "enum": [
+          "replace",
+          "append",
+          "prepend"
+        ]
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "document",
+      "expected_revision",
+      "operation",
+      "content"
+    ],
+    "type": "object"
+  },
+  "history.cleanup": {
+    "additionalProperties": false,
+    "properties": {
+      "identities": {
+        "description": "One to 100 event identities to remove after dependency preview; retained tombstones prevent implicit correction revival.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "identities"
+    ],
+    "type": "object"
+  },
+  "history.configure": {
+    "additionalProperties": false,
+    "properties": {
+      "expected_revision": {
+        "description": "Effective policy revision returned by history.policy, including built-in defaults.",
+        "type": "string"
+      },
+      "selected": {
+        "description": "Selected automatic types: native-transition, relationship-change, definition-change, correction; empty disables automatic capture.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "selected",
+      "expected_revision"
+    ],
+    "type": "object"
+  },
+  "history.correct": {
+    "additionalProperties": false,
+    "properties": {
+      "expected_head_revision": {
+        "description": "Observed revision of the current effective correction head; competing corrections conflict.",
+        "type": "string"
+      },
+      "identity": {
+        "description": "Original event or correction identity whose effective chain is being corrected.",
+        "type": "string"
+      },
+      "reason": {
+        "description": "Explicit caller explanation for the correction.",
+        "type": "string"
+      },
+      "replacement": {
+        "description": "Corrected interpretation retained in a linked event; the original payload is preserved.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "identity",
+      "expected_head_revision",
+      "reason",
+      "replacement"
+    ],
+    "type": "object"
+  },
+  "history.policy": {
+    "additionalProperties": false,
+    "properties": {
+      "work_budget": {
+        "default": 5000,
+        "description": "Maximum event records counted for usage; exhaustion reports incomplete counts.",
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "history.query": {
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Continuation tied to this projection generation and unchanged selectors.",
+        "properties": {
+          "generation": {
+            "description": "Generation",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Offset",
+            "type": "integer"
+          },
+          "selectors": {
+            "description": "Selectors",
+            "type": "string"
+          },
+          "traversal": {
+            "description": "Traversal",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "generation",
+          "offset",
+          "selectors"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "date_from": {
+        "default": null,
+        "description": "Inclusive lower recorded-time ISO 8601 bound.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "date_to": {
+        "default": null,
+        "description": "Inclusive upper recorded-time ISO 8601 bound.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "limit": {
+        "default": 50,
+        "description": "Maximum output events, from 1 to 100.",
+        "type": "integer"
+      },
+      "predicate": {
+        "default": null,
+        "description": "Optional registered event-type identity filter.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "subject": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Optional typed event subject filter.",
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "artefact",
+              "relationship",
+              "occurrence",
+              "predicate",
+              "event",
+              "literal"
+            ]
+          },
+          "reference": {
+            "description": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "work_budget": {
+        "default": 1000,
+        "description": "Maximum inspected events and correction work, from 1 to 5000.",
+        "type": "integer"
+      },
+      "workspace": {
+        "default": null,
+        "description": "Optional explicit workspace/key or global filter.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "history.read": {
+    "additionalProperties": false,
+    "properties": {
+      "identity": {
+        "description": "Event identity to inspect, including original superseded records.",
+        "type": "string"
+      },
+      "work_budget": {
+        "default": 100,
+        "description": "Maximum correction-chain traversal work, from 1 to 5000.",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "identity"
+    ],
+    "type": "object"
+  },
+  "history.repair": {
+    "additionalProperties": false,
+    "properties": {
+      "abandon": {
+        "default": false,
+        "description": "Explicitly abandon only if captured native and semantic before-state revisions prove no state effects committed; never replay state.",
+        "type": "boolean"
+      },
+      "operation": {
+        "description": "Exact interrupted operation ID returned with committed effects; repair validates captured state before writing missing events.",
+        "type": "string"
+      },
+      "reason": {
+        "default": null,
+        "description": "Required retained explanation when abandoning an operation.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "operation"
+    ],
+    "type": "object"
+  },
+  "history.write": {
+    "additionalProperties": false,
+    "properties": {
+      "asserted_at": {
+        "default": null,
+        "description": "Optional caller-asserted event time, distinct from recorded time.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "attribution": {
+        "default": null,
+        "description": "Optional claimed attribution; never authenticated by this command.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "event_type": {
+        "description": "Registered vault-local event type; the event pins its current contract.",
+        "type": "string"
+      },
+      "payload": {
+        "default": [],
+        "description": "Fields validated against the registered required/optional contract.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "Name",
+              "type": "string"
+            },
+            "value": {
+              "additionalProperties": false,
+              "description": "Value",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "object"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "subject": {
+        "additionalProperties": false,
+        "description": "Typed subject of the caller-authored event.",
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "artefact",
+              "relationship",
+              "occurrence",
+              "predicate",
+              "event",
+              "literal"
+            ]
+          },
+          "reference": {
+            "description": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "event_type",
+      "subject"
+    ],
+    "type": "object"
+  },
+  "invocation.read": {
+    "additionalProperties": false,
+    "properties": {
+      "invocation_id": {
+        "description": "Invocation id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "invocation_id"
+    ],
+    "type": "object"
+  },
+  "links.check": {
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "default": null,
+        "description": "Path",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "links.fix": {
+    "additionalProperties": false,
+    "properties": {
+      "links": {
+        "default": [],
+        "description": "Links",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "path": {
+        "default": null,
+        "description": "Path",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "maintenance.claim": {
+    "additionalProperties": false,
+    "properties": {
+      "claimant": {
+        "description": "Claimant",
+        "type": "string"
+      },
+      "key": {
+        "description": "Key",
+        "type": "string"
+      }
+    },
+    "required": [
+      "key",
+      "claimant"
+    ],
+    "type": "object"
+  },
+  "maintenance.dismiss": {
+    "additionalProperties": false,
+    "properties": {
+      "actor": {
+        "description": "Actor",
+        "type": "string"
+      },
+      "expected_fingerprint": {
+        "description": "Expected fingerprint",
+        "type": "string"
+      },
+      "key": {
+        "description": "Key",
+        "type": "string"
+      },
+      "reason": {
+        "description": "Reason",
+        "type": "string"
+      }
+    },
+    "required": [
+      "key",
+      "expected_fingerprint",
+      "reason",
+      "actor"
+    ],
+    "type": "object"
+  },
+  "maintenance.list": {
+    "additionalProperties": false,
+    "properties": {
+      "all": {
+        "default": false,
+        "description": "All",
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "maintenance.release": {
+    "additionalProperties": false,
+    "properties": {
+      "actor": {
+        "description": "Actor",
+        "type": "string"
+      },
+      "key": {
+        "description": "Key",
+        "type": "string"
+      }
+    },
+    "required": [
+      "key",
+      "actor"
+    ],
+    "type": "object"
+  },
+  "maintenance.run": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "plugin.create": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "Content",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "inline"
+                ]
+              }
+            },
+            "required": [
+              "content",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "description": "Handle",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "stage"
+                ]
+              }
+            },
+            "required": [
+              "handle",
+              "source"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Content"
+      },
+      "name": {
+        "description": "Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "content"
+    ],
+    "type": "object"
+  },
+  "plugin.replace": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "Content",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "inline"
+                ]
+              }
+            },
+            "required": [
+              "content",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "description": "Handle",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "stage"
+                ]
+              }
+            },
+            "required": [
+              "handle",
+              "source"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Content"
+      },
+      "expected_sha256": {
+        "description": "Expected sha256",
+        "type": "string"
+      },
+      "name": {
+        "description": "Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "content",
+      "expected_sha256"
+    ],
+    "type": "object"
+  },
+  "relationship.batch": {
+    "$defs": {
+      "shape_fdfe8c7daa": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "artefact",
+              "relationship",
+              "occurrence",
+              "predicate",
+              "event",
+              "literal"
+            ]
+          },
+          "reference": {
+            "description": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "description": "One to 100 explicit assertion changes; all inputs validate before the first write and projection reconciles once.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "description": "Action",
+              "enum": [
+                "create",
+                "replace",
+                "remove"
+              ]
+            },
+            "dispositions": {
+              "description": "Dispositions",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "expected_revision": {
+                    "description": "Expected revision",
+                    "type": "string"
+                  },
+                  "explanation": {
+                    "$ref": "#/$defs/shape_fdfe8c7daa",
+                    "description": "Explanation"
+                  },
+                  "identity": {
+                    "description": "Identity",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "identity",
+                  "expected_revision"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expected_slot_revision": {
+              "description": "Expected slot revision",
+              "type": "string"
+            },
+            "identity": {
+              "description": "Identity",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "object": {
+              "$ref": "#/$defs/shape_fdfe8c7daa",
+              "description": "Object"
+            },
+            "predicate": {
+              "description": "Predicate",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scope": {
+              "description": "Scope",
+              "type": "string"
+            },
+            "subject": {
+              "$ref": "#/$defs/shape_fdfe8c7daa",
+              "description": "Subject"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "items"
+    ],
+    "type": "object"
+  },
+  "relationship.check": {
+    "$defs": {
+      "shape_eb4033430d": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "artefact",
+              "relationship",
+              "occurrence",
+              "predicate",
+              "event",
+              "literal"
+            ]
+          },
+          "reference": {
+            "description": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "assessment": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Opt-in scoped assessment contract; omitted means no assessment obligation or positive verdict.",
+        "properties": {
+          "accepted_value": {
+            "description": "Accepted value",
+            "type": "string"
+          },
+          "attribution_predicate": {
+            "description": "Attribution predicate",
+            "type": "string"
+          },
+          "claim_predicate": {
+            "description": "Claim predicate",
+            "type": "string"
+          },
+          "criterion": {
+            "$ref": "#/$defs/shape_eb4033430d",
+            "description": "Criterion"
+          },
+          "criterion_predicate": {
+            "description": "Criterion predicate",
+            "type": "string"
+          },
+          "criterion_revision_predicate": {
+            "description": "Criterion revision predicate",
+            "type": "string"
+          },
+          "definition_revisions_predicate": {
+            "description": "Definition revisions predicate",
+            "type": "string"
+          },
+          "evidence_predicate": {
+            "description": "Evidence predicate",
+            "type": "string"
+          },
+          "evidence_revision_predicate": {
+            "description": "Evidence revision predicate",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Scope",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/$defs/shape_eb4033430d",
+            "description": "Subject"
+          },
+          "subject_revision_predicate": {
+            "description": "Subject revision predicate",
+            "type": "string"
+          },
+          "verdict_predicate": {
+            "description": "Verdict predicate",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "criterion",
+          "scope"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "cursor": {
+        "default": null,
+        "description": "Opaque source-scan continuation from a preceding check page. Each page reports its observed integrity; paged checks cannot certify whole-policy standing.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "identities": {
+        "default": [],
+        "description": "Optional exact kind:id record scope, up to 100, for targeted integrity checks; this does not certify unselected records or policy standing.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "transcript": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Opt-in confirmed persisted-transcript reciprocity scope; no type/status inference.",
+        "properties": {
+          "scope": {
+            "description": "Scope",
+            "type": "string"
+          },
+          "source_predicate": {
+            "description": "Source predicate",
+            "type": "string"
+          },
+          "sources": {
+            "description": "Sources",
+            "items": {
+              "$ref": "#/$defs/shape_eb4033430d"
+            },
+            "type": "array"
+          },
+          "transcripts": {
+            "description": "Transcripts",
+            "items": {
+              "$ref": "#/$defs/shape_eb4033430d"
+            },
+            "type": "array"
+          },
+          "transcripts_predicate": {
+            "description": "Transcripts predicate",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sources",
+          "transcripts",
+          "scope"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "work_budget": {
+        "default": 5000,
+        "description": "Maximum records in the explicit source integrity scan, from 1 to 5000.",
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "relationship.define": {
+    "additionalProperties": false,
+    "properties": {
+      "cardinality": {
+        "default": "many",
+        "description": "Many independent assertions or one active assertion per subject/predicate/scope slot.",
+        "enum": [
+          "many",
+          "one"
+        ]
+      },
+      "definition_kind": {
+        "description": "Separate predicate or event-type catalogue.",
+        "enum": [
+          "predicate",
+          "event-type"
+        ]
+      },
+      "description": {
+        "default": "",
+        "description": "Documentation-only clarification, excluded from semantic contract revision.",
+        "type": "string"
+      },
+      "expected_revision": {
+        "default": null,
+        "description": "Exact stored definition revision, or null to require a new definition.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "identity": {
+        "description": "Stable vault-local identity; meaning changes require a new identity.",
+        "type": "string"
+      },
+      "kinds": {
+        "default": [],
+        "description": "Optional allowed object node kinds for a predicate.",
+        "items": {
+          "enum": [
+            "artefact",
+            "relationship",
+            "occurrence",
+            "predicate",
+            "event",
+            "literal"
+          ]
+        },
+        "type": "array"
+      },
+      "meaning": {
+        "description": "Clear semantic meaning; immutable after registration.",
+        "type": "string"
+      },
+      "name": {
+        "description": "Human-readable definition name.",
+        "type": "string"
+      },
+      "payload_fields": {
+        "default": [],
+        "description": "Required/optional scalar fields for an event type.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "description": "Kind",
+              "type": "string"
+            },
+            "name": {
+              "description": "Name",
+              "type": "string"
+            },
+            "required": {
+              "description": "Required",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "values": {
+        "default": [],
+        "description": "Optional typed literal enumeration; booleans and numbers are distinct.",
+        "items": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "definition_kind",
+      "identity",
+      "name",
+      "meaning"
+    ],
+    "type": "object"
+  },
+  "relationship.definitions": {
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Continuation bound to catalogue projection generation and selectors.",
+        "properties": {
+          "generation": {
+            "description": "Generation",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Offset",
+            "type": "integer"
+          },
+          "selectors": {
+            "description": "Selectors",
+            "type": "string"
+          },
+          "traversal": {
+            "description": "Traversal",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "generation",
+          "offset",
+          "selectors"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "definition_kind": {
+        "default": "predicate",
+        "description": "Predicate or event-type catalogue to inspect before registering new vocabulary.",
+        "enum": [
+          "predicate",
+          "event-type"
+        ]
+      },
+      "limit": {
+        "default": 50,
+        "description": "Maximum definitions returned per page, from 1 to 100.",
+        "type": "integer"
+      },
+      "work_budget": {
+        "default": 1000,
+        "description": "Maximum definitions inspected, from 1 to 5000; exhaustion is explicit.",
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "relationship.expose": {
+    "additionalProperties": false,
+    "properties": {
+      "dispositions": {
+        "default": [],
+        "description": "Explicit dependency withdrawal for previously exposed facts changed outside supported commands.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "subject": {
+        "additionalProperties": false,
+        "description": "Native artefact whose parent, membership, relevance and status facts become referenceable occurrences.",
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "artefact",
+              "relationship",
+              "occurrence",
+              "predicate",
+              "event",
+              "literal"
+            ]
+          },
+          "reference": {
+            "description": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "subject"
+    ],
+    "type": "object"
+  },
+  "relationship.query": {
+    "$defs": {
+      "shape_fdfe8c7daa": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "artefact",
+              "relationship",
+              "occurrence",
+              "predicate",
+              "event",
+              "literal"
+            ]
+          },
+          "reference": {
+            "description": "Reference",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "additionalProperties": false,
+        "default": null,
+        "description": "Continuation tied to projection generation and unchanged selectors.",
+        "properties": {
+          "generation": {
+            "description": "Generation",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Offset",
+            "type": "integer"
+          },
+          "selectors": {
+            "description": "Selectors",
+            "type": "string"
+          },
+          "traversal": {
+            "description": "Traversal",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "generation",
+          "offset",
+          "selectors"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "depth": {
+        "default": 1,
+        "description": "Maximum dependency traversal depth, from 1 to 10.",
+        "type": "integer"
+      },
+      "include_native": {
+        "default": true,
+        "description": "Include native owner-backed facts. An artefact subject evaluates current native facts without writes; unmaterialised facts have no occurrence ID. Broad queries include materialised occurrences only and report unevaluated native scope. False excludes native facts.",
+        "type": "boolean"
+      },
+      "limit": {
+        "default": 50,
+        "description": "Maximum output records, from 1 to 100.",
+        "type": "integer"
+      },
+      "object": {
+        "$ref": "#/$defs/shape_fdfe8c7daa",
+        "default": null,
+        "description": "Optional typed object filter."
+      },
+      "predicate": {
+        "default": null,
+        "description": "Optional registered predicate identity filter.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "scope": {
+        "default": null,
+        "description": "Optional explicit assertion slot scope filter.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "subject": {
+        "$ref": "#/$defs/shape_fdfe8c7daa",
+        "default": null,
+        "description": "Optional typed subject filter."
+      },
+      "work_budget": {
+        "default": 1000,
+        "description": "Maximum visited records across traversal, from 1 to 5000; independent of output limit.",
+        "type": "integer"
+      },
+      "workspace": {
+        "default": null,
+        "description": "Explicit workspace/key or global scope; omission includes visible workspaces.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "relationship.read": {
+    "additionalProperties": false,
+    "properties": {
+      "identity": {
+        "description": "Stable record identity, independent of storage path or endpoint triple.",
+        "type": "string"
+      },
+      "record_kind": {
+        "default": "assertion",
+        "description": "Assertion, structural occurrence or definition catalogue to inspect.",
+        "enum": [
+          "assertion",
+          "occurrence",
+          "predicate",
+          "event-type"
+        ]
+      }
+    },
+    "required": [
+      "identity"
+    ],
+    "type": "object"
+  },
+  "relationship.refresh": {
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "default": null,
+        "description": "Opaque continuation returned by the preceding refresh page; omission restarts the rebuild. Semantic authoring and native document/lifecycle plans refuse until the rebuild finishes; maintenance remains available.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "work_budget": {
+        "default": 5000,
+        "description": "Maximum source records read per rebuild page, from 1 to 5000. Explicit filesystem filename enumeration is additional rebuild work.",
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "relationship.undefine": {
+    "additionalProperties": false,
+    "properties": {
+      "definition_kind": {
+        "description": "Predicate or custom event-type catalogue.",
+        "enum": [
+          "predicate",
+          "event-type"
+        ]
+      },
+      "dispositions": {
+        "default": [],
+        "description": "Exact revision-bound dependency closure to withdraw before removing this definition.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "expected_revision": {
+        "description": "Observed exact definition document revision.",
+        "type": "string"
+      },
+      "identity": {
+        "description": "Registered local identity whose references must be explicitly dispositioned.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "definition_kind",
+      "identity",
+      "expected_revision"
+    ],
+    "type": "object"
+  },
+  "resource.create": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "Content",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "inline"
+                ]
+              }
+            },
+            "required": [
+              "content",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "handle": {
+                "description": "Handle",
+                "type": "string"
+              },
+              "source": {
+                "description": "Source",
+                "enum": [
+                  "stage"
+                ]
+              }
+            },
+            "required": [
+              "handle",
+              "source"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Inline content or a Brain-owned staged content handle."
+      },
+      "target": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "frontmatter": {
+                "additionalProperties": {
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array"
+                  ]
+                },
+                "description": "Frontmatter",
+                "propertyNames": {
+                  "pattern": "\\S"
+                },
+                "type": "object"
+              },
+              "name": {
+                "description": "Name",
+                "type": "string"
+              },
+              "resource": {
+                "description": "Resource",
+                "enum": [
+                  "memory",
+                  "skill",
+                  "style"
+                ]
+              }
+            },
+            "required": [
+              "resource",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "Name",
+                "type": "string"
+              },
+              "resource": {
+                "description": "Resource",
+                "enum": [
+                  "template"
+                ]
+              }
+            },
+            "required": [
+              "resource",
+              "name"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Named memory, skill, style or template to create; templates do not accept frontmatter."
+      }
+    },
+    "required": [
+      "target",
+      "content"
+    ],
+    "type": "object"
+  },
+  "resource.list": {
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "default": null,
+        "description": "Optional non-empty name filter; null lists the complete collection.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "resource": {
+        "description": "Named resource collection: memory, plugin, skill, style, template, trigger or type.",
+        "enum": [
+          "memory",
+          "plugin",
+          "skill",
+          "style",
+          "template",
+          "trigger",
+          "type"
+        ]
+      }
+    },
+    "required": [
+      "resource"
+    ],
+    "type": "object"
+  },
+  "resource.read": {
+    "additionalProperties": false,
+    "properties": {
+      "reference": {
+        "description": "Exact resource name, type key or trigger condition.",
+        "type": "string"
+      },
+      "resource": {
+        "description": "Named resource collection: memory, plugin, skill, style, template, trigger or type.",
+        "enum": [
+          "memory",
+          "plugin",
+          "skill",
+          "style",
+          "template",
+          "trigger",
+          "type"
+        ]
+      }
+    },
+    "required": [
+      "resource",
+      "reference"
+    ],
+    "type": "object"
+  },
+  "resource.search": {
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "description": "Non-empty text query matched against resource content.",
+        "type": "string"
+      },
+      "resource": {
+        "description": "Named resource collection to search: memory, plugin, skill, style or trigger.",
+        "enum": [
+          "memory",
+          "plugin",
+          "skill",
+          "style",
+          "trigger"
+        ]
+      },
+      "top_k": {
+        "default": 10,
+        "description": "Maximum number of results from 1 to 100.",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "resource",
+      "query"
+    ],
+    "type": "object"
+  },
+  "result.clear": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "result.read": {
+    "additionalProperties": false,
+    "properties": {
+      "anchor": {
+        "default": null,
+        "description": "Zero-based text character or record/field position for anchored navigation or mode/size changes.",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "continuation": {
+        "default": null,
+        "description": "Opaque token from delivery; pass unchanged to preserve the view and selected extent.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "detail": {
+        "default": null,
+        "description": "Bounded detail reference returned by a page; never a filesystem path.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "max_pages": {
+        "default": null,
+        "description": "Selection extent; all removes the query default of ten pages.",
+        "enum": [
+          "all",
+          null
+        ],
+        "type": [
+          "integer",
+          "string",
+          "null"
+        ]
+      },
+      "page": {
+        "default": null,
+        "description": "Page number; omit follows continuation. 0 starts at the beginning; +1/-1 relative. One page per call.",
+        "type": [
+          "integer",
+          "string",
+          "null"
+        ]
+      },
+      "page_size": {
+        "default": null,
+        "description": "Page size (default/max): UTF-8 text bytes 4000/4000, lines 100/500, records 25/100, fields 25/100. Response byte caps always apply.",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "page_unit": {
+        "default": null,
+        "description": "Text defaults to bytes; lines is explicit. Queries use records and structured roots use fields.",
+        "enum": [
+          "bytes",
+          "lines",
+          "records",
+          "fields",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "result_id": {
+        "description": "Retained invocation ID; requires the owning result session.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "result_id"
+    ],
+    "type": "object"
+  },
+  "result.search": {
+    "additionalProperties": false,
+    "properties": {
+      "limit": {
+        "default": 10,
+        "description": "Maximum matches (1–25); byte limits also apply.",
+        "type": "integer"
+      },
+      "literal": {
+        "description": "Literal; one hit per matching line/fragment/record.",
+        "type": "string"
+      },
+      "result_id": {
+        "description": "Owned retained invocation.",
+        "type": "string"
+      },
+      "scan_pages": {
+        "default": 10,
+        "description": "Forward pages (1–50); overlap adds at most 256 reads.",
+        "type": "integer"
+      },
+      "start_offset": {
+        "default": 0,
+        "description": "Unit offset in start_page (0-based); use next_offset.",
+        "type": "integer"
+      },
+      "start_page": {
+        "default": 1,
+        "description": "Source page to scan (1-based).",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "result_id",
+      "literal"
+    ],
+    "type": "object"
+  },
+  "retrieval.construct-benchmark": {
+    "additionalProperties": false,
+    "properties": {
+      "audit_path": {
+        "default": null,
+        "description": "Audit path",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fixture_path": {
+        "description": "Fixture path",
+        "type": "string"
+      },
+      "hybrid_seed_path": {
+        "default": null,
+        "description": "Hybrid seed path",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "semantic_seed_path": {
+        "default": null,
+        "description": "Semantic seed path",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "semantic_strategy": {
+        "default": "local",
+        "description": "Semantic strategy",
+        "enum": [
+          "local",
+          "assisted-zero-overlap"
+        ]
+      },
+      "target_cluster": {
+        "default": 4,
+        "description": "Target cluster",
+        "type": "integer"
+      },
+      "target_filter": {
+        "default": 4,
+        "description": "Target filter",
+        "type": "integer"
+      },
+      "target_hybrid": {
+        "default": 8,
+        "description": "Target hybrid",
+        "type": "integer"
+      },
+      "target_lexical": {
+        "default": 8,
+        "description": "Target lexical",
+        "type": "integer"
+      },
+      "target_semantic": {
+        "default": 8,
+        "description": "Target semantic",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "fixture_path"
+    ],
+    "type": "object"
+  },
+  "retrieval.enable": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "retrieval.evaluate": {
+    "additionalProperties": false,
+    "properties": {
+      "benchmark_path": {
+        "description": "Benchmark path",
+        "type": "string"
+      },
+      "modes": {
+        "default": [],
+        "description": "Modes",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "benchmark_path"
+    ],
+    "type": "object"
+  },
+  "retrieval.rebuild-semantic": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "retrieval.refresh-lexical": {
+    "additionalProperties": false,
+    "properties": {
+      "force": {
+        "default": false,
+        "description": "Force",
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "retrieval.repair-semantic": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "runtime.read-environment": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "runtime.refresh-router": {
+    "additionalProperties": false,
+    "properties": {
+      "force": {
+        "default": false,
+        "description": "Force",
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "runtime.remove-temporaries": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "runtime.status": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "runtime.warmup": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "session.start": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "shaping.render": {
+    "additionalProperties": false,
+    "properties": {
+      "output": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "presentation"
+                ]
+              },
+              "preview": {
+                "description": "Preview",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "keep_heading_with_next": {
+                "description": "Keep heading with next",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "kind": {
+                "description": "Kind",
+                "enum": [
+                  "printable"
+                ]
+              },
+              "pdf_engine": {
+                "description": "Pdf engine",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Strict presentation or printable output options."
+      },
+      "render": {
+        "default": true,
+        "description": "Whether to render the generated document to PDF.",
+        "type": "boolean"
+      },
+      "slug": {
+        "description": "Output slug for the generated presentation or printable.",
+        "type": "string"
+      },
+      "source": {
+        "description": "Vault-relative source artefact path.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "source",
+      "slug",
+      "output"
+    ],
+    "type": "object"
+  },
+  "shaping.start": {
+    "additionalProperties": false,
+    "properties": {
+      "mode": {
+        "description": "Mode",
+        "enum": [
+          "brainstorm",
+          "refine",
+          "discover"
+        ]
+      },
+      "relationship_dispositions": {
+        "default": [],
+        "description": "Explicit revision-bound withdrawal of semantic dependants affected by this native transition; native owners retain authority.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_revision": {
+              "description": "Expected revision",
+              "type": "string"
+            },
+            "explanation": {
+              "additionalProperties": false,
+              "description": "Explanation",
+              "properties": {
+                "kind": {
+                  "description": "Kind",
+                  "enum": [
+                    "artefact",
+                    "relationship",
+                    "occurrence",
+                    "predicate",
+                    "event",
+                    "literal"
+                  ]
+                },
+                "reference": {
+                  "description": "Reference",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "Value",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "Identity",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "expected_revision"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "target": {
+        "description": "Target",
+        "type": "string"
+      },
+      "workspace_context": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "const": "global",
+            "type": "string"
+          },
+          {
+            "pattern": "^workspace/(?=.{1,64}$)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        ],
+        "default": null,
+        "description": "Canonical workspace/{key} or global; omission uses validated startup context. Never a filesystem path."
+      }
+    },
+    "required": [
+      "target",
+      "mode"
+    ],
+    "type": "object"
+  },
+  "skill.add-git": {
+    "additionalProperties": false,
+    "properties": {
+      "configured_ref": {
+        "default": "HEAD",
+        "description": "Configured ref",
+        "type": "string"
+      },
+      "repository": {
+        "description": "Repository",
+        "type": "string"
+      },
+      "skill_path": {
+        "description": "Skill path",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repository",
+      "skill_path"
+    ],
+    "type": "object"
+  },
+  "skill.detach": {
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "description": "Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "type": "object"
+  },
+  "skill.list": {
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "default": null,
+        "description": "Name",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "skill.status": {
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "default": null,
+        "description": "Name",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "skill.update": {
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "description": "Name",
+        "type": "string"
+      },
+      "replace_conflict": {
+        "default": false,
+        "description": "Replace conflict",
+        "type": "boolean"
+      },
+      "to_commit": {
+        "default": null,
+        "description": "To commit",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "type": "object"
+  },
+  "stage.create": {
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "description": "Content",
+        "type": "string"
+      }
+    },
+    "required": [
+      "content"
+    ],
+    "type": "object"
+  },
+  "stage.discard": {
+    "additionalProperties": false,
+    "properties": {
+      "handle": {
+        "description": "Handle",
+        "type": "string"
+      }
+    },
+    "required": [
+      "handle"
+    ],
+    "type": "object"
+  },
+  "trigger.create": {
+    "additionalProperties": false,
+    "properties": {
+      "condition": {
+        "description": "Condition",
+        "type": "string"
+      },
+      "target": {
+        "description": "Target",
+        "type": "string"
+      }
+    },
+    "required": [
+      "condition",
+      "target"
+    ],
+    "type": "object"
+  },
+  "trigger.delete": {
+    "additionalProperties": false,
+    "properties": {
+      "condition": {
+        "description": "Condition",
+        "type": "string"
+      },
+      "target": {
+        "default": null,
+        "description": "Target",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "condition"
+    ],
+    "type": "object"
+  },
+  "trigger.replace": {
+    "additionalProperties": false,
+    "properties": {
+      "condition": {
+        "description": "Condition",
+        "type": "string"
+      },
+      "new_condition": {
+        "default": null,
+        "description": "New condition",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "new_target": {
+        "default": null,
+        "description": "New target",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "target": {
+        "description": "Target",
+        "type": "string"
+      }
+    },
+    "required": [
+      "condition",
+      "target"
+    ],
+    "type": "object"
+  },
+  "type.create": {
+    "$defs": {
+      "shape_31593fb399": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Content",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source",
+            "enum": [
+              "inline"
+            ]
+          }
+        },
+        "required": [
+          "content",
+          "source"
+        ],
+        "type": "object"
+      },
+      "shape_3ae2c1f28f": {
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "description": "Handle",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source",
+            "enum": [
+              "stage"
+            ]
+          }
+        },
+        "required": [
+          "handle",
+          "source"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "classification": {
+        "description": "Classification",
+        "enum": [
+          "living",
+          "temporal"
+        ]
+      },
+      "definition": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/shape_31593fb399"
+          },
+          {
+            "$ref": "#/$defs/shape_3ae2c1f28f"
+          }
+        ],
+        "description": "Definition"
+      },
+      "name": {
+        "description": "Name",
+        "type": "string"
+      },
+      "template": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/shape_31593fb399"
+          },
+          {
+            "$ref": "#/$defs/shape_3ae2c1f28f"
+          }
+        ],
+        "description": "Template"
+      }
+    },
+    "required": [
+      "name",
+      "classification",
+      "definition",
+      "template"
+    ],
+    "type": "object"
+  },
+  "type.replace": {
+    "$defs": {
+      "shape_31593fb399": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Content",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source",
+            "enum": [
+              "inline"
+            ]
+          }
+        },
+        "required": [
+          "content",
+          "source"
+        ],
+        "type": "object"
+      },
+      "shape_3ae2c1f28f": {
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "description": "Handle",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source",
+            "enum": [
+              "stage"
+            ]
+          }
+        },
+        "required": [
+          "handle",
+          "source"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "classification": {
+        "description": "Classification",
+        "enum": [
+          "living",
+          "temporal"
+        ]
+      },
+      "definition": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/shape_31593fb399"
+          },
+          {
+            "$ref": "#/$defs/shape_3ae2c1f28f"
+          }
+        ],
+        "description": "Definition"
+      },
+      "expected_sha256": {
+        "description": "Expected sha256",
+        "type": "string"
+      },
+      "expected_template_sha256": {
+        "description": "Expected template sha256",
+        "type": "string"
+      },
+      "name": {
+        "description": "Name",
+        "type": "string"
+      },
+      "template": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/shape_31593fb399"
+          },
+          {
+            "$ref": "#/$defs/shape_3ae2c1f28f"
+          }
+        ],
+        "description": "Template"
+      }
+    },
+    "required": [
+      "name",
+      "classification",
+      "definition",
+      "template",
+      "expected_sha256",
+      "expected_template_sha256"
+    ],
+    "type": "object"
+  },
+  "type.status": {
+    "additionalProperties": false,
+    "properties": {
+      "type_keys": {
+        "default": [],
+        "description": "Library keys (living/notes) or mapped frontmatter types (living/note). Omit to list all; results use canonical library keys.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "type.sync": {
+    "additionalProperties": false,
+    "properties": {
+      "force": {
+        "default": false,
+        "description": "Force",
+        "type": "boolean"
+      },
+      "type_key": {
+        "description": "Library key (living/notes) or mapped frontmatter type (living/note); discover both with type.status.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type_key"
+    ],
+    "type": "object"
+  },
+  "vault.check": {
+    "additionalProperties": false,
+    "properties": {
+      "actionable": {
+        "default": false,
+        "description": "Actionable",
+        "type": "boolean"
+      },
+      "check": {
+        "default": null,
+        "description": "Check",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "path": {
+        "default": null,
+        "description": "Path",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "severity": {
+        "default": null,
+        "description": "Severity",
+        "enum": [
+          "error",
+          "warning",
+          "info",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "vault.read-config": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "vault.read-file": {
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "description": "Path",
+        "type": "string"
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "type": "object"
+  },
+  "vault.read-router": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "vault.repair-text": {
+    "additionalProperties": false,
+    "properties": {
+      "paths": {
+        "default": null,
+        "description": "Paths",
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "workspace.configure-bootstrap": {
+    "additionalProperties": false,
+    "properties": {
+      "remove": {
+        "default": false,
+        "description": "Remove",
+        "type": "boolean"
+      },
+      "surface": {
+        "default": "all",
+        "description": "Surface",
+        "enum": [
+          "all",
+          "agents",
+          "claude",
+          "grok"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "workspace.create": {
+    "additionalProperties": false,
+    "properties": {
+      "key": {
+        "description": "Key",
+        "type": "string"
+      },
+      "title": {
+        "default": null,
+        "description": "Title",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "key"
+    ],
+    "type": "object"
+  },
+  "workspace.list": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+  },
+  "workspace.read": {
+    "additionalProperties": false,
+    "properties": {
+      "reference": {
+        "description": "Reference",
+        "type": "string"
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "type": "object"
+  },
+  "workspace.rebind": {
+    "additionalProperties": false,
+    "properties": {
+      "brain_id": {
+        "description": "Registered identity of the selected target Brain.",
+        "type": "string"
+      },
+      "slug": {
+        "description": "Existing active canonical workspace key in the target Brain.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "brain_id",
+      "slug"
+    ],
+    "type": "object"
+  },
+  "workspace.register": {
+    "additionalProperties": false,
+    "properties": {
+      "brain_id": {
+        "default": null,
+        "description": "Registered local Brain identity; must identify the selected Brain.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "slug": {
+        "default": null,
+        "description": "Canonical workspace key; required for first registration, optional for a validated repeat.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "workspace.repair-registry": {
+    "additionalProperties": false,
+    "properties": {
+      "allow_row_loss": {
+        "default": false,
+        "description": "Allow row loss",
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "workspace.unregister": {
+    "additionalProperties": false,
+    "properties": {
+      "key": {
+        "default": null,
+        "description": "Key",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "workspace.update-metadata": {
+    "additionalProperties": false,
+    "properties": {
+      "clear_links": {
+        "default": false,
+        "description": "Clear links",
+        "type": "boolean"
+      },
+      "clear_parent": {
+        "default": false,
+        "description": "Clear parent",
+        "type": "boolean"
+      },
+      "clear_tags": {
+        "default": false,
+        "description": "Clear tags",
+        "type": "boolean"
+      },
+      "links": {
+        "default": [],
+        "description": "Links",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "Name",
+              "type": "string"
+            },
+            "value": {
+              "description": "Value",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "parent": {
+        "default": null,
+        "description": "Parent",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "tags": {
+        "default": [],
+        "description": "Tags",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "workspace.update-policy": {
+    "additionalProperties": false,
+    "properties": {
+      "clear_parent": {
+        "default": false,
+        "description": "Clear parent",
+        "type": "boolean"
+      },
+      "default_parent": {
+        "default": null,
+        "description": "Default parent",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "default_tags": {
+        "default": null,
+        "description": "Default tags",
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "workspace": {
+        "description": "Workspace",
+        "type": "string"
+      }
+    },
+    "required": [
+      "workspace"
+    ],
+    "type": "object"
+  }
+}

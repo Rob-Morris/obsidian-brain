@@ -15,7 +15,9 @@ affected owners/consumers, applicable earlier evidence, the selected serial
 commands and outcomes, and omitted coverage. Use full serial `make test` for
 broad or uncertain impact; retain relevant slow integration tests. Explain any
 checks invalidated by later edits. Do not present selected or interrupted
-coverage as a full-suite pass. This also applies to WIP.
+coverage as a full-suite pass. This also applies to WIP. A failing
+`tests/application/test_cli_compat_fixtures.py` needs a shim in `cli/_compat/`
+or a deliberate floor raise, never a fixture edit.
 
 Candidate preparation and hosted certification retain their full gates.
 `make test-fast` and parallel runs are iteration feedback, not substitutes for

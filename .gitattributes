@@ -5,3 +5,4 @@ dependencies/requirements-dev.txt text eol=lf
 dependencies/requirements-dev-semantic.txt text eol=lf
 src/brain-core/brain_mcp/requirements.txt text eol=lf
 src/brain-core/brain_mcp/requirements-semantic.txt text eol=lf
+tests/fixtures/cli_compat/** -text

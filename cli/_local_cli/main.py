@@ -944,14 +944,12 @@ def _application_description_metadata(selected, envelope, common):
 
 
 def _retained_source(frame, command_id):
-    """Accept released nested navigation and current direct source envelopes."""
+    """Return the source envelope a result read delivers; a ``result.read`` frame is the read's own failure."""
+    if frame.get("command") == command_id:
+        return frame
     if frame.get("command") == "result.read":
-        source = _ok_payload(frame, "result.read").get("envelope")
-    else:
-        source = frame
-    if not isinstance(source, dict) or source.get("command") != command_id:
-        raise CliError("selected Brain retained result has the wrong source")
-    return source
+        _ok_payload(frame, "result.read")
+    raise CliError("selected Brain retained result has the wrong source")
 
 
 def _application_detail(selected, envelope, detail, common):
@@ -975,8 +973,6 @@ def _application_detail(selected, envelope, detail, common):
         payload = _ok_payload(source, envelope["command"])
         if isinstance(payload.get("content"), str):
             chunks.append(payload["content"])
-        elif isinstance(payload.get("fragments"), list):
-            chunks.extend(item["text"] + item["line_ending"] for item in payload["fragments"])
         elif isinstance(payload, dict) and isinstance(payload.get("fields"), list):
             root_type = payload.get("root_type")
             fields.extend(payload["fields"])
