@@ -25,22 +25,12 @@ from _search.filters import SearchFilters
 from _search.lexical import tokenise
 import _search.lexical_query as lexical_query
 from _search.paths import INDEX_VERSION
+from _ingestion_policy import require_ingestion_enabled
 
 import create as create_mod
 import edit as edit_mod
 import _semantic.model as _semantic_model
 import _semantic.runtime as _semantic
-
-
-# Ingestion is unfinished. Re-enabling it requires a Core source change.
-INGESTION_ENABLED = False
-INGESTION_DISABLED_MESSAGE = "Automated ingestion is disabled. Use explicit artefact creation or editing."
-
-
-def require_ingestion_enabled():
-    """Refuse ingestion when this Core build has it disabled."""
-    if not INGESTION_ENABLED:
-        raise ValueError(INGESTION_DISABLED_MESSAGE)
 
 
 def infer_title(content):

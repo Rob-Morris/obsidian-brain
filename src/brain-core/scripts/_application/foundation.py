@@ -72,15 +72,15 @@ class _FoundationOwners:
         if type(request) is not CommandListRequest:
             raise TypeError("command.list owner received the wrong request type")
         catalogue = self._require_catalogue()
+        projected_entries = tuple(entry for entry in catalogue.entries if entry.eligible_projections)
         access = {item.command_id: item for item in context.access.command_access_many(
-            tuple(entry.command_id for entry in catalogue.entries))}
-        snapshot = self._snapshot(context, request, access)
+            tuple(entry.command_id for entry in projected_entries))}
+        snapshot = self._snapshot(context, request, projected_entries, access)
         if isinstance(snapshot, Error):
             return snapshot
-        catalogue = self._require_catalogue()
         entries = tuple(
             entry
-            for entry in catalogue.entries
+            for entry in projected_entries
             if self._matches_list_filter(entry, request, context, snapshot, access)
         )
         start = 0
@@ -152,8 +152,7 @@ class _FoundationOwners:
             (
                 candidate
                 for candidate in self._require_catalogue().entries
-                if candidate.command_id == request.target_command_id
-
+                if candidate.command_id == request.target_command_id and candidate.eligible_projections
             ),
             None,
         )
@@ -242,7 +241,7 @@ class _FoundationOwners:
             return False
         return True
 
-    def _snapshot(self, context: InvocationContext, request: CommandListRequest, access):
+    def _snapshot(self, context: InvocationContext, request: CommandListRequest, entries, access):
         if request.refresh:
             if context.capability_snapshots is None:
                 details = CapabilityUnavailableDetails(
@@ -266,7 +265,7 @@ class _FoundationOwners:
                 sorted(
                     {
                         provider_id
-                        for entry in self._require_catalogue().entries
+                        for entry in entries
                         if not _static_disclosure(access[entry.command_id])
                         for provider_id in (*entry.required_providers, *entry.optional_providers)
                     }

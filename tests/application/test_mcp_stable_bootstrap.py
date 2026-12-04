@@ -9,8 +9,10 @@ import shutil
 import sys
 import tomllib
 
+import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.shared.exceptions import MCPError
 
 CLI = Path(__file__).resolve().parents[2] / "cli"
 if str(CLI) not in sys.path:
@@ -46,6 +48,9 @@ def test_persisted_user_command_uses_isolated_installed_bootstrap(tmp_path, comm
                     await session.initialize()
                     tools = await session.list_tools()
                     assert any(tool.name == "runtime_read-environment" for tool in tools.tools)
+                    assert all(tool.name != "content_ingest" for tool in tools.tools)
+                    with pytest.raises(MCPError, match="unknown tool 'content_ingest'"):
+                        await session.call_tool("content_ingest", {"content": {"source": "inline", "content": "test"}})
                     result = await session.call_tool("runtime_read-environment", {})
                     assert not result.is_error, result.content
                     assert result.structured_content["status"] == "ok"
@@ -53,6 +58,24 @@ def test_persisted_user_command_uses_isolated_installed_bootstrap(tmp_path, comm
                     assert facts["vault_root"] == str(root)
 
     asyncio.run(round_trip())
+
+    cli_env = {key: value for key, value in env.items()
+               if key not in {"BRAIN_CLI_BUNDLE", "PYTHONPATH", "PYTHONHOME"}}
+    cli_env["PATH"] = str(Path(sys.executable).resolve().parent) + os.pathsep + os.environ.get("PATH", "")
+    result = subprocess.run(
+        [str(installed.cli_binary), "command", "list", "--query", "content.ingest",
+         "--vault", str(root), "--json"],
+        cwd=root, env=cli_env, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["entries"] == []
+    stale_call = subprocess.run(
+        [str(installed.cli_binary), "content", "ingest", "--vault", str(root),
+         "--request-json", '{"content":{"source":"inline","content":"test"}}', "--json"],
+        cwd=root, env=cli_env, capture_output=True, text=True, timeout=30,
+    )
+    assert stale_call.returncode != 0
+    assert "not installed" in stale_call.stderr + stale_call.stdout
 
 
 def test_missing_bootstrap_python_is_actionable_and_protocol_silent(tmp_path):

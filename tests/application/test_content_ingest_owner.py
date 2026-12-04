@@ -6,20 +6,24 @@ import pytest
 
 import process
 import _application.content.ingest as content_ingest
+import _ingestion_policy
 from _application._mutation_support import InlineContent, StagedContent
 from _application.access.prepare import AccessPrepareRequest, PrepareCommand
 from _application.content.classify import ContentClassifyMode
+from _application.content._preparation import prepare_ingestion
 from _application.content.ingest import (
     ContentIngestAction,
     ContentIngestRequest,
 )
 from _application.registry import current_application_catalogue, current_request_resolver
+from _application.requests import CommandDescribeRequest, CommandListRequest
 from _application.results import ErrorCode
 from _application.types import (
     Authority,
     DependencyTier,
     EffectClass,
     RetryClass,
+    Projection,
 )
 from _staging import read_staged_body, stage_body
 from command_application import application_for
@@ -47,15 +51,16 @@ def test_content_ingest_is_disabled_before_reading_or_mutating(command_vault_clo
         "type_key": "ideas",
         "title": "Command Fixture Candidate",
     })))
-    result = app.invoke(ContentIngestRequest(
+    request = ContentIngestRequest(
         StagedContent(handle), type_key="ideas", title="Command Fixture Candidate",
-    ))
+    )
+    result = app.invoke(request)
 
     assert prepared.status == "error"
-    assert prepared.error.message == process.INGESTION_DISABLED_MESSAGE
+    assert "available through this transport" in prepared.error.message
     assert prepared.effects == "none"
     assert result.error.code is ErrorCode.CAPABILITY_UNAVAILABLE
-    assert result.error.message == process.INGESTION_DISABLED_MESSAGE
+    assert result.error.message == _ingestion_policy.INGESTION_DISABLED_MESSAGE
     assert result.effects == "none"
     assert all(intent.command_id != "content.ingest"
                for intent in app._context.authorisation.receipts.intents.values())
@@ -63,6 +68,8 @@ def test_content_ingest_is_disabled_before_reading_or_mutating(command_vault_clo
     assert read_staged_body(str(root), handle) == body
 
     monkeypatch.setattr(process.branch_guard, "operation", fail)
+    with pytest.raises(ValueError, match="Automated ingestion is disabled"):
+        prepare_ingestion(app._context, request)
     with pytest.raises(ValueError, match="Automated ingestion is disabled"):
         process.ingest_content(None, root, body)
     with pytest.raises(ValueError, match="Automated ingestion is disabled"):
@@ -237,6 +244,21 @@ def test_content_ingest_post_commit_failure_is_honestly_unknown(
     assert result.error.code is ErrorCode.COMMAND_OUTCOME_UNKNOWN
     assert result.effects == "unknown"
     assert list(command_vault_clone.vault_root.rglob("*Uncertain Ingest Candidate*"))
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+def test_content_ingest_discovery_follows_release_flag(tmp_path, monkeypatch, enabled):
+    monkeypatch.setattr(_ingestion_policy, "INGESTION_ENABLED", enabled)
+    app = _managed(tmp_path)
+    for projection in (None, Projection.MCP, Projection.CLI):
+        result = app.invoke(CommandListRequest(query="content.ingest", projection=projection))
+        assert result.result.command_ids == (("content.ingest",) if enabled else ())
+    description = app.invoke(CommandDescribeRequest("content.ingest"))
+    if enabled:
+        assert description.result.mcp_tool == "content_ingest"
+        assert description.result.cli_argv == ("content", "ingest")
+    else:
+        assert description.error.code is ErrorCode.NOT_FOUND
 
 
 def test_content_ingest_transport_is_strict_managed_contributor_command():

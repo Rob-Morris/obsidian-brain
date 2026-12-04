@@ -13,9 +13,9 @@ import pytest
 @pytest.fixture
 def enable_unfinished_ingestion(monkeypatch):
     """Exercise the dormant implementation without enabling it in a Core build."""
-    import process
+    import _ingestion_policy
 
-    monkeypatch.setattr(process, "INGESTION_ENABLED", True)
+    monkeypatch.setattr(_ingestion_policy, "INGESTION_ENABLED", True)
 
 pytest_plugins = ('pytest_failure_log', 'pytest_test_resources')
 

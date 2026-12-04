@@ -11,9 +11,9 @@ the dependency admission and runtime policy are recorded in
 
 ## Tool grammar and discovery
 
-`content.ingest` (MCP `content_ingest`) is disabled in Brain Core. Calls to
-run or prepare automated ingestion are refused. To save content, use
-`artefact.create` or edit a specific artefact with the document commands.
+Automated ingestion is disabled in Brain Core. MCP and CLI discovery omit
+`content.ingest`. To save content, use `artefact.create` or edit a specific
+artefact with the document commands.
 
 `type_status` v3 accepts library keys or their mapped frontmatter types in
 `type_keys`; `type_sync` v3 accepts either in `type_key`. For example,
@@ -535,7 +535,7 @@ Historical Claude Code, Codex CLI and Grok captures verify fresh and resumed dis
 
 The application projection now shares repeated shapes with local `$defs`/`$ref`, preserving descriptions and defaults at each use. Equivalent numeric unions, string enums and identical discriminator branches are compacted without changing typed requests or validation. Examples still use the inline schema. Graph cursors remain structured. Only the accepted-but-unused disposition argument on `artefact.create` was removed; the other 16 native consumers retain it.
 
-The full application-inventory target is **20,000 tokens**, superseding the former 16,384 headroom gate. The current pinned whole-array replay measures **21,164 Claude / 21,221 Codex tokens** for 93 application tools: **both exceed the target**. This excludes the proxy's three recovery tools and is not measured host loading or billed usage. The current capture records the target and excess; the measured regression baselines remain **21,465 Claude / 21,501 Codex tokens**. Tests prevent unexplained growth and verify the known excess; passing them does not certify target compliance or current-harness compatibility.
+The full application-inventory target is **20,000 tokens**, superseding the former 16,384 headroom gate. The current pinned whole-array replay measures **21,123 Claude / 21,190 Codex tokens** for 93 application tools: **both exceed the target**. This excludes the proxy's three recovery tools and is not measured host loading or billed usage. The current capture records the target and excess; the measured regression baselines remain **21,465 Claude / 21,501 Codex tokens**. Tests prevent unexplained growth and verify the known excess; passing them does not certify target compliance or current-harness compatibility.
 
 Every tool retains the hard **3,072-token maximum**. The ordinary compact target remains 512; reviewed exceptions are:
 
