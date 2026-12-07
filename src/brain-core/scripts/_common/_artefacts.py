@@ -11,7 +11,7 @@ from ._document_revision import decode_persisted_document
 from ._frontmatter import parse_frontmatter
 from ._naming_contract import validate_naming_pattern
 from ._slugs import is_valid_key, title_to_filename, title_to_slug, validate_key
-from ._vault import match_artefact
+from ._vault import is_system_dir, match_artefact
 
 
 ARTEFACT_KEY_RE = re.compile(
@@ -806,6 +806,48 @@ def living_key_set(vault_root, router, artefact, *, exclude_path=None):
         if is_valid_key(key):
             keys.add(key)
     return keys
+
+
+def find_archive_dirs(vault_root, art_path):
+    """Find all _Archive/ directories for a living type.
+
+    Returns list of (abs_archive_dir, rel_prefix) tuples. Covers:
+    - Top-level archive: _Archive/{art_path}/ and _Archive/{art_path}/{Project}/
+    - Legacy type-root archive: {Type}/_Archive/
+    - Legacy project-subfolder archives: {Type}/{Project}/_Archive/
+    """
+    dirs = []
+
+    # Top-level _Archive/{art_path}
+    top_archive = os.path.join(vault_root, "_Archive", art_path)
+    if os.path.isdir(top_archive):
+        dirs.append((top_archive, os.path.join("_Archive", art_path)))
+        # Project subfolders within top-level archive
+        for entry in os.listdir(top_archive):
+            sub = os.path.join(top_archive, entry)
+            if os.path.isdir(sub) and not entry.startswith((".", "_")):
+                dirs.append((sub, os.path.join("_Archive", art_path, entry)))
+
+    # Legacy: per-type _Archive/ dirs
+    type_dir = os.path.join(vault_root, art_path)
+    if not os.path.isdir(type_dir):
+        return dirs
+
+    root_archive = os.path.join(type_dir, "_Archive")
+    if os.path.isdir(root_archive):
+        dirs.append((root_archive, os.path.join(art_path, "_Archive")))
+
+    for entry in os.listdir(type_dir):
+        if is_system_dir(entry):
+            continue
+        subfolder = os.path.join(type_dir, entry)
+        if not os.path.isdir(subfolder):
+            continue
+        sub_archive = os.path.join(subfolder, "_Archive")
+        if os.path.isdir(sub_archive):
+            dirs.append((sub_archive, os.path.join(art_path, entry, "_Archive")))
+
+    return dirs
 
 
 def iter_archived_artefact_paths(vault_root, router, *, on_excluded=None):

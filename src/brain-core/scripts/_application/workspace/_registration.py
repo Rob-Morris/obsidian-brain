@@ -9,12 +9,10 @@ from ..preparation import ObservedResource, content_digest, canonical_json
 class MissingWorkspaceRegistration(ValueError):
     """Folder binding cannot create its missing workspace implicitly."""
     def __init__(self, root, key):
-        import json
-        import shlex
+        from _bootstrap.recovery_commands import brain_command
 
         self.key = key
-        command = (f"brain workspace create --vault {shlex.quote(str(root))} "
-                   f"--request-json {shlex.quote(json.dumps({'key': key}))}")
+        command = brain_command("workspace", "create", vault=root, request={"key": key})
         super().__init__(f"workspace/{key} does not exist in the selected Brain. "
                          f"Create it explicitly with: {command}; then retry workspace register.")
 
@@ -44,6 +42,7 @@ def inspect_registration(context, key):
         observations.append(ObservedResource("workspace-file", str(path), content_digest(path.read_bytes())))
         return router, WorkspaceRegistration(reference, entry["path"], "attached"), observations
     require_readable_workspace_identity(root, router, key)
+    require_unarchived_workspace_identity(root, router, key)
     return router, None, observations
 
 
@@ -97,16 +96,24 @@ def apply_registration(context, router, registration, plan, effects):
 
 
 def require_readable_workspace_identity(root, router, key):
-    """Name an encoded canonical hub omitted from the strict identity index."""
-    from _common import read_exact_file_content, parse_frontmatter, NonStandardVaultTextError, iter_artefact_paths
-    for artefact in router.get("artefacts", ()):
-        if artefact.get("frontmatter_type") != "living/workspace":
-            continue
-        for relative in iter_artefact_paths(str(root), artefact):
-            content = read_exact_file_content(root / relative, convert_lossless=True)
-            fields, _ = parse_frontmatter(content)
-            if fields.get("key") == key and content.conversion_code:
-                raise NonStandardVaultTextError(relative, content.conversion_code)
+    """Name an encoded canonical hub omitted from the strict identity index, or a hub file none can read."""
+    from _common._router import _name_encoded_identity
+
+    _name_encoded_identity(str(root), router, f"workspace/{key}")
+
+
+def require_unarchived_workspace_identity(root, router, key):
+    """Refuse to mint a key an archived hub holds, or that an unreadable archive source might hold."""
+    from _common._router import scan_archived_identity
+
+    scan = scan_archived_identity(root, router, f"workspace/{key}")
+    if scan.match is not None:
+        raise ValueError(f"workspace/{key} is held by the archived hub {scan.match[0]}; unarchive it from the vault "
+                         "instead of creating a second hub with the same key")
+    if scan.blocking:
+        paths = ", ".join(path for path, _ in scan.blocking)
+        raise ValueError(f"The archive cannot be read in full ({paths}), so workspace/{key} cannot be shown to be "
+                         "unused; repair those sources from the vault first")
 
 
 def observe_path_claims(root, folder, *, allowed_roots=()):

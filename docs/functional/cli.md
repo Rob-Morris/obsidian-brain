@@ -270,7 +270,8 @@ brain workspace register --brain my-brain --workspace /absolute/repo --request-j
 ```
 
 `workspace.create` accepts an explicit `key` and optional `title`; it is an
-idempotent contributor/content operation in the selected Brain. Registration
+idempotent contributor/content operation in the selected Brain. It refuses a
+key that an archived hub still holds; unarchive that hub instead. Registration
 requires an existing active workspace and never creates one. A missing hub
 returns no effects and an exact creation command pinned to the selected Brain.
 Projects, project hubs, default parents and default tags are optional.
@@ -797,13 +798,20 @@ writes nothing to, any workspace folder, and names each dropped row with the
 folder it recorded (`dropped`), so `workspace register` can be run from it. On a
 Brain that is not registered on this machine, a well-formed file verifies
 nothing and the repair is a `noop` saying so. From the workspace end,
-`vault.check` with a workspace reports `workspace_registry_missing` (`info`,
-report-only) when the selected Brain has no row recording that folder for the
-manifest's hub key; `brain workspace register` from the folder writes it. The
+`vault.check` with a workspace reports `workspace_registry_missing` (`error`)
+when the selected Brain has no row recording that folder (reason
+`unregistered`) or its row records another key (`registration_mismatch`); an
+embedded workspace's own folder needs no row. Its evidence is the reason, the
+failing field and the workspace; the message names the next command, such as
+`brain workspace register` (or `workspace upgrade` for outdated metadata).
+Every other binding reason is reported as `workspace_binding_configured_invalid`
+with the same evidence, including a workspace registry that cannot be read
+(`workspace_registry_unreadable`) and one with invalid rows when the folder's
+next fix writes the registry (`workspace_registry_invalid`). The
 `workspace_link_unverifiable` and `workspace_folder_unreachable` codes are
 judgement findings, one per row: claim one, dismiss one while a drive is
-unplugged, or run `workspace register` from the folder's new location. The `info`
-codes keep `vault.check` at exit 0, so Doctor stays healthy; the two
+unplugged, or run `workspace register` from the folder's new location. The
+Brain-end `info` codes keep `vault.check` at exit 0, so Doctor stays healthy; the two
 unreadable-file warnings make Doctor's overall result unhealthy for the
 current vault until the file is restored or rebuilt.
 
@@ -819,8 +827,9 @@ by its check and, when it declares one, its code: today the `workspace_contract`
 `workspace_reference_archived`, `workspace_reference_wrong_type`,
 `workspace_reference_malformed`, `workspace_hub_invalid`,
 `workspace_ownership_invalid`, `workspace_policy_invalid` and
-`workspace_scan_unreadable`, plus the `workspace_binding_*` errors when the
-command runs from a workspace folder), `root_files` and `living_key_fields`.
+`workspace_scan_unreadable`, plus the `workspace_binding_*` and
+`workspace_registry_missing` errors when the command runs from a workspace
+folder), `root_files` and `living_key_fields`.
 Of the warning and info findings, `workspace_link_unverifiable` and
 `workspace_folder_unreachable` are one item per linked workspace row, and
 `workspace_registry_unreadable`, `workspace_registry_unparseable` and

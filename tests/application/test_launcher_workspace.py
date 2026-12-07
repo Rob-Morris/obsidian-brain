@@ -1,7 +1,6 @@
 """Caller-local workspace upgrades, discovery and independent phase receipts."""
 
 from dataclasses import replace
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
@@ -12,7 +11,6 @@ CLI = Path(__file__).resolve().parents[2] / "cli"
 if str(CLI) not in sys.path:
     sys.path.insert(0, str(CLI))
 
-from _launcher.context import LauncherContext, ProviderBindings
 from _launcher.contracts import Ok, Partial, ReceiptState
 from _launcher.invocation import LauncherInvocation
 from _launcher.owners import LAUNCHER_OWNERS
@@ -27,41 +25,7 @@ import vault_registry
 import workspace_registry
 
 
-class Authority:
-    def __init__(self, allowed=True):
-        self.allowed = allowed
-        self.calls = []
-
-    def allows(self, **request):
-        self.calls.append(request)
-        return self.allowed
-
-
-class Receipts:
-    def __init__(self):
-        self.values = []
-
-    def write(self, value):
-        self.values.append(value)
-
-
-class Clock:
-    def now(self):
-        return datetime.now(timezone.utc)
-
-
-class Filesystem:
-    provider_id = "caller_filesystem"
-    available = True
-
-
-def context(tmp_path, root=None, folder=None, **kwargs):
-    return LauncherContext(profile="local-operator", authority=Authority(),
-        providers=ProviderBindings((Filesystem(),)), correlation_id="workspace-tests",
-        invocation_id="workspace-tests", receipt_writer=Receipts(), clock=Clock(),
-        caller_dir=tmp_path.resolve(), home_dir=(tmp_path / "home").resolve(),
-        cli_version="5.0.1", cli_binary=(tmp_path / "bin/brain").resolve(),
-        current_vault=root, workspace_dir=folder, **kwargs)
+from brain_test_support import LauncherAuthority as Authority, launcher_context as context
 
 
 @pytest.fixture

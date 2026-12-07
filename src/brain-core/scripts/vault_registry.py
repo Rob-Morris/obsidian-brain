@@ -46,7 +46,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from _common._filesystem import safe_write
-from _common._shell import join_argv
 from _common._file_lock import exclusive_file_lock
 from _common._paths import config_home
 from _common._slugs import title_to_slug
@@ -416,8 +415,9 @@ def prune_refusals(entries):
 
 def unregister_guidance(vault_root):
     """The launcher command that unregisters the Brain row stored at ``vault_root``."""
-    request = json.dumps({"vault_root": str(vault_root)}, separators=(",", ":"), sort_keys=True)
-    return join_argv(["brain", "unregister", "--request-json", request])
+    from _bootstrap.recovery_commands import brain_command
+
+    return brain_command("unregister", request={"vault_root": str(vault_root)})
 
 
 def stale_guidance(entry, entries, refusals=None):
@@ -433,7 +433,9 @@ def stale_guidance(entry, entries, refusals=None):
 
     refusals = prune_refusals(entries) if refusals is None else refusals
     if not refusals:
-        return join_argv(["brain", "registry", "remove-stale"])
+        from _bootstrap.recovery_commands import brain_command
+
+        return brain_command("registry", "remove-stale")
     if (entry.brain_id not in refusals and is_canonical_value(entry.value)
             and not machine_cli.approval_records_present()):
         return unregister_guidance(entry.value)
@@ -478,9 +480,10 @@ def stale_explanation(entry, entries, refusals=None):
                     f"the same ID: {register_guidance(target, brain_id=entry.brain_id)}")
         if _default_id() == entry.brain_id:
             # remove-stale clears a default it removes; registering again does not restore it.
-            request = json.dumps({"brain_id": entry.brain_id}, separators=(",", ":"), sort_keys=True)
+            from _bootstrap.recovery_commands import brain_command
+
             recovery += ("; it was the default, so make it the default again: "
-                         + join_argv(["brain", "set-default", "--request-json", request]))
+                         + brain_command("set-default", request={"brain_id": entry.brain_id}))
     return recovery
 
 
@@ -507,16 +510,22 @@ def brain_id_for_path(vault_path):
     lookup, an exact match of the stored value against ``_absolute(vault_path)``,
     so it answers "registered" exactly when ``register`` would no-op.
     """
-    return _find_local_brain_id_by_path(load_registry_entries(), _absolute(vault_path))
+    return brain_id_for_path_in(load_registry_entries(), vault_path)
+
+
+def brain_id_for_path_in(entries, vault_path):
+    """``brain_id_for_path`` over registry entries the caller already read."""
+    return _find_local_brain_id_by_path(entries, _absolute(vault_path))
 
 
 def register_guidance(vault_root, *, brain_id=None):
     """The launcher command that registers the Brain at vault_root, under ``brain_id`` when given."""
+    from _bootstrap.recovery_commands import brain_command
+
     payload = {"vault_root": str(vault_root)}
     if brain_id is not None:
         payload["brain_id"] = brain_id
-    request = json.dumps(payload, separators=(",", ":"), sort_keys=True)
-    return join_argv(["brain", "register", "--request-json", request])
+    return brain_command("register", request=payload)
 
 
 def is_valid_brain_id(brain_id):
@@ -722,7 +731,16 @@ def unregister(vault_path):
 
 
 class StaleRowError(ValueError):
-    """A Brain ID names a stale row: it never selects a Brain (DD-083 item 2)."""
+    """A Brain ID names a stale row: it never selects a Brain (DD-083 item 2).
+
+    ``entry`` and ``entries`` are the stale row and the registry it was read
+    from, so a caller can name that row's recovery.
+    """
+
+    def __init__(self, message, *, entry, entries):
+        super().__init__(message)
+        self.entry = entry
+        self.entries = entries
 
 
 def require_live(brain_id):
@@ -731,12 +749,16 @@ def require_live(brain_id):
     A stale row raises ``StaleRowError`` with its recovery, so selecting a Brain
     by ID applies the same rule as matching by path: never follow a drifted row.
     """
-    entries = load_registry_entries()
+    return require_live_in(load_registry_entries(), brain_id)
+
+
+def require_live_in(entries, brain_id):
+    """``require_live`` over registry entries the caller already read."""
     entry = entries.get(brain_id)
     if entry is None or entry.kind != TYPE_LOCAL:
         return None
     if stale_reason(entry) is not None:
-        raise StaleRowError(stale_explanation(entry, entries))
+        raise StaleRowError(stale_explanation(entry, entries), entry=entry, entries=entries)
     return entry.value
 
 

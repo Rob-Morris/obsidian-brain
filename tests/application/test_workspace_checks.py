@@ -10,7 +10,6 @@ from _lifecycle.derived_cache_state import require_fresh_compiled_router
 from _application.vault.check import VaultCheckRequest
 from _application.artefact.set_status import ArtefactSetStatusRequest
 from _bootstrap.workspace_binding import read_workspace_manifest, save_workspace_manifest_data
-from test_workspace_mutation_context import scoped
 
 
 @pytest.fixture
@@ -277,7 +276,7 @@ def test_an_unreadable_vault_registry_is_reported_at_the_brain_end(linked_root, 
     def unreadable(*_args, **_kwargs):
         raise vault_registry.RegistryReadError("vault registry unreadable")
 
-    monkeypatch.setattr(vault_registry, "brain_id_for_path", unreadable)
+    monkeypatch.setattr(vault_registry, "load_registry_entries", unreadable)
     findings = list(_registry_findings(linked_root).values())
 
     assert [(item["code"], item["severity"], item["evidence"]) for item in findings] == [
@@ -327,13 +326,14 @@ def test_an_unregistered_brain_verifies_no_row_and_its_repair_is_a_noop(command_
 
 @pytest.mark.parametrize("row", ["absent", "other-path", "present", "trailing-slash", "extra-key", "embedded",
                                  "list-shaped", "workspaces-list", "invalid-json"])
-def test_the_workspace_end_reports_a_missing_row_as_information(scoped, row):
+def test_the_workspace_end_reports_a_missing_row_as_an_error(scoped, row):
     import workspace_registry
 
     root, local, app, _parents = scoped
     manifest = read_workspace_manifest(local)
     manifest.pop("defaults")
     save_workspace_manifest_data(local, manifest)
+    workspace_registry.save_registry(root, {})
     if row == "other-path":
         workspace_registry.save_registry(root, {"alpha": {"path": "/elsewhere"}})
     elif row == "present":
@@ -343,16 +343,26 @@ def test_the_workspace_end_reports_a_missing_row_as_information(scoped, row):
     elif row == "extra-key":
         workspace_registry.save_registry(root, {"alpha": {"path": str(local), "mode": "linked"}})
     elif row == "embedded":
+        # The hub's embedded data folder exists, but this folder is not it, so it still needs a row.
         (root / workspace_registry.EMBEDDED_DATA_DIR / "alpha").mkdir(parents=True)
     elif row != "absent":
-        # The Brain end reports a registry whose rows cannot be read; this end must not crash on it.
         content = {"list-shaped": "[]\n", "workspaces-list": '{"workspaces": [1]}\n', "invalid-json": "{broken\n"}[row]
         (root / workspace_registry.REGISTRY_REL).write_text(content)
 
     result = app.invoke(VaultCheckRequest(check="workspace_contract"))
 
-    missing = [item for item in result.result.findings if item.code == "workspace_registry_missing"]
-    if row not in {"absent", "other-path", "embedded"}:
-        assert missing == []
+    manifest_file = str(local / ".brain/local/workspace.yaml")
+    reported = [(item.code, item.severity) for item in result.result.findings if item.file == manifest_file]
+    if row in {"present", "trailing-slash", "extra-key"}:
+        assert reported == []
+    elif row in {"absent", "other-path", "embedded"}:
+        assert reported == [("workspace_registry_missing", "error")]
     else:
-        assert [(item.severity, item.file) for item in missing] == [("info", str(local / ".brain/local/workspace.yaml"))]
+        # A registry whose rows cannot be read fails closed: the folder's binding is invalid, not silently registered.
+        assert reported == [("workspace_binding_configured_invalid", "error")]
+        [raw] = [item for item in workspace_findings(root, require_fresh_compiled_router(root), workspace_dir=local)
+                 if item["file"] == manifest_file]
+        assert raw["evidence"] == {"reason": "workspace_registry_unreadable", "field": None,
+                                   "workspace": "workspace/alpha"}
+        assert raw["fix"] == ("Run brain workspace repair-registry --brain brain "
+                              "--request-json '{\"allow_row_loss\":true}'")

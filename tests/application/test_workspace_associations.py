@@ -18,7 +18,7 @@ from _application.workspace.update_policy import WorkspaceUpdatePolicyRequest
 from _application.workspace_context import WorkspaceSelector
 from _common import document_revision_at, parse_frontmatter, serialize_frontmatter
 from _lifecycle.derived_cache_state import require_fresh_compiled_router
-from test_workspace_mutation_context import scoped, create_request
+from test_workspace_mutation_context import create_request
 from test_workspace_skill_preparation import MatchingAdmission
 
 

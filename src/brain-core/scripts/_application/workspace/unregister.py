@@ -81,6 +81,16 @@ def prepare(context, request, *, frozen_inputs=None):
                           review={"folder": str(folder), "workspace": "workspace/" + key,
                                   "binding": _refusal(root, folder, key) or "matching"})
 
+def _register_command(vault_root: Path, folder: Path, row_key: str) -> str:
+    """Register the folder for the key its own metadata declares, the key the next binding verdict names."""
+    from _bootstrap.recovery_commands import brain_command
+    from _bootstrap.workspace_binding import read_workspace_metadata
+
+    classification = read_workspace_metadata(folder).classification
+    key = classification.slug if classification is not None and classification.linked else row_key
+    return brain_command("workspace", "register", vault=vault_root, workspace=folder, request={"slug": key})
+
+
 def _refusal(vault_root: Path, folder: Path, key: str) -> str | None:
     """Why the folder is not this link's other end, in words, or ``None`` when it is."""
     from _bootstrap.workspace_binding import classify_link, describe_link
@@ -168,11 +178,7 @@ def execute(context: InvocationContext, request: WorkspaceUnregisterRequest):
                            tuple(effects))
         if refusal is None:
             effects.append(CommittedEffect("workspace.unbound", str(manifest)))
-    import json
-    import shlex
-    recovery = (f"brain workspace register --vault {shlex.quote(str(root))} "
-                f"--workspace {shlex.quote(str(folder))} "
-                f"--request-json {shlex.quote(json.dumps({"slug": key}))}")
+    recovery = _register_command(root, folder, key)
     warnings = ()
     if refusal is None:
         steps.append(CallerWorkspaceStep(

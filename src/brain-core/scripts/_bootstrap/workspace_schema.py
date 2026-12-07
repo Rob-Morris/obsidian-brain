@@ -117,12 +117,14 @@ def classify_workspace_manifest(
     legacy = "schema_version" not in manifest
     if not legacy:
         if type(version) is not int or version < 1:
-            raise WorkspaceSchemaError("invalid_version", "schema_version must be a positive integer")
+            raise WorkspaceSchemaError("invalid_version", "schema_version must be a positive integer",
+                                       field="schema_version")
         if version > SCHEMA_VERSION:
-            raise WorkspaceSchemaError("future_version", "Workspace schema requires a compatible CLI/runtime upgrade")
+            raise WorkspaceSchemaError("future_version", "Workspace schema requires a compatible CLI/runtime upgrade",
+                                       field="schema_version")
     links = manifest.get("links", {})
     if not isinstance(links, dict):
-        raise WorkspaceSchemaError("malformed_manifest", "Workspace links must be a mapping")
+        raise WorkspaceSchemaError("malformed_manifest", "Workspace links must be a mapping", field="links")
     if not legacy and "workspace" in links:
         raise WorkspaceSchemaError("malformed_binding", "Current metadata must not declare links.workspace",
                                    field="links.workspace")

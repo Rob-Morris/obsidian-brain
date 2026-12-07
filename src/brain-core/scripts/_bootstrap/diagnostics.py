@@ -127,6 +127,10 @@ def _read_json_safe(path: Path) -> tuple[dict | None, str | None]:
     return data if isinstance(data, dict) else None, None
 
 
+# The structured reason an unreadable registry gives when its schema is newer than this runtime.
+UNSUPPORTED_SCHEMA_REASON = "unsupported_schema"
+
+
 class RegistryCondition(str, Enum):
     """What a linked workspace registry file holds, and whether an automatic rebuild may touch it."""
 
@@ -203,7 +207,7 @@ def inspect_registry(vault_root: Path) -> RegistryInspection:
     if "schema_version" in raw and (type(raw["schema_version"]) is not int or raw["schema_version"] != 1):
         return RegistryInspection(path, RegistryCondition.UNREADABLE,
                                   "Unsupported workspace registry schema; use a compatible runtime, never rebuild or downgrade it.",
-                                  content=content, reason="unsupported_schema")
+                                  content=content, reason=UNSUPPORTED_SCHEMA_REASON)
     try:
         rows, invalid = workspace_registry.inspect_registry_rows(raw)
     except ValueError as exc:

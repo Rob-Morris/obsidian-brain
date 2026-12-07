@@ -16,6 +16,8 @@ from _common._filesystem import safe_write
 from _common._vault import is_brain_vault
 from _common._slugs import is_valid_key
 from _common._yaml import YamlError, dump_mapping_text, load_mapping_file, load_mapping_text
+from _common._workspace import BrainObservation, BrainRow, MetadataFailure, MetadataObservation
+from _bootstrap.workspace_schema import ManifestClassification, WorkspaceSchemaError, classify_workspace_manifest
 import vault_registry
 
 
@@ -451,53 +453,14 @@ def resolve_workspace_dir(path_arg: str | None) -> Path:
 
 
 def load_workspace_manifest_state(target_dir: Path) -> WorkspaceManifestState:
-    """Load canonical or legacy workspace manifest state for a target directory."""
-    manifest_path = manifest_path_for(target_dir)
-    legacy_path = legacy_manifest_path_for(target_dir)
-
-    if manifest_path.is_file():
-        try:
-            data = load_mapping_file(manifest_path)
-        except OSError as exc:
-            raise WorkspaceBindingError(
-                f"failed to load {WORKSPACE_MANIFEST_REL}: {exc}",
-                code=WORKSPACE_ERROR_FILESYSTEM_ACCESS,
-            ) from exc
-        except YamlError as exc:
-            raise WorkspaceBindingError(f"failed to load {WORKSPACE_MANIFEST_REL}: {exc}") from exc
-        return WorkspaceManifestState(
-            target_dir=target_dir,
-            manifest_path=manifest_path,
-            legacy_path=legacy_path,
-            source_path=manifest_path,
-            data=data,
-        )
-
-    if legacy_path.is_file():
-        try:
-            data = load_mapping_file(legacy_path)
-        except OSError as exc:
-            raise WorkspaceBindingError(
-                f"failed to load {WORKSPACE_MANIFEST_LEGACY_REL}: {exc}",
-                code=WORKSPACE_ERROR_FILESYSTEM_ACCESS,
-            ) from exc
-        except YamlError as exc:
-            raise WorkspaceBindingError(f"failed to load {WORKSPACE_MANIFEST_LEGACY_REL}: {exc}") from exc
-        return WorkspaceManifestState(
-            target_dir=target_dir,
-            manifest_path=manifest_path,
-            legacy_path=legacy_path,
-            source_path=legacy_path,
-            data=data,
-        )
-
-    return WorkspaceManifestState(
-        target_dir=target_dir,
-        manifest_path=manifest_path,
-        legacy_path=legacy_path,
-        source_path=None,
-        data=None,
-    )
+    """Load canonical or legacy workspace manifest state, refusing a manifest that cannot be read."""
+    metadata = read_workspace_metadata(target_dir)
+    if metadata.failure is not None:
+        relative = WORKSPACE_MANIFEST_LEGACY_REL if metadata.source_path == metadata.legacy_path else WORKSPACE_MANIFEST_REL
+        code = (WORKSPACE_ERROR_FILESYSTEM_ACCESS if metadata.failure is MetadataFailure.UNREADABLE
+                else WORKSPACE_ERROR_INVALID_BINDING)
+        raise WorkspaceBindingError(f"failed to load {relative}: {metadata.detail}", code=code)
+    return metadata.state
 
 
 def read_workspace_manifest(target_dir: Path) -> dict[str, Any] | None:
@@ -578,20 +541,110 @@ def resolve_local_brain_vault(brain_id: str) -> Path | None:
     return candidate
 
 
-def resolve_selected_workspace_binding(vault_root, router, manifest):
-    """Require the local alias to identify the selected Brain before resolving policy."""
-    from _common._workspace import resolve_workspace_binding
+@dataclass(frozen=True)
+class WorkspaceMetadata:
+    """One typed read of a folder's manifest: where it was read from, and what the classifier sees.
 
-    error = None
-    if manifest and isinstance(manifest.get("brain"), str) and manifest["brain"].strip():
-        try:
-            bound_root = resolve_local_brain_vault(manifest["brain"])
-            if bound_root is None or bound_root != Path(vault_root).resolve():
-                error = (f"Workspace Brain alias {manifest['brain']!r} does not resolve to the selected Brain. "
-                         "Select the bound Brain or run brain workspace register for the selected Brain.")
-        except WorkspaceBindingError as exc:
-            error = f"{exc}; repair the Brain registration, then run brain workspace register."
-    return resolve_workspace_binding(router, manifest, brain_binding_error=error)
+    ``source_path`` is the file actually read, canonical or legacy, and is
+    ``None`` when the folder has no manifest. ``detail`` says why a failed read
+    failed. The schema verdict is taken once, here.
+    """
+
+    folder: Path
+    manifest_path: Path
+    legacy_path: Path
+    source_path: Path | None
+    observation: MetadataObservation
+    detail: str | None = None
+
+    @property
+    def data(self) -> dict[str, Any] | None:
+        return self.observation.data
+
+    @property
+    def failure(self) -> MetadataFailure | None:
+        return self.observation.failure
+
+    @property
+    def classification(self) -> ManifestClassification | None:
+        return self.observation.classification
+
+    @property
+    def schema_error(self) -> WorkspaceSchemaError | None:
+        return self.observation.schema_error
+
+    @property
+    def state(self) -> WorkspaceManifestState:
+        """The manifest state the binding writers take."""
+        return WorkspaceManifestState(self.folder, self.manifest_path, self.legacy_path, self.source_path, self.data)
+
+
+def read_workspace_metadata(folder: Path) -> WorkspaceMetadata:
+    """Read a folder's manifest once, canonical before legacy, and classify its schema."""
+    folder = Path(folder)
+    manifest_path, legacy_path = manifest_path_for(folder), legacy_manifest_path_for(folder)
+
+    def read(source, data=None, failure=None, detail=None, classification=None, error=None):
+        observation = MetadataObservation(data, failure, classification, error)
+        return WorkspaceMetadata(folder, manifest_path, legacy_path, source, observation, detail)
+
+    try:
+        source = manifest_path if manifest_path.is_file() else legacy_path if legacy_path.is_file() else None
+    except OSError as exc:
+        return read(manifest_path, failure=MetadataFailure.UNREADABLE, detail=str(exc))
+    if source is None:
+        return read(None)
+    try:
+        data = load_mapping_file(source)
+    except OSError as exc:
+        return read(source, failure=MetadataFailure.UNREADABLE, detail=str(exc))
+    except (YamlError, UnicodeDecodeError) as exc:
+        return read(source, failure=MetadataFailure.MALFORMED, detail=str(exc))
+    try:
+        return read(source, data, classification=classify_workspace_manifest(data))
+    except WorkspaceSchemaError as exc:
+        return read(source, data, error=exc)
+
+
+@dataclass(frozen=True)
+class BrainFacts:
+    """Where a manifest's Brain ID stands on this machine, with the recovery facts its builders name."""
+
+    brain_id: str
+    observation: BrainObservation
+    entries: dict | None = None
+    path: str | None = None
+    detail: str | None = None
+    stale_entry: Any = None
+
+
+def observe_brain(vault_root, brain_id: str, *, entries=None, selected_id=True) -> BrainFacts:
+    """Resolve ``brain_id`` through the live-row rule against one read of this machine's Brain registry.
+
+    The selected Brain's own ID is derived from the same entries, and only when
+    the row is not live at the selected Brain and ``selected_id`` asks for it.
+    Only registry outcomes are facts; anything else raised while resolving is a
+    programming error and propagates. ``entries`` reuses a read the caller made.
+    """
+    selected = Path(vault_root).resolve()
+    try:
+        entries = vault_registry.load_registry_entries() if entries is None else entries
+    except vault_registry.RegistryReadError as exc:
+        return BrainFacts(brain_id, BrainObservation(BrainRow.UNREADABLE, None), detail=str(exc))
+
+    def facts(row, **kwargs):
+        own = vault_registry.brain_id_for_path_in(entries, str(vault_root)) if selected_id else None
+        return BrainFacts(brain_id, BrainObservation(row, own), entries, **kwargs)
+
+    try:
+        live = vault_registry.require_live_in(entries, brain_id)
+    except vault_registry.StaleRowError as exc:
+        return facts(BrainRow.STALE, detail=str(exc), stale_entry=exc.entry)
+    if live is None:
+        return facts(BrainRow.NONE if brain_id not in entries else BrainRow.NOT_LOCAL)
+    if Path(live).resolve() == selected:
+        return BrainFacts(brain_id, BrainObservation(BrainRow.LIVE_AT_SELECTED, None), entries, live)
+    return facts(BrainRow.LIVE_ELSEWHERE, path=live)
 
 
 def save_workspace_manifest_data(
@@ -669,10 +722,9 @@ def plan_workspace_binding(target_dir, *, brain, slug=None, allow_rebind=False):
     if not vault_registry.is_valid_brain_id(brain) or not is_valid_key(resolved_slug):
         raise WorkspaceBindingError("First registration requires an explicit valid canonical workspace slug")
     if identity.linked and (identity.brain != brain or identity.slug != resolved_slug) and not allow_rebind:
-        import json
-        import shlex
-        command = (f"brain workspace rebind --brain {shlex.quote(brain)} --workspace {shlex.quote(str(target_dir))} "
-                   f"--request-json {shlex.quote(json.dumps({'brain_id': brain, 'slug': resolved_slug}))}")
+        from _bootstrap.recovery_commands import brain_command
+        command = brain_command("workspace", "rebind", brain=brain, workspace=target_dir,
+                                request={"brain_id": brain, "slug": resolved_slug})
         raise WorkspaceBindingError(f"Folder already binds {identity.brain}/{identity.slug}; use {command}",
                                     code=WORKSPACE_REASON_ALREADY_BOUND)
     payload = linked_payload({**(migration.payload or {}), "brain": brain}, key=resolved_slug)
@@ -680,12 +732,12 @@ def plan_workspace_binding(target_dir, *, brain, slug=None, allow_rebind=False):
 
 
 def workspace_upgrade_command(target_dir, manifest):
-    """Return a shell-quoted recovery command pinned to the observed binding."""
-    import shlex
+    """The recovery command pinned to the observed binding's Brain, rendered by the one command builder."""
+    from _bootstrap.recovery_commands import brain_command
 
     brain = manifest.get("brain") if isinstance(manifest, dict) else None
-    selection = f" --brain {shlex.quote(brain)}" if isinstance(brain, str) and brain else ""
-    return f"brain workspace upgrade{selection} --workspace {shlex.quote(str(target_dir))}"
+    return brain_command("workspace", "upgrade", brain=brain if isinstance(brain, str) and brain else None,
+                         workspace=target_dir)
 
 
 def workspace_upgrade_guidance(target_dir, manifest):
@@ -839,7 +891,7 @@ def _manifest_state_from(folder: Path, snapshot: ManifestSnapshot) -> WorkspaceM
     return WorkspaceManifestState(folder, manifest_path, legacy_path, None, None)
 
 
-def classify_link(vault_root: Path, folder: Path, key: str) -> LinkClassification:
+def classify_link(vault_root: Path, folder: Path, key: str, *, entries=None) -> LinkClassification:
     """Whether the manifest at ``folder`` is the workspace end of the Brain's row ``key``.
 
     A read only: it takes no lock and writes nothing, and the verdict comes from
@@ -883,14 +935,13 @@ def classify_link(vault_root: Path, folder: Path, key: str) -> LinkClassificatio
     brain, linked_key = link.brain, link.slug
     if not isinstance(brain, str) or not brain:
         return LinkClassification(LinkVerdict.BRAIN_UNRESOLVED, state, snapshot=snapshot)
-    try:
-        bound = resolve_local_brain_vault(brain)
-    except WorkspaceBindingError as exc:
-        return LinkClassification(LinkVerdict.BRAIN_UNRESOLVED, state, str(exc), snapshot)
-    if bound is None:
-        return LinkClassification(LinkVerdict.BRAIN_UNRESOLVED, state, snapshot=snapshot)
-    if bound != Path(vault_root).resolve():
+    # The same Brain outcome the binding classifier takes; only a row live elsewhere positively disagrees.
+    from _common._workspace import BrainRow
+    facts = observe_brain(vault_root, brain, entries=entries, selected_id=False)
+    if facts.observation.row is BrainRow.LIVE_ELSEWHERE:
         return LinkClassification(LinkVerdict.OTHER_BRAIN, state, snapshot=snapshot)
+    if facts.observation.row is not BrainRow.LIVE_AT_SELECTED:
+        return LinkClassification(LinkVerdict.BRAIN_UNRESOLVED, state, facts.detail, snapshot)
     if linked_key is None:
         return LinkClassification(LinkVerdict.KEY_MISSING, state, snapshot=snapshot)
     if not is_valid_key(linked_key):

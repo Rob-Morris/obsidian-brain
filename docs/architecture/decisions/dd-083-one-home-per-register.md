@@ -5,6 +5,33 @@
 **Amends:** DD-051 (§2), DD-053
 **Extended by:** DD-084
 
+## Amendment — 2026-12-05: a missing row is an error
+
+Item 6 made `workspace_registry_missing` report-only (`info`). A bound folder
+without a row on this machine is now an invalid binding: the binding classifier
+(`resolve_workspace_binding`) gains a fail-closed registration step, so
+`session.start`, mutation context and `vault.check` share one verdict.
+
+- From the workspace end, `vault.check` reports `workspace_registry_missing`
+  as an `error` judgement finding for the `unregistered` and
+  `registration_mismatch` reasons. Its evidence is the reason, the failing
+  field and the workspace only; the next command or manual fix is in the
+  message and fix. An embedded workspace's own data folder still needs no row.
+- A workspace registry whose rows cannot be read no longer passes silently.
+  From the workspace end it is the `workspace_registry_unreadable` reason, and
+  a registry with invalid rows is `workspace_registry_invalid` whenever the
+  folder's next fix writes the registry. Both are reported as
+  `workspace_binding_configured_invalid`, because they are verdicts on this
+  folder's binding. The Brain end keeps reporting the file itself as
+  `workspace_registry_unreadable`, `workspace_registry_unparseable` or
+  `workspace_registry_malformed`.
+- Promoting the code to an error makes it a judgement finding with declared
+  evidence (DD-086). The old `info` finding was never a judgement finding, so
+  it held no dismissals. The binding reasons were renamed at the same time and
+  now declare `reason` and `field` evidence, so a dismissed
+  `workspace_binding_configured_invalid` finding reopens once; DD-086 item 7
+  holds that this is honest.
+
 ## Amendment — 2026-10-14: canonical identity and folder registrations
 
 The approved workspace creation/folder-registration design supersedes the
@@ -210,8 +237,8 @@ with an automatic repair. No fact is maintained by a hidden write.
    nothing and says nothing, because item 3 reports it machine-side.
 
    From the workspace end, `vault.check` reports `workspace_registry_missing`
-   (`info`, report-only), comparing the canonical path of the row the Brain end
-   salvages. Reconciliation never adds a row and never drops a row it cannot
+   (`info`, report-only; an `error` since the 2026-12-05 amendment), comparing
+   the canonical path of the row the Brain end salvages. Reconciliation never adds a row and never drops a row it cannot
    positively contradict. It classifies each row from one read of its manifest
    outside the vault lock; under the lock it reads the registry again and drops
    a row only if the row still records the same folder and a second read of

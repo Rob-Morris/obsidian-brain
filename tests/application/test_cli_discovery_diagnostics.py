@@ -82,6 +82,12 @@ def test_legacy_bound_use_returns_structured_pinned_upgrade_without_writes(comma
     manifest.parent.mkdir(parents=True)
     manifest.write_text(legacy)
     original = manifest.read_bytes()
+    # Outdated metadata is the reason only once the hub exists and the folder is registered (check order).
+    import workspace_registry
+    from command_application import application_for
+    from _application.workspace.create import WorkspaceCreateRequest
+    assert application_for(root).invoke(WorkspaceCreateRequest("canonical-key")).status == "ok"
+    workspace_registry.register_workspace(root, "canonical-key", workspace)
     result = main._invoke_application(SelectedBrain(root, workspace, "explicit_vault"),
         "runtime.status", {}, SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
     assert result["status"] == "error"
@@ -96,7 +102,6 @@ def test_legacy_bound_use_returns_structured_pinned_upgrade_without_writes(comma
         "brain", "workspace", "upgrade", "--brain", "schema-brain", "--workspace", str(workspace)]
     assert manifest.read_bytes() == original
 
-    from command_application import application_for
     from _application.session.start import SessionStartRequest
     from _application.types import DependencyTier
 

@@ -13,7 +13,6 @@ from _application.projection import canonical_wire_value, request_schema
 from _application.registry import current_request_resolver
 from _bootstrap.workspace_binding import read_workspace_manifest, save_workspace_manifest_data
 from _common import parse_frontmatter, serialize_frontmatter, PartialApplyError
-from test_workspace_mutation_context import scoped  # noqa: F401
 from test_workspace_skill_preparation import MatchingAdmission
 from test_shaping_start_owner import DESIGN_REFERENCE, partial_native_paths
 

@@ -22,9 +22,7 @@ from _bootstrap.runtime import (
 from _bootstrap.workspace_binding import (
     WORKSPACE_MANIFEST_LEGACY_REL,
     WORKSPACE_MANIFEST_REL,
-    WorkspaceBindingError,
     extract_workspace_binding,
-    load_workspace_manifest_state,
 )
 from _common import (
     find_vault_root,
@@ -238,18 +236,19 @@ def _workspace_configuration_summary(
     workspace_summary,
     workspace_binding,
     resolution=None,
-    manifest=None,
 ):
     """Describe the local CLI workspace-binding capability for agent discovery."""
-    from _common._workspace import BindingState, WorkspaceBinding
+    from _common._workspace import BindingState
+    from _bootstrap.workspace_schema import ManifestCompatibility
 
-    binding_status, canonical_workspace, guidance, _cause = resolution or WorkspaceBinding(BindingState.UNCONFIGURED, None, None)
+    state = resolution.state if resolution is not None else BindingState.UNCONFIGURED
+    details = resolution.details if resolution is not None else None
 
     result = {
         "surface": "local CLI",
-        "binding_status": BindingState(binding_status).value,
-        "canonical_workspace": canonical_workspace,
-        "guidance": guidance,
+        "binding_status": BindingState(state).value,
+        "canonical_workspace": resolution.reference if resolution is not None else None,
+        "guidance": resolution.guidance if resolution is not None else None,
         "purpose": "Configure a local folder as a Brain workspace.",
         "command": (
             "brain workspace register --brain <registered-local-brain-id> "
@@ -271,22 +270,13 @@ def _workspace_configuration_summary(
             f"{WORKSPACE_MANIFEST_REL}; reports each boundary separately."
         ),
     }
-    if workspace_summary and manifest is not None:
-        from _bootstrap.workspace_schema import classify_workspace_manifest, ManifestCompatibility, WorkspaceSchemaError, SCHEMA_VERSION
-        from _bootstrap.workspace_binding import workspace_upgrade_command, workspace_upgrade_guidance
-
-        try:
-            compatibility = classify_workspace_manifest(manifest)
-        except WorkspaceSchemaError:
-            compatibility = None
-        if compatibility is not None and compatibility.linked and compatibility.compatibility is ManifestCompatibility.LEGACY:
-            folder = workspace_summary["directory"]
-            result["metadata_upgrade"] = {
-                "reason": "upgrade_required", "folder": folder,
-                "detected_version": compatibility.source_version, "supported_version": SCHEMA_VERSION,
-                "remediation_command": workspace_upgrade_command(folder, manifest),
-            }
-            result["guidance"] = workspace_upgrade_guidance(folder, manifest)
+    if details is not None and details.compatibility == ManifestCompatibility.LEGACY.value:
+        # Keyed on the details' compatibility, so outdated metadata shows whatever the reason.
+        result["metadata_upgrade"] = {
+            "reason": details.reason, "folder": workspace_summary["directory"],
+            "detected_version": details.detected_version, "supported_version": details.supported_version,
+            "remediation_command": details.remediation_command,
+        }
     if workspace_binding:
         result["current_binding"] = workspace_binding
     return result
@@ -303,31 +293,26 @@ def _json_safe(value):
     return str(value)
 
 
-def _load_workspace_manifest(workspace_dir):
-    """Load the active workspace manifest via the shared binding helper."""
+def _read_workspace_metadata(workspace_dir):
+    """Read the active folder's manifest once, as the typed read the binding classifier takes."""
     if not workspace_dir:
         return None
+    from _bootstrap.workspace_binding import read_workspace_metadata
 
-    ws_abs = Path(os.path.abspath(os.path.expanduser(str(workspace_dir))))
-    try:
-        state = load_workspace_manifest_state(ws_abs)
-    except WorkspaceBindingError as exc:
-        manifest_path = os.path.join(str(ws_abs), WORKSPACE_MANIFEST_REL)
+    metadata = read_workspace_metadata(Path(os.path.abspath(os.path.expanduser(str(workspace_dir)))))
+    if metadata.failure is not None:
         raise SessionWorkspaceLoadError(
-            manifest_path,
-            f"failed to load workspace manifest {manifest_path}: {exc}",
-        ) from exc
-
-    if state.source_path is None:
-        return None
-    if state.source_path == state.legacy_path:
+            str(metadata.source_path),
+            f"failed to load workspace manifest {metadata.source_path}: {metadata.detail}",
+        )
+    if metadata.source_path == metadata.legacy_path:
         print(
             f"Warning: workspace manifest found at legacy location "
             f"{WORKSPACE_MANIFEST_LEGACY_REL} — move it to "
             f"{WORKSPACE_MANIFEST_REL}",
             file=sys.stderr,
         )
-    return state.data if isinstance(state.data, dict) else None
+    return metadata
 
 
 def _extract_workspace_defaults(manifest):
@@ -340,19 +325,19 @@ def _extract_workspace_defaults(manifest):
     return _json_safe(defaults)
 
 
-def _resolve_workspace_binding(vault_root, router, manifest):
-    """Resolve the local Brain alias before accepting its canonical workspace link."""
-    from _bootstrap.workspace_binding import resolve_selected_workspace_binding
-    return resolve_selected_workspace_binding(vault_root, router, manifest)
+def _resolve_workspace_binding(vault_root, router, metadata):
+    """Classify the folder's binding against the selected Brain; a session's folder is never explicit here."""
+    from _bootstrap.workspace_validity import resolve_selected_workspace_binding
+    return resolve_selected_workspace_binding(vault_root, router, metadata, explicit=False)
 
 
-def _resolve_workspace_record(vault_root, workspace, manifest, router=None, *, resolution=None):
+def _resolve_workspace_record(workspace, router, resolution):
     """Expose only a canonical hub selected by the exact manifest link."""
     from _common._workspace import BindingState
 
-    state, reference, _guidance, _cause = resolution or _resolve_workspace_binding(vault_root, router or {}, manifest)
-    if not workspace or state not in {BindingState.VALID, BindingState.TERMINAL_INACTIVE}:
+    if not workspace or resolution.state not in {BindingState.VALID, BindingState.TERMINAL_INACTIVE}:
         return None
+    reference = resolution.reference
     entry = router["artefact_index"][reference]
     return {"slug": reference.split("/", 1)[1],
             "workspace_mode": "embedded" if workspace.get("location") == "embedded" else "linked",
@@ -589,22 +574,16 @@ def build_session_model(
     env["obsidian_cli_available"] = obsidian_cli_available
     config_summary = _summarise_config(config)
     workspace_summary = _workspace_summary(workspace_dir, vault_root)
-    workspace_manifest = _load_workspace_manifest(workspace_dir) if workspace_summary else None
+    workspace_metadata = _read_workspace_metadata(workspace_dir) if workspace_summary else None
+    workspace_manifest = workspace_metadata.data if workspace_metadata is not None else None
     workspace_defaults = _extract_workspace_defaults(workspace_manifest)
     workspace_binding = extract_workspace_binding(workspace_manifest)
-    workspace_resolution = _resolve_workspace_binding(vault_root, router, workspace_manifest)
-    workspace_record = _resolve_workspace_record(
-        vault_root,
-        workspace_summary,
-        workspace_manifest,
-        router,
-        resolution=workspace_resolution,
-    )
+    workspace_resolution = _resolve_workspace_binding(vault_root, router, workspace_metadata)
+    workspace_record = _resolve_workspace_record(workspace_summary, router, workspace_resolution)
     workspace_configuration = _workspace_configuration_summary(
         workspace_summary,
         workspace_binding,
         workspace_resolution,
-        manifest=workspace_manifest,
     )
     core_body = _load_session_core_body(vault_root)
     brain_core_version = meta.get("brain_core_version", "")
@@ -652,12 +631,16 @@ def build_session_model(
     if workspace_resolution.state in {BindingState.VALID, BindingState.TERMINAL_INACTIVE}:
         from dataclasses import asdict
         from _common._workspace import workspace_policy
-        reference = workspace_resolution[1]
-        model["workspace_policy"] = {
-            "workspace": reference,
-            "shared": _json_safe(asdict(workspace_policy(router, reference, router["artefact_index"][reference]))),
-            "local": _json_safe(asdict(workspace_policy(router, reference, workspace_manifest.get("defaults", {}), local=True))),
-        }
+        reference = workspace_resolution.reference
+        try:
+            model["workspace_policy"] = {
+                "workspace": reference,
+                "shared": _json_safe(asdict(workspace_policy(router, reference, router["artefact_index"][reference]))),
+                "local": _json_safe(asdict(workspace_policy(router, reference, workspace_manifest.get("defaults", {}), local=True))),
+            }
+        except ValueError:
+            # An inactive hub's policy is not checked (it cannot be repaired until reactivated), so it may be invalid.
+            pass
     if include_command_catalogue:
         model["command_catalogue"] = _load_command_catalogue_route(
             vault_root,

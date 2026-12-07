@@ -31,9 +31,13 @@ ERROR_CODES = frozenset({
     "workspace_hub_invalid",
     "workspace_ownership_invalid",
     "workspace_policy_invalid",
+    "workspace_registry_missing",
     *(binding_code(state) for state in _REPORTED_BINDING_STATES),
 })
-INFO_CODES = frozenset({"workspace_relevance_missing", "workspace_relevance_malformed", "workspace_registry_missing"})
+INFO_CODES = frozenset({"workspace_relevance_missing", "workspace_relevance_malformed"})
+
+# The binding causes that say the selected Brain has no row for the folder's key (DD-083 item 6).
+_MISSING_ROW_CAUSES = frozenset({InvalidBindingCause.UNREGISTERED, InvalidBindingCause.REGISTRATION_MISMATCH})
 
 # Named causes also form the stable evidence vocabulary for judgement findings.
 OWNERSHIP_CAUSES = ("reference", "workspace_parent", "parent", "archived_parent", "membership", "parent_missing", "workspace_mismatch", "lineage")
@@ -78,7 +82,8 @@ def _ownership_failure(graph, record, complete_index):
 
 def workspace_findings(vault_root, router, *, workspace_dir=None, text_reader=None, graph=None):
     from _common._workspace import membership, require_workspace, workspace_policy, canonical_query_workspace
-    from _bootstrap.workspace_binding import load_workspace_manifest_state, resolve_selected_workspace_binding, WorkspaceBindingError
+    from _bootstrap.workspace_binding import read_workspace_metadata
+    from _bootstrap.workspace_validity import resolve_selected_workspace_binding
 
     findings = []
 
@@ -163,52 +168,17 @@ def workspace_findings(vault_root, router, *, workspace_dir=None, text_reader=No
                            "Preserve historical relevance or explicitly correct/remove the tag; create a workspace only when intended, never adopt from tags",
                            severity="info", evidence={"workspace": reference})
     if workspace_dir is not None and workspace_dir.resolve() != Path(vault_root).resolve():
-        manifest_path = str(workspace_dir)
-        try:
-            state = load_workspace_manifest_state(workspace_dir)
-            manifest_path = str(state.manifest_path)
-            binding = resolve_selected_workspace_binding(vault_root, router, state.data)
-            if binding.state is BindingState.VALID:
-                _report_missing_row(vault_root, workspace_dir, binding.reference.split("/", 1)[1], manifest_path, report)
-            elif binding.state in _REPORTED_BINDING_STATES:
-                evidence = {"workspace": binding.reference}
-                if binding.cause is not None:
-                    evidence["cause"] = binding.cause.value
-                report(binding_code(binding.state), manifest_path, binding.guidance or binding.state.value,
-                       "Run brain workspace register for the intended selected Brain; repair local defaults or reactivate the hub as reported",
-                       evidence=evidence)
-        except (WorkspaceBindingError, OSError, ValueError) as exc:
-            # The manifest could not be read: the error's code, not its wording, is the evidence.
-            error = exc.code if isinstance(exc, WorkspaceBindingError) else type(exc).__name__
-            report(binding_code(BindingState.CONFIGURED_INVALID), manifest_path, str(exc),
-                   "Repair the local manifest with brain workspace register / workspace.upgrade",
-                   evidence={"workspace": None, "cause": "manifest", "error": error})
+        metadata = read_workspace_metadata(workspace_dir)
+        manifest_path = str(metadata.source_path or metadata.manifest_path)
+        binding = resolve_selected_workspace_binding(vault_root, router, metadata, explicit=False)
+        if binding.state is BindingState.TERMINAL_INACTIVE:
+            report(binding_code(binding.state), manifest_path, binding.guidance,
+                   "Reactivate the workspace hub before scoped mutation", evidence={"workspace": binding.reference})
+        elif binding.state is BindingState.CONFIGURED_INVALID:
+            details = binding.details
+            # Evidence is the declared condition only; the commands and manual fix are prose (DD-086).
+            evidence = {"reason": details.reason, "field": details.field, "workspace": binding.reference}
+            code = ("workspace_registry_missing" if binding.cause in _MISSING_ROW_CAUSES
+                    else "workspace_binding_configured_invalid")
+            report(code, manifest_path, details.message, details.fix, evidence=evidence)
     return findings
-
-
-def _report_missing_row(vault_root, workspace_dir, key, manifest_path, report):
-    """From the workspace end, the Brain's registry must record this folder for the hub key.
-
-    Report-only (DD-083 item 6): only a caller-anchored check can see it, so no
-    pass acts on it, and ``workspace register`` from this folder writes the row.
-    It reads the rows the Brain end salvages; a registry whose rows cannot be
-    read is the Brain end's finding, not a missing row.
-    """
-    from pathlib import Path
-    import json
-    import shlex
-    from _bootstrap.diagnostics import RegistryCondition, inspect_registry
-    import workspace_registry
-
-    embedded = Path(vault_root) / "_Workspaces" / key
-    if (workspace_registry.is_embedded(vault_root, key)
-            and workspace_registry.canonical_path(workspace_dir) == workspace_registry.canonical_path(embedded)):
-        return
-    registry = inspect_registry(Path(vault_root))
-    if registry.condition in {RegistryCondition.UNREADABLE, RegistryCondition.UNPARSEABLE}:
-        return
-    row = registry.rows.get(workspace_registry.canonical_path(workspace_dir))
-    if not workspace_registry.row_records(row, workspace_dir) or row["slug"] != key:
-        report("workspace_registry_missing", manifest_path,
-               f"The selected Brain's linked workspace registry has no row for {key} at {workspace_dir}.",
-               f"Run brain --vault {shlex.quote(str(vault_root))} workspace register --workspace {shlex.quote(str(workspace_dir))} --request-json {shlex.quote(json.dumps({'slug': key}))}", severity="info")

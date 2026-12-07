@@ -32,7 +32,6 @@ from _common._workspace import BindingState, InvalidBindingCause
 from _lifecycle import workspace_checks
 from _repair_common import JUDGEMENT_FINDINGS
 from test_maintenance_decisions import DECISIONS, NOW, _Clock, _Sibling, _invoke, _read
-from test_workspace_mutation_context import scoped  # noqa: F401 - fixture
 
 
 PLAN = "_Temporal/Plans/20260917-plan~Probe.md"
@@ -186,39 +185,129 @@ def case_binding_terminal_inactive(root, local, app):
     return "workspace_binding_terminal_inactive", str(local / ".brain/local/workspace.yaml"), {"workspace": "workspace/alpha"}
 
 
-def case_binding_configured_invalid_link(root, local, app):
-    return "workspace_binding_configured_invalid", _manifest(local, links="not-a-mapping"), {"workspace": None, "cause": "link"}
+MANIFEST = ".brain/local/workspace.yaml"
 
 
-def case_binding_configured_invalid_brain_slug(root, local, app):
-    return ("workspace_binding_configured_invalid", _manifest(local, slug=""),
-            {"workspace": None, "cause": "brain_slug"})
+def _invalid_binding(local, reason, field=None, workspace=None, code="workspace_binding_configured_invalid"):
+    return code, str(local / MANIFEST), {"reason": reason, "field": field, "workspace": workspace}
 
 
-def case_binding_configured_invalid_alias(root, local, app):
-    return ("workspace_binding_configured_invalid", _manifest(local, brain="unregistered-elsewhere"),
-            {"workspace": "workspace/alpha", "cause": "alias"})
+def case_binding_configured_invalid_malformed_manifest(root, local, app):
+    _manifest(local, links="not-a-mapping")
+    return _invalid_binding(local, "malformed_manifest", "links")
 
 
-def case_binding_configured_invalid_hub(root, local, app):
-    return ("workspace_binding_configured_invalid", _manifest(local, slug="nope"),
-            {"workspace": "workspace/nope", "cause": "hub"})
+def case_binding_configured_invalid_malformed_binding(root, local, app):
+    _manifest(local, slug="")
+    return _invalid_binding(local, "malformed_binding", "slug")
 
 
-def case_binding_configured_invalid_hub_policy(root, local, app):
+def case_binding_configured_invalid_invalid_version(root, local, app):
+    _manifest(local, schema_version=0)
+    return _invalid_binding(local, "invalid_version", "schema_version")
+
+
+def case_binding_configured_invalid_future_version(root, local, app):
+    _manifest(local, schema_version=99)
+    return _invalid_binding(local, "future_version", "schema_version")
+
+
+def case_binding_configured_invalid_brain_unregistered(root, local, app):
+    import vault_registry
+
+    vault_registry.unregister(root)
+    return _invalid_binding(local, "brain_unregistered", "brain")
+
+
+def case_binding_configured_invalid_brain_stale(root, local, app):
+    import vault_registry
+    from test_workspace_validity import _stale_row
+
+    vault_registry.unregister(root)
+    _stale_row(local.parent)
+    _manifest(local, brain="ghost")
+    return _invalid_binding(local, "brain_stale", "brain")
+
+
+def case_binding_configured_invalid_brain_mismatch(root, local, app):
+    _manifest(local, brain="unregistered-elsewhere")
+    return _invalid_binding(local, "brain_mismatch", "brain")
+
+
+def case_binding_configured_invalid_hub_missing(root, local, app):
+    _manifest(local, slug="nope")
+    return _invalid_binding(local, "hub_missing", "slug", "workspace/nope")
+
+
+def case_binding_configured_invalid_hub_invalid(root, local, app):
+    _edit_frontmatter(root, "workspace/alpha", app, workspace="workspace/beta")
+    return _invalid_binding(local, "hub_invalid", "workspace", "workspace/alpha")
+
+
+def case_binding_configured_invalid_hub_inactive(root, local, app):
+    import workspace_registry
+
+    assert app.invoke(ArtefactSetStatusRequest("workspace/alpha", "completed")).status == "ok"
+    workspace_registry.save_registry(root, {})
+    return _invalid_binding(local, "hub_inactive", "status", "workspace/alpha")
+
+
+def case_binding_configured_invalid_hub_policy_invalid(root, local, app):
     _edit_frontmatter(root, "workspace/alpha", app, default_parent="project/vanished")
-    return ("workspace_binding_configured_invalid", str(local / ".brain/local/workspace.yaml"),
-            {"workspace": "workspace/alpha", "cause": "hub_policy"})
+    return _invalid_binding(local, "hub_policy_invalid", "default_parent", "workspace/alpha")
 
 
-def case_binding_configured_invalid_local_defaults(root, local, app):
-    return ("workspace_binding_configured_invalid", _manifest(local, defaults={"parent": "workspace/beta"}),
-            {"workspace": "workspace/alpha", "cause": "local_defaults"})
+def case_binding_configured_invalid_local_defaults_invalid(root, local, app):
+    _manifest(local, defaults={"parent": "workspace/beta"})
+    return _invalid_binding(local, "local_defaults_invalid", "defaults.parent", "workspace/alpha")
 
 
-def case_binding_configured_invalid_manifest(root, local, app):
-    (local / ".brain/local/workspace.yaml").write_text("brain: [unclosed\n")
-    return "workspace_binding_configured_invalid", str(local), {"workspace": None, "cause": "manifest", "error": "invalid_binding"}
+def case_binding_configured_invalid_claims_incomplete(root, local, app):
+    import workspace_registry
+    from brain_test_support import register_other_brain
+
+    workspace_registry.save_registry(root, {})
+    (register_other_brain(local.parent, "other") / ".brain-core/VERSION").unlink()
+    return _invalid_binding(local, "claims_incomplete", None, "workspace/alpha")
+
+
+def case_binding_configured_invalid_workspace_registry_invalid(root, local, app):
+    from test_workspace_validity import _invalid_row_registry
+
+    _invalid_row_registry(root, {})
+    return _invalid_binding(local, "workspace_registry_invalid", None, "workspace/alpha")
+
+
+def case_binding_configured_invalid_workspace_registry_unreadable(root, local, app):
+    import workspace_registry
+
+    (root / workspace_registry.REGISTRY_REL).write_text("{broken\n")
+    return _invalid_binding(local, "workspace_registry_unreadable", None, "workspace/alpha")
+
+
+def case_binding_configured_invalid_upgrade_required(root, local, app):
+    manifest = read_workspace_manifest(local)
+    (local / MANIFEST).write_text(f"brain: {manifest['brain']}\nslug: {manifest['slug']}\n")
+    return _invalid_binding(local, "upgrade_required", "schema_version", "workspace/alpha")
+
+
+def case_registry_missing_unregistered(root, local, app):
+    import workspace_registry
+
+    workspace_registry.save_registry(root, {})
+    return _invalid_binding(local, "unregistered", None, "workspace/alpha", "workspace_registry_missing")
+
+
+def case_registry_missing_registration_mismatch(root, local, app):
+    import workspace_registry
+
+    workspace_registry.save_registry(root, {"beta": {"path": workspace_registry.canonical_path(local)}})
+    return _invalid_binding(local, "registration_mismatch", None, "workspace/alpha", "workspace_registry_missing")
+
+
+def case_binding_configured_invalid_malformed_manifest_yaml(root, local, app):
+    (local / MANIFEST).write_text("brain: [unclosed\n")
+    return _invalid_binding(local, "malformed_manifest")
 
 
 def _plant_out_of_bounds_source(root, tmp_path):
@@ -346,8 +435,15 @@ def test_the_cases_cover_every_classified_code_cause_and_binding_state():
     for cause in workspace_checks.OWNERSHIP_CAUSES:
         if cause != "parent_missing":  # unreachable through the graph: a resolved parent is always indexed
             assert f"case_ownership_{cause}" in covered, cause
-    for cause in InvalidBindingCause:
-        assert f"case_binding_configured_invalid_{cause.value}" in covered, cause
+    missing_row = {InvalidBindingCause.UNREGISTERED, InvalidBindingCause.REGISTRATION_MISMATCH}
+    # Pinned in test_workspace_validity instead: unbound needs an explicitly selected folder, which only
+    # composition selects; the others need a permission refusal or a second full Brain.
+    elsewhere = {InvalidBindingCause.UNBOUND, InvalidBindingCause.MANIFEST_UNREADABLE,
+                 InvalidBindingCause.VAULT_REGISTRY_UNREADABLE, InvalidBindingCause.CLAIMED_ELSEWHERE}
+    for cause in set(InvalidBindingCause) - elsewhere:
+        # A cause saying the Brain has no row for the folder is reported as workspace_registry_missing.
+        stem = "registry_missing" if cause in missing_row else "binding_configured_invalid"
+        assert f"case_{stem}_{cause.value}" in covered, cause
     for state in BindingState:
         if state not in {BindingState.VALID, BindingState.UNCONFIGURED}:
             assert any(name.startswith(f"case_binding_{state.value}") for name in covered), state
@@ -356,7 +452,7 @@ def test_the_cases_cover_every_classified_code_cause_and_binding_state():
 @pytest.mark.parametrize("field,value", [("brain", ""), ("brain", "bad/path"),
     ("slug", ""), ("slug", "bad/path")])
 def test_invalid_current_identity_keeps_typed_cause_without_inferred_reference(field, value):
-    from _common._workspace import resolve_workspace_binding
+    from _common._workspace import BindingObservation, MetadataObservation, resolve_workspace_binding
     from _bootstrap.workspace_schema import classify_workspace_manifest, WorkspaceSchemaError
 
     manifest = {"schema_version": 1, "brain": "brain", "slug": "alpha", field: value}
@@ -364,9 +460,12 @@ def test_invalid_current_identity_keeps_typed_cause_without_inferred_reference(f
         classify_workspace_manifest(manifest)
     assert failure.value.code == "malformed_binding"
     assert failure.value.field == field
-    binding = resolve_workspace_binding({}, manifest)
+    metadata = MetadataObservation(manifest, None, None, failure.value)
+    binding = resolve_workspace_binding({}, BindingObservation(metadata, False, None, None, None))
     assert binding.state is BindingState.CONFIGURED_INVALID
-    assert binding.cause is InvalidBindingCause.BRAIN_SLUG
+    # A link with no valid Brain is malformed metadata too, naming the brain field.
+    assert binding.cause is InvalidBindingCause.MALFORMED_BINDING
+    assert binding.field == field
     assert binding.reference is None
 
 

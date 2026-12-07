@@ -123,11 +123,25 @@ A dismissal is only recorded where a re-detection could reopen it.
    binding state is an enum owned by `_common/_workspace.py`
    (`unconfigured`, `valid`, `terminal_inactive`, `configured_invalid`),
    the finding code is derived from it, and `resolve_workspace_binding`
-   names which step a `configured_invalid` manifest failed (`link`,
-   `brain_slug`, `alias`, `hub`, `hub_policy`, `local_defaults`), so the
-   `workspace_binding_*` codes declare the bound hub and that cause, or
-   `cause: manifest` with the binding error's code when the manifest
-   cannot be read at all. A new binding state can never crash
+   names the first check a `configured_invalid` folder fails, in check
+   order: `manifest_unreadable`, `malformed_manifest`, `malformed_binding`,
+   `invalid_version`, `future_version`, `unbound`, `brain_unregistered`,
+   `brain_stale`, `brain_mismatch`, `vault_registry_unreadable`,
+   `hub_missing`, `hub_invalid`, `hub_inactive`, `hub_policy_invalid`,
+   `local_defaults_invalid`, `unregistered`, `registration_mismatch`,
+   `claimed_elsewhere`, `claims_incomplete`, `workspace_registry_invalid`,
+   `workspace_registry_unreadable` and `upgrade_required`. These are the
+   `details.reason` codes a binding refusal carries. The
+   `workspace_binding_configured_invalid` code declares `reason`, `field`
+   (the first failing manifest key or hub field, or `None`) and the
+   workspace, never the rendered commands or manual fix;
+   `workspace_binding_terminal_inactive` declares the workspace.
+   `unregistered` and `registration_mismatch` are reported as
+   `workspace_registry_missing` with the same evidence (DD-083, amended
+   2026-12-05). Renaming the earlier `link`, `brain_slug`, `alias` and `hub`
+   causes, and replacing `cause: manifest` with the metadata reasons,
+   changed their fingerprints, so a dismissed binding finding reopened
+   once; item 7 holds that this is honest. A new binding state can never crash
    `vault.check`: its code is derived, and the contract test then demands
    a row.
 7. **The transition is honest.** A dismissal recorded before a producer
@@ -214,7 +228,9 @@ paths, the legacy-record transition and the fail-safe demotion through
 `maintenance.list`, `dismiss`, `claim` and `run`;
 `tests/application/test_maintenance_decisions.py` covers the refusal and
 `root_files`; `tests/application/test_workspace_checks.py` pins the
-registry reasons; `tests/application/test_workspace_membership_policy.py`
-covers every binding cause;
+registry reasons; `tests/application/test_workspace_validity.py`
+covers every binding cause in check order, runs every offered fix, and runs
+each cause through each caller except `manifest_unreadable` and `unbound`,
+which `session.start` and composition do not yet report;
 `tests/application/test_launcher_machine_maintenance.py` covers the refusal
 on the machine side.

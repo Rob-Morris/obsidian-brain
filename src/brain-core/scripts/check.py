@@ -56,6 +56,7 @@ from _common import (
 from _lifecycle.frontmatter_repairs import iter_candidate_artefact_markdown_files
 from _lifecycle.text_files import ROOT_BOOTSTRAP_VARIANTS, iter_vault_text_files
 from _common._text_encoding import diagnose_text
+from _common._artefacts import find_archive_dirs
 from _common._frontmatter import _read_frontmatter_stream
 from _repair_common import attach_repair_guidance
 from compile_router import match_convention_rule
@@ -775,48 +776,6 @@ def check_status_folders(vault_root, router, *, ctx=None):
     return findings
 
 
-def _find_archive_dirs(vault_root, art_path):
-    """Find all _Archive/ directories for a living type.
-
-    Returns list of (abs_archive_dir, rel_prefix) tuples. Covers:
-    - Top-level archive: _Archive/{art_path}/ and _Archive/{art_path}/{Project}/
-    - Legacy type-root archive: {Type}/_Archive/
-    - Legacy project-subfolder archives: {Type}/{Project}/_Archive/
-    """
-    dirs = []
-
-    # Top-level _Archive/{art_path}
-    top_archive = os.path.join(vault_root, "_Archive", art_path)
-    if os.path.isdir(top_archive):
-        dirs.append((top_archive, os.path.join("_Archive", art_path)))
-        # Project subfolders within top-level archive
-        for entry in os.listdir(top_archive):
-            sub = os.path.join(top_archive, entry)
-            if os.path.isdir(sub) and not entry.startswith((".", "_")):
-                dirs.append((sub, os.path.join("_Archive", art_path, entry)))
-
-    # Legacy: per-type _Archive/ dirs
-    type_dir = os.path.join(vault_root, art_path)
-    if not os.path.isdir(type_dir):
-        return dirs
-
-    root_archive = os.path.join(type_dir, "_Archive")
-    if os.path.isdir(root_archive):
-        dirs.append((root_archive, os.path.join(art_path, "_Archive")))
-
-    for entry in os.listdir(type_dir):
-        if is_system_dir(entry):
-            continue
-        subfolder = os.path.join(type_dir, entry)
-        if not os.path.isdir(subfolder):
-            continue
-        sub_archive = os.path.join(subfolder, "_Archive")
-        if os.path.isdir(sub_archive):
-            dirs.append((sub_archive, os.path.join(art_path, entry, "_Archive")))
-
-    return dirs
-
-
 def check_archive_metadata(vault_root, router, *, ctx=None):
     """Check _Archive/ files have archiveddate, yyyymmdd- prefix, and terminal status.
 
@@ -835,7 +794,7 @@ def check_archive_metadata(vault_root, router, *, ctx=None):
         if art.get("frontmatter") and art["frontmatter"].get("terminal_statuses"):
             terminal = art["frontmatter"]["terminal_statuses"]
 
-        for archive_dir, rel_prefix in _find_archive_dirs(vault_root, art["path"]):
+        for archive_dir, rel_prefix in find_archive_dirs(vault_root, art["path"]):
             for fname in os.listdir(archive_dir):
                 if not fname.endswith(".md"):
                     continue

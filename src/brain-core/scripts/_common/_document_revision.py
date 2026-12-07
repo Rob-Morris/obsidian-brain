@@ -8,7 +8,7 @@ import hashlib
 from pathlib import Path
 
 
-from ._text_encoding import diagnose_text, UTF8_BOM, UTF16_BOM, UTF32_BOM, TRUNCATED_UTF8
+from ._text_encoding import diagnose_text, REPAIRABLE_TEXT_CODES, UTF8_BOM, UTF16_BOM, UTF32_BOM
 
 REVISION_PREFIX = "sha256:"
 
@@ -19,7 +19,7 @@ class NonStandardVaultTextError(ValueError):
     def __init__(self, source_path, code):
         self.source_path = str(source_path) if source_path is not None else "<document>"
         self.code = code
-        self.remedy = "vault.repair-text" if code in {UTF8_BOM, UTF16_BOM, UTF32_BOM, TRUNCATED_UTF8} else "vault.check"
+        self.remedy = "vault.repair-text" if code in REPAIRABLE_TEXT_CODES else "vault.check"
         super().__init__(f"Cannot read '{self.source_path}': {code}; use {self.remedy}.")
 
 
@@ -32,8 +32,8 @@ class UnreadableVaultTextFilesError(NonStandardVaultTextError):
             raise ValueError("a text scan refusal requires at least one failure")
         self.source_path = "; ".join(path for path, _, _ in self.failures)
         self.code = "unreadable_vault_text_files"
-        clear = {UTF8_BOM, UTF16_BOM, UTF32_BOM, TRUNCATED_UTF8}
-        self.remedy = "vault.repair-text" if all(code in clear for _, code, _ in self.failures) else "vault.check"
+        self.remedy = ("vault.repair-text" if all(code in REPAIRABLE_TEXT_CODES for _, code, _ in self.failures)
+                       else "vault.check")
         ValueError.__init__(self, "Cannot inspect vault text: " + "; ".join(
             f"{path}: {code}; {message}" for path, code, message in self.failures))
 

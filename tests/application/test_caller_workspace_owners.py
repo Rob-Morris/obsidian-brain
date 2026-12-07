@@ -393,8 +393,8 @@ def _linked(root: Path, tmp_path: Path, *, key="linked", brain="command-vault", 
 
 
 def test_workspace_unregister_removes_both_ends_of_the_link(command_vault_clone, tmp_path):
-    from _bootstrap.workspace_binding import read_workspace_manifest
-    from _common._workspace import resolve_workspace_binding
+    from _bootstrap.workspace_binding import read_workspace_manifest, read_workspace_metadata
+    from _bootstrap.workspace_validity import resolve_selected_workspace_binding
 
     root = command_vault_clone.vault_root
     folder = _linked(root, tmp_path)
@@ -406,7 +406,7 @@ def test_workspace_unregister_removes_both_ends_of_the_link(command_vault_clone,
     assert workspace_registry.load_registry(root) == {}
     manifest = read_workspace_manifest(folder)
     assert manifest == {"schema_version": 1, "defaults": {"tags": ["project/demo"]}, "links": {"repository": "demo"}}
-    assert resolve_workspace_binding({}, manifest)[0] == "unconfigured"
+    assert resolve_selected_workspace_binding(root, {}, read_workspace_metadata(folder), explicit=False).state == "unconfigured"
     assert [(effect.kind, effect.subject) for effect in result.committed_effects] == [
         ("workspace.unregister", f"caller-workspace-registration:{folder}"),
         ("workspace.unbound", f"{folder}/.brain/local/workspace.yaml"),

@@ -315,19 +315,20 @@ class TestBuildSessionModel:
             )
 
     def test_registry_cannot_fabricate_an_unresolved_workspace_record(self, tmp_path, monkeypatch, capsys):
+        from _bootstrap.workspace_binding import read_workspace_metadata
+
         fake_registry = types.SimpleNamespace(
             list_workspaces=lambda _vault: (_ for _ in ()).throw(ValueError("registry is broken"))
         )
         monkeypatch.setitem(sys.modules, "workspace_registry", fake_registry)
+        folder = tmp_path / "demo-workspace"
+        manifest = folder / ".brain/local/workspace.yaml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("links:\n  workspace: brain-demo\n")
 
+        resolution = session._resolve_workspace_binding(str(tmp_path), {}, read_workspace_metadata(folder))
         record = session._resolve_workspace_record(
-            str(tmp_path),
-            {
-                "directory": str(tmp_path / "demo-workspace"),
-                "location": "external",
-            },
-            {"links": {"workspace": "brain-demo"}},
-        )
+            {"directory": str(folder), "location": "external"}, {}, resolution)
 
         assert record is None
         assert capsys.readouterr().err == ""

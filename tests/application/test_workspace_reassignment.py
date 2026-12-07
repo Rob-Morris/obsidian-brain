@@ -12,7 +12,6 @@ from _application.registry import current_application_catalogue
 from _common import parse_frontmatter, serialize_frontmatter
 from _lifecycle.derived_cache_state import require_fresh_compiled_router
 from command_application import application_for
-from test_workspace_mutation_context import scoped
 from test_workspace_skill_preparation import MatchingAdmission
 
 scenarios("../features/workspace_reassignment.feature")

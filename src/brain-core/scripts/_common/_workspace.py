@@ -1,11 +1,14 @@
 """Workspace identity, membership and policy rules shared by domain owners."""
 
 from enum import Enum
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from _workspace_contract import WorkspacePolicy
 
 from ._slugs import validate_key
+
+if TYPE_CHECKING:
+    from _bootstrap.workspace_schema import ManifestClassification, WorkspaceSchemaError
 
 
 class BindingState(str, Enum):
@@ -18,23 +21,142 @@ class BindingState(str, Enum):
 
 
 class InvalidBindingCause(str, Enum):
-    """Which step of binding resolution a ``CONFIGURED_INVALID`` manifest failed, in resolution order."""
+    """Why a ``CONFIGURED_INVALID`` binding failed; each value is a refusal's ``details.reason`` code.
 
-    LINK = "link"
-    BRAIN_SLUG = "brain_slug"
-    ALIAS = "alias"
-    HUB = "hub"
-    HUB_POLICY = "hub_policy"
-    LOCAL_DEFAULTS = "local_defaults"
+    Members follow the check order: metadata, the Brain, the hub, hub policy
+    and local defaults, registration, then the current schema.
+    """
+
+    MANIFEST_UNREADABLE = "manifest_unreadable"
+    MALFORMED_MANIFEST = "malformed_manifest"
+    MALFORMED_BINDING = "malformed_binding"
+    INVALID_VERSION = "invalid_version"
+    FUTURE_VERSION = "future_version"
+    UNBOUND = "unbound"
+    BRAIN_UNREGISTERED = "brain_unregistered"
+    BRAIN_STALE = "brain_stale"
+    BRAIN_MISMATCH = "brain_mismatch"
+    VAULT_REGISTRY_UNREADABLE = "vault_registry_unreadable"
+    HUB_MISSING = "hub_missing"
+    HUB_INVALID = "hub_invalid"
+    HUB_INACTIVE = "hub_inactive"
+    HUB_POLICY_INVALID = "hub_policy_invalid"
+    LOCAL_DEFAULTS_INVALID = "local_defaults_invalid"
+    UNREGISTERED = "unregistered"
+    REGISTRATION_MISMATCH = "registration_mismatch"
+    CLAIMED_ELSEWHERE = "claimed_elsewhere"
+    CLAIMS_INCOMPLETE = "claims_incomplete"
+    WORKSPACE_REGISTRY_INVALID = "workspace_registry_invalid"
+    WORKSPACE_REGISTRY_UNREADABLE = "workspace_registry_unreadable"
+    UPGRADE_REQUIRED = "upgrade_required"
+
+
+class MetadataFailure(str, Enum):
+    """Why a folder's manifest could not be read at all."""
+
+    UNREADABLE = "unreadable"
+    MALFORMED = "malformed"
+
+
+class BrainRow(str, Enum):
+    """What this machine's vault registry holds for the Brain ID a manifest names."""
+
+    LIVE_AT_SELECTED = "live_at_selected"
+    NONE = "none"
+    LIVE_ELSEWHERE = "live_elsewhere"
+    STALE = "stale"
+    NOT_LOCAL = "not_local"
+    UNREADABLE = "unreadable"
+
+
+class WorkspaceRegistryState(str, Enum):
+    """Whether the selected Brain's workspace registry can be read, and whether every row in it is usable."""
+
+    HEALTHY = "healthy"
+    INVALID_ROWS = "invalid_rows"
+    UNPARSEABLE = "unparseable"
+    UNSUPPORTED_SCHEMA = "unsupported_schema"
+    UNREADABLE = "unreadable"
+
+
+class MetadataObservation(NamedTuple):
+    """One typed read of a folder's manifest: its mapping, or why it has none, and its schema verdict."""
+
+    data: dict | None
+    failure: MetadataFailure | None
+    classification: "ManifestClassification | None"
+    schema_error: "WorkspaceSchemaError | None"
+
+
+class BrainObservation(NamedTuple):
+    """The manifest's Brain ID row and the selected Brain's own ID, from one vault-registry read."""
+
+    row: BrainRow
+    selected_id: str | None
+
+
+class HubObservation(NamedTuple):
+    """Filesystem facts about the declared hub the router alone cannot show.
+
+    ``file_present`` answers for an indexed hub. Only when the identity index
+    has no hub are the archive and the hub files searched: ``archived`` and
+    ``nonstandard`` find the key, and ``blocked`` says some file could not be
+    read, so it may hold the key.
+    """
+
+    file_present: bool | None = None
+    archived: bool = False
+    nonstandard: bool = False
+    blocked: bool = False
+
+
+class RegistrationObservation(NamedTuple):
+    """The selected Brain's registry for this folder, from one inspection, and other Brains' claims.
+
+    ``claims_incomplete`` says another registered Brain could not be read for
+    claims as strictly as ``register`` reads it.
+    """
+
+    condition: WorkspaceRegistryState
+    recorded_key: str | None
+    embedded: bool
+    claimed: bool
+    claims_incomplete: bool = False
+
+
+class BindingObservation(NamedTuple):
+    """Everything the classifier reads besides the router; the caller makes every read."""
+
+    metadata: MetadataObservation
+    explicit: bool
+    brain: BrainObservation | None
+    hub: HubObservation | None
+    registration: RegistrationObservation | None
 
 
 class WorkspaceBinding(NamedTuple):
-    """The resolved binding: state, the canonical hub reference once known, guidance and the failed step."""
+    """The classifier's verdict: state, the canonical hub once known, and for an invalid binding its cause,
+    the failing manifest keys or hub fields in check order, and the facets its builder needs."""
 
     state: BindingState
     reference: str | None
-    guidance: str | None
     cause: InvalidBindingCause | None = None
+    fields: tuple[str, ...] = ()
+    facets: frozenset = frozenset()
+
+    @property
+    def field(self):
+        """The first failing field in check order, or ``None``."""
+        return self.fields[0] if self.fields else None
+
+
+class BindingFacet(str, Enum):
+    """Refines a cause for its builder; never changes the reason."""
+
+    STALE_ROUTER = "stale_router"
+    ARCHIVED = "archived"
+    NONSTANDARD = "nonstandard"
+    BLOCKED = "blocked"
 
 
 class OwnershipRuleError(ValueError):
@@ -182,15 +304,36 @@ def validate_default_parent(router, reference, parent):
     return canonical
 
 
+def _policy_keys(local):
+    """The parent and tags keys of shared hub policy, or of a folder's local defaults."""
+    return ("parent", "tags") if local else ("default_parent", "default_tags")
+
+
 def workspace_policy(router, reference, fields, *, local=False):
     """Validate shared policy or the local defaults mapping against one identity."""
     if not isinstance(fields, dict):
         raise ValueError("Workspace policy must be a mapping")
-    parent_key, tags_key = ("parent", "tags") if local else ("default_parent", "default_tags")
+    parent_key, tags_key = _policy_keys(local)
     parent = fields.get(parent_key)
     if parent is not None:
         parent = validate_default_parent(router, reference, parent)
     return WorkspacePolicy(parent, normalise_tags(fields.get(tags_key, [])))
+
+
+def policy_failures(router, reference, fields, *, local=False):
+    """Every key of a policy mapping that fails, in check order, without stopping at the first."""
+    parent_key, tags_key = _policy_keys(local)
+    failures = []
+    if fields.get(parent_key) is not None:
+        try:
+            validate_default_parent(router, reference, fields[parent_key])
+        except ValueError:
+            failures.append(parent_key)
+    try:
+        normalise_tags(fields.get(tags_key, []))
+    except ValueError:
+        failures.append(tags_key)
+    return tuple(failures)
 
 
 def manifest_workspace_reference(manifest):
@@ -205,38 +348,148 @@ def manifest_workspace_reference(manifest):
     return workspace_reference(classification.slug, bare=True)
 
 
-def resolve_workspace_binding(router, manifest, *, brain_binding_error=None):
-    """Classify local intent without promoting registry or path evidence to identity."""
-    if manifest is None:
-        return WorkspaceBinding(BindingState.UNCONFIGURED, None, None)
-    from _bootstrap.workspace_binding import states_a_link
+_SCHEMA_CAUSES = {
+    "malformed_manifest": InvalidBindingCause.MALFORMED_MANIFEST,
+    "malformed_binding": InvalidBindingCause.MALFORMED_BINDING,
+    "invalid_version": InvalidBindingCause.INVALID_VERSION,
+    "future_version": InvalidBindingCause.FUTURE_VERSION,
+}
+_UNREADABLE_REGISTRY = frozenset({WorkspaceRegistryState.UNPARSEABLE, WorkspaceRegistryState.UNSUPPORTED_SCHEMA,
+                                  WorkspaceRegistryState.UNREADABLE})
 
-    if not states_a_link(manifest) and isinstance(manifest.get("links", {}), dict):
-        # Neither link field: an unlinked manifest whose defaults wait for the next setup.
-        return WorkspaceBinding(BindingState.UNCONFIGURED, None, None)
-    reference = None
-    from _bootstrap.workspace_schema import WorkspaceSchemaError
-    # Each step names itself before it runs, so the failure reports the step rather than its wording.
-    cause = InvalidBindingCause.LINK
+
+def _invalid(cause, reference=None, fields=(), facets=()):
+    return WorkspaceBinding(BindingState.CONFIGURED_INVALID, reference, cause, tuple(fields), frozenset(facets))
+
+
+def _observed(value, kind, step):
+    if not isinstance(value, kind):
+        raise TypeError(f"the {step} check needs a {kind.__name__}, got {type(value).__name__}")
+    return value
+
+
+def resolve_workspace_binding(router, observed):
+    """Classify one folder's binding in check order; the first unmet requirement is the cause.
+
+    The checks are (1) metadata, (2) the Brain, (3) the hub, (4) hub policy and
+    local defaults, (5) registration and (6) the current schema. An inactive
+    hub looks ahead at step 3: it is valid only on a registered folder with
+    current metadata, and then step 4 is not checked. An embedded workspace's
+    own folder needs no row, so the workspace registry never affects it. This
+    rule makes no reads: ``observed`` carries every fact besides the router.
+    """
+    if not isinstance(router, dict):
+        raise TypeError("the binding classifier needs the compiled router mapping")
+    observed = _observed(observed, BindingObservation, "binding")
+    metadata = _observed(observed.metadata, MetadataObservation, "metadata")
+    from _bootstrap.workspace_schema import ManifestCompatibility, declared_link
+
+    # (1) Metadata, in any supported schema; an outdated schema is not yet a failure.
+    if metadata.failure is MetadataFailure.UNREADABLE:
+        return _invalid(InvalidBindingCause.MANIFEST_UNREADABLE)
+    if metadata.failure is MetadataFailure.MALFORMED:
+        return _invalid(InvalidBindingCause.MALFORMED_MANIFEST)
+    data = metadata.data
+    # Links that are not a mapping cannot be read as unlinked either.
+    link = declared_link(data) if data is not None else None
+    states_link = link is not None and (link.declared or not isinstance(data.get("links", {}), dict))
+    if metadata.schema_error is not None and (states_link or observed.explicit):
+        error = metadata.schema_error
+        return _invalid(_SCHEMA_CAUSES[error.code], fields=(error.field,) if error.field else ())
+    if not states_link:
+        # An unlinked folder: global context, unless it was selected explicitly.
+        if observed.explicit:
+            return _invalid(InvalidBindingCause.UNBOUND)
+        return WorkspaceBinding(BindingState.UNCONFIGURED, None)
+    classification = metadata.classification
+
+    # (2) The Brain the metadata names, against the selected Brain.
+    brain = _observed(observed.brain, BrainObservation, "Brain")
+    if brain.row is BrainRow.UNREADABLE:
+        return _invalid(InvalidBindingCause.VAULT_REGISTRY_UNREADABLE)
+    if brain.row is not BrainRow.LIVE_AT_SELECTED:
+        if brain.selected_id is None and brain.row is BrainRow.NONE:
+            cause = InvalidBindingCause.BRAIN_UNREGISTERED
+        elif brain.selected_id is None and brain.row is BrainRow.STALE:
+            cause = InvalidBindingCause.BRAIN_STALE
+        else:
+            cause = InvalidBindingCause.BRAIN_MISMATCH
+        return _invalid(cause, fields=("brain",))
+
+    # (3) The hub: present, a valid workspace identity, and active unless the folder is registered and current.
+    reference = workspace_reference(classification.slug, bare=True)
+    hub = _observed(observed.hub, HubObservation, "hub")
+    registration = _observed(observed.registration, RegistrationObservation, "registration")
+    entry = (router.get("artefact_index") or {}).get(reference)
+    if entry is None:
+        if hub.archived:
+            return _invalid(InvalidBindingCause.HUB_INACTIVE, reference, facets=(BindingFacet.ARCHIVED,))
+        if hub.nonstandard:
+            return _invalid(InvalidBindingCause.HUB_INVALID, reference, facets=(BindingFacet.NONSTANDARD,))
+        if hub.blocked:
+            return _invalid(InvalidBindingCause.HUB_INVALID, reference, facets=(BindingFacet.BLOCKED,))
+        return _invalid(InvalidBindingCause.HUB_MISSING, reference, (link.slug_field,))
+    if hub.file_present is False:
+        return _invalid(InvalidBindingCause.HUB_MISSING, reference, (link.slug_field,), (BindingFacet.STALE_ROUTER,))
+    if entry.get("type") != "living/workspace":
+        return _invalid(InvalidBindingCause.HUB_INVALID, reference, ("type",))
     try:
-        reference = manifest_workspace_reference(manifest)
-        cause = InvalidBindingCause.ALIAS
-        if brain_binding_error:
-            raise ValueError(brain_binding_error)
-        cause = InvalidBindingCause.HUB
-        entry = require_workspace(router, reference)
-        cause = InvalidBindingCause.HUB_POLICY
-        workspace_policy(router, reference, entry)
-        cause = InvalidBindingCause.LOCAL_DEFAULTS
-        workspace_policy(router, reference, manifest.get("defaults", {}), local=True)
-        if is_terminal(router, entry):
-            return WorkspaceBinding(BindingState.TERMINAL_INACTIVE, reference,
-                                    f"Reactivate {reference} before scoped mutation.")
-        return WorkspaceBinding(BindingState.VALID, reference, None)
-    except ValueError as exc:
-        if isinstance(exc, WorkspaceSchemaError) and exc.field in {"brain", "slug"}:
-            cause = InvalidBindingCause.BRAIN_SLUG
-        return WorkspaceBinding(BindingState.CONFIGURED_INVALID, reference, str(exc), cause)
+        membership(reference, entry)
+    except ValueError:
+        return _invalid(InvalidBindingCause.HUB_INVALID, reference, ("workspace",))
+    try:
+        validate_ownership(reference, entry, router.get("artefact_index", {}))
+    except ValueError:
+        return _invalid(InvalidBindingCause.HUB_INVALID, reference, ("parent",))
+    current = classification.compatibility is ManifestCompatibility.CURRENT
+    readable = registration.condition not in _UNREADABLE_REGISTRY
+    registered = registration.embedded or (readable and registration.recorded_key == classification.slug)
+    if is_terminal(router, entry):
+        if registered and current:
+            return WorkspaceBinding(BindingState.TERMINAL_INACTIVE, reference)
+        return _invalid(InvalidBindingCause.HUB_INACTIVE, reference, ("status",))
+
+    # (4) Hub policy, then local defaults; every failing field, so one fix clears them all.
+    shared = policy_failures(router, reference, entry)
+    if shared:
+        return _invalid(InvalidBindingCause.HUB_POLICY_INVALID, reference, shared)
+    defaults = data.get("defaults", {})
+    if not isinstance(defaults, dict):
+        return _invalid(InvalidBindingCause.LOCAL_DEFAULTS_INVALID, reference, ("defaults",))
+    local = policy_failures(router, reference, defaults, local=True)
+    if local:
+        return _invalid(InvalidBindingCause.LOCAL_DEFAULTS_INVALID, reference,
+                        tuple(f"defaults.{name}" for name in local))
+
+    # (5) Registration, then (6) the current schema.
+    if registration.embedded:
+        cause = None if current else InvalidBindingCause.UPGRADE_REQUIRED
+        return _schema_verdict(cause, reference)
+    if not readable:
+        return _invalid(InvalidBindingCause.WORKSPACE_REGISTRY_UNREADABLE, reference)
+    # Claims are observed only for a folder not registered with current metadata; register and upgrade refuse them.
+    if registration.claimed:
+        return _invalid(InvalidBindingCause.CLAIMED_ELSEWHERE, reference)
+    if registered:
+        cause = None if current else InvalidBindingCause.UPGRADE_REQUIRED
+    elif registration.recorded_key is None:
+        cause = InvalidBindingCause.UNREGISTERED
+        # Only register needs every other Brain read; upgrade tolerates one it cannot reach.
+        if current and registration.claims_incomplete:
+            return _invalid(InvalidBindingCause.CLAIMS_INCOMPLETE, reference)
+    else:
+        cause = InvalidBindingCause.REGISTRATION_MISMATCH
+    # Every fix that writes the registry decodes it strictly, so invalid rows elsewhere block it first.
+    if cause is not None and registration.condition is WorkspaceRegistryState.INVALID_ROWS:
+        return _invalid(InvalidBindingCause.WORKSPACE_REGISTRY_INVALID, reference)
+    return _schema_verdict(cause, reference)
+
+
+def _schema_verdict(cause, reference):
+    if cause is None:
+        return WorkspaceBinding(BindingState.VALID, reference)
+    fields = ("schema_version",) if cause is InvalidBindingCause.UPGRADE_REQUIRED else ()
+    return _invalid(cause, reference, fields)
 
 
 from _workspace_contract import WorkspaceMatch

@@ -375,3 +375,64 @@ def offline_install_env(env, directory):
         write_fake_launcher(launcher, cversion=None, venv="ok")
     env["BRAIN_VENV_LAUNCHER"] = str(launcher)
     return env
+
+
+class CallerFilesystem:
+    """The caller-filesystem provider caller-local workspace commands require."""
+
+    provider_id = "caller_filesystem"
+    available = True
+
+
+def caller_application(root, workspace=None):
+    """A portable-tier test application able to run caller-local workspace commands from ``workspace``."""
+    from _application.context import Capability
+    from _application.types import Availability, DependencyTier
+    from command_application import application_for
+
+    return application_for(root, workspace_dir=workspace, dependency_tier=DependencyTier.PORTABLE,
+        providers=(CallerFilesystem(),), capabilities=(Capability("caller_filesystem", Availability.AVAILABLE),))
+
+
+class LauncherAuthority:
+    """An authority that records each check and allows or denies all of them."""
+
+    def __init__(self, allowed=True):
+        self.allowed = allowed
+        self.calls = []
+
+    def allows(self, **request):
+        self.calls.append(request)
+        return self.allowed
+
+
+class LauncherReceipts:
+    """A receipt writer that keeps every receipt in memory."""
+
+    def __init__(self):
+        self.values = []
+
+    def write(self, value):
+        self.values.append(value)
+
+
+class LauncherClock:
+    def now(self):
+        from datetime import datetime, timezone
+
+        return datetime.now(timezone.utc)
+
+
+def launcher_context(tmp_path, root=None, folder=None, **kwargs):
+    """A local-operator launcher context selecting Brain ``root`` and workspace ``folder``."""
+    cli = Path(__file__).resolve().parents[1] / "cli"
+    if str(cli) not in sys.path:
+        sys.path.insert(0, str(cli))
+    from _launcher.context import LauncherContext, ProviderBindings
+
+    return LauncherContext(profile="local-operator", authority=LauncherAuthority(),
+        providers=ProviderBindings((CallerFilesystem(),)), correlation_id="workspace-tests",
+        invocation_id="workspace-tests", receipt_writer=LauncherReceipts(), clock=LauncherClock(),
+        caller_dir=tmp_path.resolve(), home_dir=(tmp_path / "home").resolve(),
+        cli_version="5.0.1", cli_binary=(tmp_path / "bin/brain").resolve(),
+        current_vault=root, workspace_dir=folder, **kwargs)

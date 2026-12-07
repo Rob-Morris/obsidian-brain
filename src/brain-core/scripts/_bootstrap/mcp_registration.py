@@ -525,15 +525,14 @@ def plan_target_admission(plan, vault: Path, target: Path) -> None:
     if target == vault or target.is_relative_to(vault / "_Workspaces"):
         return None
     from _bootstrap.workspace_binding import read_workspace_manifest
+    from _bootstrap.recovery_commands import brain_command
     from _bootstrap.workspace_schema import require_current_workspace_manifest, WorkspaceSchemaError
-    import shlex
 
     try:
         return require_current_workspace_manifest(read_workspace_manifest(target))
     except WorkspaceSchemaError as exc:
         if exc.code == "upgrade_required":
-            command = shlex.join(["brain", "--vault", str(vault), "workspace", "upgrade",
-                                  "--workspace", str(target)])
+            command = brain_command("workspace", "upgrade", vault=vault, workspace=target)
             raise ValueError(f"workspace_upgrade_required: {exc}. Run `{command}`") from exc
         raise
 

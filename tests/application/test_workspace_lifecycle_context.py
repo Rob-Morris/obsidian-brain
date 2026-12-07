@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 
 import pytest
+import workspace_registry
 from pytest_bdd import given, scenarios, when, then
 
 from _application.artefact.archive import ArtefactArchiveRequest
@@ -29,7 +30,7 @@ from _bootstrap.workspace_binding import read_workspace_manifest, save_workspace
 from _common import parse_frontmatter, serialize_frontmatter, document_revision_at
 from _lifecycle.derived_cache_state import require_fresh_compiled_router
 from command_application import application_for
-from test_workspace_mutation_context import scoped, create_request, edit_request
+from test_workspace_mutation_context import create_request, edit_request
 from test_workspace_skill_preparation import MatchingAdmission
 
 
@@ -249,6 +250,8 @@ def test_hub_active_local_binding_blocks_key_change_without_members(scoped):
     app = application_for(root)
     assert app.invoke(WorkspaceCreateRequest("empty")).status == "ok"
     save_workspace_manifest_data(workspace, {"schema_version": 1, "brain": "brain", "slug": "empty"})
+    workspace_registry.save_registry(root, {})
+    workspace_registry.register_workspace(root, "empty", workspace)
     bound = application_for(root, workspace_dir=workspace)
     result = bound.invoke(ArtefactSetKeyRequest("workspace/empty", "renamed", workspace_context=WorkspaceSelector("global")))
     assert result.status == "error" and "slug" in result.error.message
@@ -260,7 +263,8 @@ def test_known_folder_registrations_protect_hub_without_caller_context(scoped, m
     root, workspace, _app, _parents = scoped
     app = application_for(root)
     assert app.invoke(WorkspaceCreateRequest("registered")).status == "ok"
-    folders = (workspace, workspace.parent / "second-folder")
+    # The scoped folder is registered for alpha; these two folders record the hub under test.
+    folders = (workspace.parent / "first-folder", workspace.parent / "second-folder")
     for folder in folders:
         workspace_registry.register_workspace(root, "registered", folder)
     hub = require_fresh_compiled_router(root)["artefact_index"]["workspace/registered"]["path"]
@@ -279,10 +283,11 @@ def test_known_registration_does_not_prevent_terminal_workspace_status(scoped):
     root, workspace, _app, _parents = scoped
     app = application_for(root)
     assert app.invoke(WorkspaceCreateRequest("registered")).status == "ok"
-    workspace_registry.register_workspace(root, "registered", workspace)
+    folder = workspace.parent / "registered-folder"
+    workspace_registry.register_workspace(root, "registered", folder)
     result = app.invoke(ArtefactSetStatusRequest("workspace/registered", "completed"))
     assert result.status == "ok", result
-    assert workspace_registry.load_registry_strict(root)[str(workspace)]["slug"] == "registered"
+    assert workspace_registry.load_registry_strict(root)[workspace_registry.canonical_path(folder)]["slug"] == "registered"
 
 
 def test_registration_added_after_preparation_blocks_hub_change(scoped):
@@ -293,12 +298,13 @@ def test_registration_added_after_preparation_blocks_hub_change(scoped):
     request = ArtefactSetKeyRequest("workspace/empty", "changed")
     entry = current_application_catalogue().resolve(request)
     binding = entry.preparation.prepare(app._context, request)
-    workspace_registry.register_workspace(root, "empty", workspace)
+    folder = workspace.parent / "empty-folder"
+    workspace_registry.register_workspace(root, "empty", folder)
     admission = MatchingAdmission(binding)
     result = entry.executor(replace(app._context, admission=admission), request)
     assert result.status == "error" and result.effects == "none", result
     assert admission.calls == 0
-    assert str(workspace) in result.error.message
+    assert str(folder) in result.error.message
 
 
 @pytest.mark.parametrize("operation", ["key", "archive", "delete"])

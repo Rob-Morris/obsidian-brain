@@ -129,28 +129,28 @@ class WorkspaceMutationPayload:
 def resolve_mutation_context(context, router, selector, *, parent=OMITTED, creation=False,
                              explicit_tags=(), workspace_identity=False):
     """Validate startup intent even for overrides, then resolve one policy snapshot."""
-    from _bootstrap.workspace_binding import load_workspace_manifest_state, resolve_selected_workspace_binding, WorkspaceBindingError
+    from _bootstrap.workspace_binding import read_workspace_metadata
+    from _bootstrap.workspace_validity import resolve_selected_workspace_binding
     from _common import document_revision_at, resolve_parent_reference
     from _common._workspace import BindingState, membership, normalise_tags, require_workspace, workspace_policy
     import vault_registry
     from pathlib import Path
 
     sources = []
-    manifest = None
+    metadata = None
     if (context.workspace_dir is not None
             and context.workspace_dir.resolve() != context.selected_brain.vault_root.resolve()):
-        try:
-            state = load_workspace_manifest_state(context.workspace_dir)
-        except WorkspaceBindingError as exc:
-            raise ValueError(f"Invalid workspace binding: {exc}; run brain workspace register") from exc
-        manifest = state.data
-        for path in (state.manifest_path, state.legacy_path):
+        metadata = read_workspace_metadata(context.workspace_dir)
+    # Composition has already refused an explicitly selected folder with no binding.
+    binding = resolve_selected_workspace_binding(context.selected_brain.vault_root, router, metadata, explicit=False)
+    if binding.state not in {BindingState.VALID, BindingState.UNCONFIGURED}:
+        raise ValueError(f"Workspace binding is {binding.state.value}: {binding.guidance}")
+    manifest = metadata.data if metadata is not None else None
+    if metadata is not None:
+        for path in (metadata.manifest_path, metadata.legacy_path):
             sources.append(ObservedResource("workspace-manifest", str(path),
                 content_digest(path.read_bytes()) if path.exists() else None))
-    state, bound_workspace, guidance, _cause = resolve_selected_workspace_binding(
-        context.selected_brain.vault_root, router, manifest)
-    if state not in {BindingState.VALID, BindingState.UNCONFIGURED}:
-        raise ValueError(f"Workspace binding is {state.value}: {guidance}")
+    bound_workspace = binding.reference
     if bound_workspace is not None:
         bound_hub = router["artefact_index"][bound_workspace]
         sources.append(ObservedResource("workspace-source", bound_workspace,

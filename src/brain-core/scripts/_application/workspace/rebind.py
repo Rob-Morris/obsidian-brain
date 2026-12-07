@@ -145,8 +145,8 @@ def execute(context, request):
                 effects.extend(CommittedEffect("workspace.rebound", str(change.path)) for change in changes)
     except (OSError, ValueError, WorkspaceBindingError, MutationLockError, FileTransactionError) as exc:
         if effects:
-            import shlex
-            recovery = f"brain workspace upgrade --workspace {shlex.quote(str(target))}"
+            from _bootstrap.workspace_binding import read_workspace_metadata, workspace_upgrade_command
+            recovery = workspace_upgrade_command(target, read_workspace_metadata(target).data)
             exc = ValueError(f"{exc}. The folder manifest remains authoritative; review and repair its selected "
                              f"registration with {recovery}; explicitly repair stale rows in the other Brain.")
         return registration_error(request, exc, effects)

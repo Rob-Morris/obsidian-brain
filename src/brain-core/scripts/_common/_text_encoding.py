@@ -12,6 +12,8 @@ UTF16_BOM = "utf16_bom"
 UTF8_BOM = "utf8_bom"
 TRUNCATED_UTF8 = "truncated_utf8"
 NOT_UTF8 = "not_utf8"
+# The codes a lossless conversion can repair, so vault.repair-text is their remedy.
+REPAIRABLE_TEXT_CODES = frozenset({UTF8_BOM, UTF16_BOM, UTF32_BOM, TRUNCATED_UTF8})
 NOT_TEXT = "not_text"
 
 

@@ -8,8 +8,6 @@ import vault_registry
 from _bootstrap.workspace_binding import read_workspace_manifest, save_workspace_manifest_data
 from _common._workspace import (membership, resolve_workspace_binding, validate_ownership,
                                workspace_policy, workspace_reference)
-from _application.context import Capability
-from _application.types import Availability, DependencyTier
 from _application.workspace.register import WorkspaceRegisterRequest, execute as setup, prepare_register
 from _application.workspace.create import WorkspaceCreateRequest
 from _application.workspace.update_policy import WorkspaceUpdatePolicyRequest
@@ -19,13 +17,7 @@ from compile_router import _hash_index_payload
 from test_workspace_skill_preparation import MatchingAdmission
 
 
-class CallerFilesystem:
-    provider_id = "caller_filesystem"
-
-
-def application(root, workspace=None):
-    return application_for(root, workspace_dir=workspace, dependency_tier=DependencyTier.PORTABLE,
-        providers=(CallerFilesystem(),), capabilities=(Capability("caller_filesystem", Availability.AVAILABLE),))
+from brain_test_support import caller_application as application
 
 
 def router():
@@ -110,22 +102,37 @@ def test_default_parent_rejects_unscoped_and_other_workspace_ownership(scope):
 
 
 def test_binding_states_are_exact_and_terminal_identity_survives():
-    from _common._workspace import BindingState, InvalidBindingCause
+    from _bootstrap.workspace_schema import WorkspaceSchemaError, classify_workspace_manifest
+    from _common._workspace import (BindingObservation, BindingState, BrainObservation, BrainRow, HubObservation,
+                                    InvalidBindingCause, MetadataObservation, RegistrationObservation,
+                                    WorkspaceRegistryState)
+
+    def resolve(view, manifest, row=BrainRow.LIVE_AT_SELECTED):
+        try:
+            classification, error = classify_workspace_manifest(manifest), None
+        except WorkspaceSchemaError as exc:
+            classification, error = None, exc
+        observed = BindingObservation(
+            MetadataObservation(manifest, None, classification, error), False,
+            BrainObservation(row, "demo-brain"), HubObservation(file_present=True),
+            RegistrationObservation(WorkspaceRegistryState.HEALTHY, (manifest or {}).get("slug"), False, False))
+        return resolve_workspace_binding(view, observed)
 
     view = router()
-    assert resolve_workspace_binding(view, None)[0] is BindingState.UNCONFIGURED
-    assert resolve_workspace_binding(view, {"slug": "demo", "defaults": {"tags": ["x"]}})[0] == "unconfigured"
+    assert resolve(view, None)[0] is BindingState.UNCONFIGURED
+    assert resolve(view, {"slug": "demo", "defaults": {"tags": ["x"]}})[0] == "unconfigured"
     manifest = {"schema_version": 1, "brain": "demo-brain", "slug": "demo"}
-    assert resolve_workspace_binding(view, {"links": "not-a-mapping"})[0] == "configured_invalid"
-    assert resolve_workspace_binding(view, manifest, brain_binding_error="no").cause is InvalidBindingCause.ALIAS
-    assert resolve_workspace_binding(view, {**manifest, "slug": "nope"}).cause is InvalidBindingCause.HUB
-    assert resolve_workspace_binding(view, {**manifest, "defaults": {"parent": "project/nope"}}).cause is InvalidBindingCause.LOCAL_DEFAULTS
-    assert resolve_workspace_binding(view, manifest)[:2] == ("valid", "workspace/demo")
-    assert resolve_workspace_binding(view, manifest).cause is None
+    assert resolve(view, {"links": "not-a-mapping"})[0] == "configured_invalid"
+    assert resolve(view, manifest, BrainRow.LIVE_ELSEWHERE).cause is InvalidBindingCause.BRAIN_MISMATCH
+    assert resolve(view, {**manifest, "slug": "nope"}).cause is InvalidBindingCause.HUB_MISSING
+    assert resolve(view, {**manifest, "defaults": {"parent": "project/nope"}}).cause is InvalidBindingCause.LOCAL_DEFAULTS_INVALID
+    assert resolve(view, manifest)[:2] == ("valid", "workspace/demo")
+    assert resolve(view, manifest).cause is None
     view["artefact_index"]["workspace/demo"]["status"] = "completed"
-    assert resolve_workspace_binding(view, manifest)[0] == "terminal_inactive"
+    assert resolve(view, manifest)[0] == "terminal_inactive"
+    view["artefact_index"]["workspace/demo"]["status"] = "active"
     view["artefact_index"]["workspace/demo"]["default_parent"] = "project/nope"
-    assert resolve_workspace_binding(view, manifest).cause is InvalidBindingCause.HUB_POLICY
+    assert resolve(view, manifest).cause is InvalidBindingCause.HUB_POLICY_INVALID
 
 
 @pytest.mark.parametrize("field,value", [("workspace", "workspace/demo"), ("status", "completed"),
@@ -359,5 +366,7 @@ def test_session_rejects_manifest_bound_to_another_or_missing_brain(command_vaul
     assert "selected Brain" in model["workspace_configuration"]["guidance"]
     assert model.get("workspace_record") is None
     save_workspace_manifest_data(workspace, {**manifest, "brain": "brain-a"})
+    import workspace_registry
+    workspace_registry.register_workspace(root, "same-key", workspace)
     valid = build_session_model(view, str(root), workspace_dir=str(workspace))
     assert valid["workspace_configuration"]["binding_status"] == "valid"

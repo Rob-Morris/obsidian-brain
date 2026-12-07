@@ -483,19 +483,22 @@ def verify_rows(vault_root, workspaces):
     cannot be read.
     """
     from pathlib import Path
-    from _bootstrap.workspace_binding import WorkspaceBindingError, classify_link, resolve_local_brain_alias
+    from _bootstrap.workspace_binding import classify_link
+
+    import vault_registry
 
     root = Path(vault_root)
     try:
-        registered = resolve_local_brain_alias(root) is not None
-    except WorkspaceBindingError:
+        # One read of the machine's Brain registry serves every row.
+        entries = vault_registry.load_registry_entries()
+    except vault_registry.RegistryReadError:
         return RegistryVerification(Unverified.VAULT_REGISTRY_UNREADABLE, ())
-    if not registered:
+    if vault_registry.brain_id_for_path_in(entries, str(root)) is None:
         return RegistryVerification(Unverified.BRAIN_UNREGISTERED, ())
     rows = []
     for key, entry in sorted(workspaces.items()):
         folder = Path(canonical_path(entry["path"]))
-        rows.append(RowVerification(key, str(folder), classify_link(root, folder, entry["slug"])))
+        rows.append(RowVerification(key, str(folder), classify_link(root, folder, entry["slug"], entries=entries)))
     return RegistryVerification(None, tuple(rows))
 
 

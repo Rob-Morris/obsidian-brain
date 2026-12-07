@@ -174,6 +174,7 @@ JUDGEMENT_FINDINGS: Mapping[tuple[str, str | None], Identity] = MappingProxyType
     ("workspace_contract", "workspace_policy_invalid"): Identity.EVIDENCE,
     ("workspace_contract", "workspace_binding_terminal_inactive"): Identity.EVIDENCE,
     ("workspace_contract", "workspace_binding_configured_invalid"): Identity.EVIDENCE,
+    ("workspace_contract", "workspace_registry_missing"): Identity.EVIDENCE,
     ("workspace_registry", "workspace_link_unverifiable"): Identity.EVIDENCE,
     ("workspace_registry", "workspace_folder_unreachable"): Identity.EVIDENCE,
     ("workspace_registry", "workspace_links_unverified"): Identity.EVIDENCE,
