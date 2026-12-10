@@ -626,34 +626,11 @@ print(json.dumps({'first':first,'other':other,'last':last,'args':sys.argv[2:]}))
     assert payload['other'][0] != 0
 
 
-def test_healthy_incapable_cli_is_preserved_without_distribution_writes(tmp_path):
-    binary = tmp_path / 'prefix/bin/brain'
-    binary.parent.mkdir(parents=True)
-    binary.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "brain 1.0.0"; exit 0; fi\nexit 2\n')
-    binary.chmod(0o755)
-    before = binary.read_bytes()
-    assert _distribution.ensure_cli(REPO_ROOT, binary) is None
-    assert binary.read_bytes() == before
-    assert not (tmp_path / 'prefix/lib').exists()
-
-
-def test_ambiguous_cli_failure_is_not_bootstrap_authority(tmp_path):
-    binary = tmp_path / 'prefix/bin/brain'
-    binary.parent.mkdir(parents=True)
-    binary.write_text('#!/bin/sh\necho "permission denied" >&2\nexit 1\n')
-    binary.chmod(0o755)
-    before = binary.read_bytes()
-    with pytest.raises(ValueError, match='preserved'):
-        _distribution.ensure_cli(REPO_ROOT, binary)
-    assert binary.read_bytes() == before
-    assert not (tmp_path / 'prefix/lib').exists()
-
-
 def test_fresh_preserve_mode_honours_explicit_bootstrap_python(tmp_path, monkeypatch, capsys):
     base_python = Path(getattr(sys, '_base_executable', sys.executable)).resolve()
     monkeypatch.setattr(_distribution.sys, '_base_executable', str(tmp_path / 'unavailable-default-python'))
     binary = tmp_path / 'prefix/bin/brain'
-    assert _distribution.main([str(REPO_ROOT), str(binary), '--preserve-existing',
+    assert _distribution.main([str(REPO_ROOT), str(binary), '--when-needed',
                                '--bootstrap-python', str(base_python)]) == 0
     result = json.loads(capsys.readouterr().out)
     installed = Path(result['distribution_root'])

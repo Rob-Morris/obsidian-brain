@@ -15,7 +15,7 @@ for root in (CLI_ROOT, SCRIPTS_ROOT):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
-from _launcher.cutover import CutoverPreflightError, preflight  # noqa: E402
+from _launcher.cutover import CutoverPreflightError, PreflightScope, preflight  # noqa: E402
 
 
 def _brain(tmp_path, name, version):
@@ -37,7 +37,10 @@ def _registry(monkeypatch, tmp_path, lines):
 
 def _preflight(selected, **kwargs):
     arguments = dict(
+        scope=PreflightScope.REGISTRY,
         selected_vault=selected,
+        previous_full_support_core_version="0.55.0",
+        full_support_core_version="0.76.0",
         source_brain_core_version="0.55.0",
         old_cli_version="1.2.0",
         new_cli_version="2.0.0",
@@ -198,14 +201,46 @@ def test_a_drifted_selected_brain_names_its_recovery(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("identity", ["unknown", "uninstalled"])
-@pytest.mark.parametrize("replace_cli", [False, True])
+@pytest.mark.parametrize("scope", list(PreflightScope))
 def test_missing_numeric_cli_identity_does_not_prevent_core_or_explicit_cli_change(
-    tmp_path, monkeypatch, identity, replace_cli,
+    tmp_path, monkeypatch, identity, scope,
 ):
     selected = _brain(tmp_path, "selected", "0.55.0")
     _registry(monkeypatch, tmp_path, [f"selected\tlocal\t{selected}\n"])
-    report = _preflight(selected, old_cli_version=identity, replace_cli=replace_cli,
-                        new_cli_version="2.0.0" if replace_cli else identity)
+    refresh = scope is PreflightScope.REGISTRY
+    report = _preflight(selected, old_cli_version=identity, scope=scope,
+                        new_cli_version="2.0.0" if refresh else identity)
     assert report.old_cli_version == identity
-    assert report.new_cli_version == ("2.0.0" if replace_cli else identity)
-    assert report.registry_complete is replace_cli
+    assert report.new_cli_version == ("2.0.0" if refresh else identity)
+    assert report.registry_complete is refresh
+
+
+@pytest.mark.parametrize("old_cli_version, expected", [("1.2.0", True), ("unknown", True), ("2.0.0", False),
+                                                       ("uninstalled", False)])
+def test_cli_2_cutover_surfaces_appear_only_for_a_cli_that_predates_it(
+    tmp_path, monkeypatch, old_cli_version, expected,
+):
+    selected = _brain(tmp_path, "selected", "0.55.0")
+    _registry(monkeypatch, tmp_path, [f"selected\tlocal\t{selected}\n"])
+    report = _preflight(selected, old_cli_version=old_cli_version)
+    assert bool(report.removed_surfaces) is expected
+    assert any("pre-0.70 direct user-registration writers" in action
+               for action in report.restart_actions) is expected
+    assert "Use brain upgrade for each acknowledged below-floor Brain." in report.restart_actions
+    selected_only = _preflight(selected, old_cli_version=old_cli_version, scope=PreflightScope.SELECTED)
+    assert selected_only.removed_surfaces == ()
+
+
+def test_the_cli_2_minimum_applies_only_to_a_cutover_from_cli_1(tmp_path, monkeypatch):
+    selected = _brain(tmp_path, "selected", "0.55.0")
+    _registry(monkeypatch, tmp_path, [f"selected\tlocal\t{selected}\n"])
+    with pytest.raises(CutoverPreflightError, match="2.0.0"):
+        _preflight(selected, old_cli_version="1.2.0", new_cli_version="1.9.9")
+    assert _preflight(selected, old_cli_version="2.0.0", new_cli_version="1.9.9").new_cli_version == "1.9.9"
+
+
+def test_a_selected_preflight_requires_its_brain_before_reading_anything(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "absent"))
+    with pytest.raises(ValueError, match="requires the selected vault"):
+        _preflight(None, scope=PreflightScope.SELECTED)
+    assert not (tmp_path / "absent").exists()

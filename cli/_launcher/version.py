@@ -39,7 +39,8 @@ class BrainVersionPayload:
 @dataclass(frozen=True, slots=True)
 class BrainVersionRequest:
     COMMAND_ID: ClassVar[str] = "brain.version"
-    COMMAND_VERSION: ClassVar[int] = 1
+    # 2: full_support_core_version is enforced; a version 1 report's floor was advisory.
+    COMMAND_VERSION: ClassVar[int] = 2
     RESULT_TYPE: ClassVar[type] = BrainVersionPayload
 
 

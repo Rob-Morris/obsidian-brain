@@ -465,6 +465,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("vault", help="Destination vault directory.")
     parser.add_argument("--source-root", help="Source checkout root containing template-vault/ and src/brain-core/.")
     parser.add_argument("--skip-cli", action="store_true", help="Do not bootstrap or replace the global CLI")
+    parser.add_argument("--acknowledge-global-cli-cutover", action="store_true",
+                        help="Acknowledge every registered Brain a floor-raising CLI refresh leaves recovery-only.")
+    parser.add_argument("--exclude-stale-brain", action="append", default=[], metavar="BRAIN_ID",
+                        help="Explicitly exclude one stale registry entry from a floor-raising CLI refresh.")
     parser.add_argument("--launcher", help="Python launcher used to create the managed runtime.")
     parser.add_argument("--mcp-scope", choices=SUPPORTED_MCP_SCOPES, default="project")
     parser.add_argument(
@@ -492,6 +496,8 @@ def main(argv: list[str] | None = None) -> int:
                        "mcp_scope": args.mcp_scope, "client": args.client}
             if args.skip_cli:
                 request["skip_cli"] = True
+            request["acknowledge_global_cli_cutover"] = args.acknowledge_global_cli_cutover
+            request["excluded_stale_brain_ids"] = sorted(set(args.exclude_stale_brain))
             if args.approvals:
                 request.update(approval_client=args.approval_client, approval_scope=args.approval_scope,
                                approval_surfaces=["mcp", "cli"] if args.approvals == "both" else [args.approvals])

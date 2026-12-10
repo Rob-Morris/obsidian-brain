@@ -107,6 +107,19 @@ def _invocation(
     return LauncherInvocation(context, LAUNCHER_CATALOGUE, LAUNCHER_OWNERS)
 
 
+def _installed_cli(core=CORE_VERSION, *, floor="0.76.0"):
+    import _distribution
+
+    return _distribution.InstalledCli(_distribution.CliState.HEALTHY, "6.3.0", core, floor)
+
+
+def _probe_reports(monkeypatch, installed=None):
+    """The installed CLI reports ``installed``; by default it bundles the source's Core, so it is current."""
+    import _distribution
+
+    monkeypatch.setattr(_distribution, "probe_cli", lambda _binary: installed or _installed_cli())
+
+
 def _raw_install(target, *, error=False):
     steps = [
         {"name": "vault_scaffold", "status": "changed", "message": "installed"},
@@ -201,7 +214,7 @@ def test_install_dry_run_validates_registry_and_writes_nothing(tmp_path, monkeyp
 
 def test_install_maps_changed_steps_and_preserves_preinstall_mode(tmp_path, monkeypatch):
     import install
-    monkeypatch.setattr("_distribution.ensure_cli", lambda *_args, **_kwargs: None)
+    _probe_reports(monkeypatch)
 
     target = (tmp_path / "existing").resolve()
     target.mkdir()
@@ -221,7 +234,7 @@ def test_install_maps_changed_steps_and_preserves_preinstall_mode(tmp_path, monk
 
 def test_install_retains_known_partial_steps(tmp_path, monkeypatch):
     import install
-    monkeypatch.setattr("_distribution.ensure_cli", lambda *_args, **_kwargs: None)
+    _probe_reports(monkeypatch)
 
     target = (tmp_path / "partial").resolve()
     monkeypatch.setattr(
@@ -620,7 +633,7 @@ def test_upgrade_partial_carries_typed_cli_cleanup_recovery_paths(
         "sha256:abc",
         (recovery,),
     )
-    monkeypatch.setattr(_distribution, "install_from_source", lambda *_args: installed)
+    monkeypatch.setattr(_distribution, "install_from_source", lambda *_args, **_kwargs: installed)
 
     def fake_upgrade(*_args, **kwargs):
         return {
@@ -1136,7 +1149,7 @@ def test_explicit_skip_never_bootstraps_a_missing_cli(tmp_path, monkeypatch):
     import install
     def forbidden(*args, **kwargs):
         pytest.fail('explicit skip attempted global CLI bootstrap')
-    monkeypatch.setattr('_distribution.ensure_cli', forbidden)
+    monkeypatch.setattr('_distribution.install_from_source', forbidden)
     target = (tmp_path / 'skipped').resolve()
     monkeypatch.setattr(install, 'install_vault_action', lambda *_a, **_k: _raw_install(target))
     invocation = _invocation(tmp_path)
@@ -1150,3 +1163,170 @@ def test_skip_and_replace_are_conflicting_intents(tmp_path):
     with pytest.raises(ValueError, match='cannot be combined'):
         BrainInstallRequest(tmp_path / 'vault', 'example', mcp_scope=InstallMcpScope.SKIP,
                             skip_cli=True, replace_cli=True)
+
+
+# ---------------------------------------------------------------------------
+# brain.install refreshes the shared CLI through the one refresh decision (CLC D12, D14)
+# ---------------------------------------------------------------------------
+
+def _registry_rows(monkeypatch, tmp_path, *rows):
+    config = tmp_path / "config"
+    registry = config / "brain" / "vaults"
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text("# brain registry v2\n" + "".join(f"{brain_id}\tlocal\t{path}\n" for brain_id, path in rows))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+
+def _record_cli_install(monkeypatch, tmp_path):
+    import _distribution
+
+    calls = []
+
+    def install(source_root, binary, *, bootstrap_python=None):
+        calls.append((source_root, binary))
+        return _distribution.InstalledDistribution(
+            binary, (tmp_path / "lib" / "brain-cli" / "new").resolve(), "6.3.2", CORE_VERSION, "sha256:abc")
+
+    monkeypatch.setattr(_distribution, "install_from_source", install)
+    return calls
+
+
+def test_install_refuses_a_floor_raising_refresh_before_any_change(tmp_path, monkeypatch):
+    old = _vault(tmp_path, "0.70.0")
+    _registry_rows(monkeypatch, tmp_path, ("old", old))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0", floor=None))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    target = (tmp_path / "new-brain").resolve()
+    request = BrainInstallRequest(target, "new-brain", mcp_scope=InstallMcpScope.SKIP)
+
+    for dry_run in (True, False):
+        result = _invocation(tmp_path, dry_run=dry_run).invoke(request)
+        assert result.status == "error" and result.effects == "none", result
+        assert "brain upgrade --brain old" in result.error.message
+        assert "recovery-only" in result.error.message
+    assert calls == [] and not target.exists()
+
+    preview = _invocation(tmp_path, dry_run=True).invoke(
+        BrainInstallRequest(target, "new-brain", mcp_scope=InstallMcpScope.SKIP, acknowledge_global_cli_cutover=True))
+    assert preview.result.steps[0].name == "shared_cli"
+    assert preview.result.steps[0].status is LifecycleStatus.PLANNED
+    assert "refresh" in preview.result.steps[0].message
+    assert calls == []
+
+
+def test_install_refreshes_an_older_cli_and_warns_of_stale_rows(tmp_path, monkeypatch):
+    import install
+
+    gone = (tmp_path / "gone").resolve()
+    _registry_rows(monkeypatch, tmp_path, ("gone", gone))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    target = (tmp_path / "new-brain").resolve()
+    monkeypatch.setattr(install, "install_vault_action", lambda *_a, **_k: _raw_install(target))
+    invocation = _invocation(tmp_path)
+
+    result = invocation.invoke(BrainInstallRequest(target, "new-brain", mcp_scope=InstallMcpScope.SKIP))
+
+    assert result.status == "ok"
+    assert calls == [(REPO_ROOT.resolve(), invocation._context.cli_binary)]
+    assert CommittedEffect("brain.install", f"file:{invocation._context.cli_binary}") in result.committed_effects
+    assert (result.result.steps[0].name, result.result.steps[0].status) == ("shared_cli", LifecycleStatus.CHANGED)
+    stale = [warning for warning in result.warnings if warning.message.startswith("Registry entry gone:")]
+    assert len(stale) == 1 and stale[0].code is WarningCode.FOLLOW_UP_REQUIRED
+
+
+def test_install_preserves_a_current_cli_without_a_preflight(tmp_path, monkeypatch):
+    import install
+
+    # A stale row that would block a floor-raising refresh is irrelevant when nothing is refreshed.
+    _registry_rows(monkeypatch, tmp_path, ("gone", (tmp_path / "gone").resolve()))
+    _probe_reports(monkeypatch)
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    target = (tmp_path / "new-brain").resolve()
+    monkeypatch.setattr(install, "install_vault_action", lambda *_a, **_k: _raw_install(target))
+
+    result = _invocation(tmp_path).invoke(BrainInstallRequest(target, "new-brain", mcp_scope=InstallMcpScope.SKIP))
+
+    assert result.status == "ok" and calls == [] and result.warnings == ()
+    assert (result.result.steps[0].name, result.result.steps[0].status) == ("shared_cli", LifecycleStatus.NOOP)
+
+
+def test_install_with_skip_reports_the_older_cli_it_leaves(tmp_path, monkeypatch):
+    import install
+
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    target = (tmp_path / "new-brain").resolve()
+    monkeypatch.setattr(install, "install_vault_action", lambda *_a, **_k: _raw_install(target))
+
+    result = _invocation(tmp_path).invoke(
+        BrainInstallRequest(target, "new-brain", mcp_scope=InstallMcpScope.SKIP, skip_cli=True))
+
+    assert result.status == "ok" and calls == []
+    assert any("was not refreshed" in warning.message and "0.76.0" in warning.message for warning in result.warnings)
+
+
+def test_install_consent_fields_are_closed():
+    with pytest.raises(ValueError, match="sorted and unique"):
+        BrainInstallRequest(Path("/tmp/vault"), "example", mcp_scope=InstallMcpScope.SKIP,
+                            excluded_stale_brain_ids=("b", "a"))
+    with pytest.raises(ValueError, match="boolean"):
+        BrainInstallRequest(Path("/tmp/vault"), "example", mcp_scope=InstallMcpScope.SKIP,
+                            acknowledge_global_cli_cutover="yes")
+
+
+def test_an_acknowledged_install_refreshes_and_reports_the_below_floor_brain(tmp_path, monkeypatch):
+    import install
+
+    old = _vault(tmp_path, "0.70.0")
+    _registry_rows(monkeypatch, tmp_path, ("old", old))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0", floor=None))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    target = (tmp_path / "new-brain").resolve()
+    monkeypatch.setattr(install, "install_vault_action", lambda *_a, **_k: _raw_install(target))
+    invocation = _invocation(tmp_path)
+
+    result = invocation.invoke(BrainInstallRequest(target, "new-brain", mcp_scope=InstallMcpScope.SKIP,
+                                                   acknowledge_global_cli_cutover=True))
+
+    assert result.status == "ok"
+    assert calls == [(REPO_ROOT.resolve(), invocation._context.cli_binary)]
+    assert result.result.steps[0].message == "Did refresh the shared Brain CLI, which bundles an older Brain Core."
+
+
+def test_upgrade_replacement_warns_of_a_stale_row_when_the_floor_does_not_rise(tmp_path, monkeypatch):
+    vault = _vault(tmp_path, CORE_VERSION)
+    gone = (tmp_path / "gone").resolve()
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault), ("gone", gone))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    _fake_upgrader(monkeypatch, lambda kwargs: (
+        kwargs["commit_callback"]({}) and {"status": "ok", "old_version": CORE_VERSION, "new_version": CORE_VERSION}))
+
+    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(replace_cli=True))
+
+    assert result.status == "ok", result
+    assert len(calls) == 1
+    preflight = result.result.preflight
+    assert preflight.floor_raised is False and preflight.registry_complete is True
+    assert preflight.previous_full_support_core_version == preflight.full_support_core_version == "0.76.0"
+    stale = [warning for warning in result.warnings if warning.message.startswith("Registry entry gone:")]
+    assert len(stale) == 1 and "brain registry remove-stale" in stale[0].message
+
+
+def test_upgrade_that_keeps_the_cli_runs_the_selected_preflight_and_reports_a_behind_cli(tmp_path, monkeypatch):
+    vault = _vault(tmp_path, CORE_VERSION)
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault), ("gone", (tmp_path / "gone").resolve()))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    _fake_upgrader(monkeypatch, lambda kwargs: (
+        kwargs["commit_callback"]({}) and {"status": "ok", "old_version": CORE_VERSION, "new_version": CORE_VERSION}))
+
+    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest())
+
+    assert result.status == "ok", result
+    assert calls == []
+    assert result.result.preflight.registry_complete is False
+    assert result.result.preflight.registry_warnings == (), "a kept CLI classifies only the selected Brain"
+    assert any("bundles Brain Core 0.76.0" in warning.message for warning in result.warnings)

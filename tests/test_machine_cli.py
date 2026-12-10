@@ -49,7 +49,7 @@ def test_selected_source_delegates_bootstrap_without_importing_foreign_policy(tm
     owner.parent.mkdir(parents=True)
     owner.write_text("# complete-source marker\n")
     calls = []
-    monkeypatch.setattr(_distribution, "ensure_cli", lambda root, binary: calls.append((root, binary)))
+    monkeypatch.setattr(_distribution, "prepare_cli_refresh", lambda root, binary, **_kwargs: calls.append((root, binary)))
     receipt = {"schema": "brain.command-result/1", "status": "ok"}
     subprocess_calls = []
     def run(argv, **kwargs):

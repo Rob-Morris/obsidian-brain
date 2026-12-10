@@ -644,6 +644,8 @@ def prepare_acceptance(vault: Path, target_source: Path, historical_version: str
             str(target_source / "cli" / "_distribution.py"),
             str(target_source),
             cli_binary,
+            # The historical Brain is below the target's floor until the upgrade that follows.
+            "--acknowledge-global-cli-cutover",
         ],
         cwd=vault,
     )

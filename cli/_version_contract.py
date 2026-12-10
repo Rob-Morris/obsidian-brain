@@ -14,6 +14,10 @@ CLI_FULL_SUPPORT_CORE_VERSION = "0.76.0"
 # Brains gained command.py at 0.55.0. This decides only how recovery reaches
 # an old Brain; it never grants support.
 COMMAND_INTERFACE_CORE_VERSION = "0.55.0"
+# The first brain.version report whose full_support_core_version the CLI
+# enforces. An earlier report's floor was advisory, so that CLI counts as
+# supporting every Brain from the command-interface boundary.
+ENFORCED_FLOOR_REPORT_VERSION = 2
 
 
 class CoreSupport(Enum):

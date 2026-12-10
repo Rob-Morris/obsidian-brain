@@ -31,6 +31,8 @@ param(
     [string]$Launcher,
     [switch]$SkipMcp,
     [switch]$SkipCli,
+    [switch]$AcknowledgeGlobalCliCutover,
+    [string[]]$ExcludeStaleBrain,
     [switch]$NonInteractive
 )
 
@@ -72,6 +74,10 @@ function Find-CompatiblePython {
 }
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+# The same refresh consent drives the CLI refresh and the upgrade route.
+$cutoverConsent = @()
+if ($AcknowledgeGlobalCliCutover) { $cutoverConsent += "--acknowledge-global-cli-cutover" }
+foreach ($staleBrain in @($ExcludeStaleBrain | Where-Object { $_ })) { $cutoverConsent += @("--exclude-stale-brain", $staleBrain) }
 $python = Find-CompatiblePython -ExplicitLauncher $Launcher
 if ($Version -and $Version -ne "latest" -and $Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
     throw "-Version requires latest or an exact X.Y.Z."
@@ -132,6 +138,7 @@ if (Test-Path -LiteralPath (Join-Path $VaultPath ".brain-core")) {
     $upgradeArgs = @((Join-Path $repoRoot "src/brain-core/scripts/upgrade.py"), "--source", (Join-Path $repoRoot "src/brain-core"), "--vault", $VaultPath)
     if ($NonInteractive) { $upgradeArgs += "--unattended" }
     if ($ReplaceCli) { $upgradeArgs += "--replace-cli" }
+    $upgradeArgs += $cutoverConsent
     & $python @upgradeArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($Approvals) {
@@ -186,14 +193,22 @@ if (-not $SkipCli) {
         if ($existingCli -and $existingCli.Source) { $cliTarget = $existingCli.Source }
     }
     $distributionInstaller = Join-Path $repoRoot "cli\_distribution.py"
+    # One refresh decision for every route: refresh when absent, damaged or
+    # bundling an older Brain Core, always through the whole-registry preflight.
     $cliPolicy = @()
-    if (-not $ReplaceCli) { $cliPolicy += "--preserve-existing" }
-    & $python $distributionInstaller $repoRoot $cliTarget @cliPolicy
+    if (-not $ReplaceCli) { $cliPolicy += "--when-needed" }
+    $cliPolicy += $cutoverConsent
+    & $python $distributionInstaller $repoRoot $cliTarget @cliPolicy | Out-Null
+    # 3 is _distribution.EXIT_REFRESH_REFUSED: the refresh was refused before any change.
+    if ($LASTEXITCODE -eq 3) {
+        Write-Warning "The CLI refresh was refused before any change; follow the guidance above. Vault installation has not started."
+        exit 1
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "The Brain CLI distribution failed to install; vault installation has not started. Retry from the same source checkout with Python 3.12+ and cli/_distribution.py, or repair the existing CLI explicitly."
         exit 1
     }
-    Write-Host "Installed Brain CLI distribution: $cliTarget"
+    Write-Host "Brain CLI distribution ready: $cliTarget"
     $env:PATH = (Split-Path -Parent $cliTarget) + ";" + $env:PATH
     $cliDirectory = Split-Path -Parent $cliTarget
     if (($env:PATH -split ';') -notcontains $cliDirectory) {

@@ -489,7 +489,7 @@ def test_local_execution_routes_each_owner_without_semantic_import_merging(tmp_p
     )
 
     application = execution.invoke(_entry("application", "artefact.read"), {})
-    launcher = execution.invoke(_entry("launcher", "brain.version"), {})
+    launcher = execution.invoke(_entry("launcher", "brain.version", BrainVersionRequest.COMMAND_VERSION), {})
 
     assert application.owner == "application"
     assert launcher.owner == "launcher"
@@ -759,13 +759,13 @@ def test_launcher_projection_error_uses_the_same_exit_categories():
 def test_local_result_renderer_exclusively_owns_json_and_human_streams(tmp_path):
     adapter = _launcher_adapter()
     ok = LauncherCommandInvoker(_context(tmp_path), adapter).invoke(
-        _entry("launcher", "brain.version"),
+        _entry("launcher", "brain.version", BrainVersionRequest.COMMAND_VERSION),
         {},
     )
     denied = LauncherCommandInvoker(
         _context(tmp_path, authority=_Authority(allowed=False)),
         adapter,
-    ).invoke(_entry("launcher", "brain.version"), {})
+    ).invoke(_entry("launcher", "brain.version", BrainVersionRequest.COMMAND_VERSION), {})
 
     assert render_local_result(ok, json_mode=True) == (ok.json_text + "\n", "", 0)
     assert render_local_result(ok, json_mode=False) == (

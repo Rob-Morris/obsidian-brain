@@ -2051,8 +2051,8 @@ def _prepare_cli_cutover(
     *,
     acknowledge_global_cli_cutover: bool,
     excluded_stale_brain_ids: tuple[str, ...],
-) -> dict | None:
-    """Build the complete-registry plan for an installed global CLI."""
+):
+    """Plan the requested replacement of an installed global CLI through the source's one refresh decision."""
 
     targets = [path for path in CLI_TARGET_LOCATIONS if path.is_file()]
     if not targets:
@@ -2062,72 +2062,28 @@ def _prepare_cli_cutover(
             "multiple global Brain CLI installations exist; retain exactly one "
             "before the coordinated cutover"
         )
-    target = targets[0]
     repo_root = source.resolve().parent.parent
     cli_root = repo_root / "cli"
     if not (cli_root / "_distribution.py").is_file():
         raise ValueError("breaking Brain upgrade requires the complete Brain CLI distribution")
     if str(cli_root) not in sys.path:
         sys.path.insert(0, str(cli_root))
-    from _distribution import source_versions
-    from _launcher.cutover import preflight
+    from _distribution import CliPolicy, prepare_cli_refresh
 
-    catalogue = json.loads((source / "command-catalogue.json").read_text(encoding="utf-8"))
-    epoch = catalogue.get("interface_epoch")
-    if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 1:
-        raise ValueError("source command catalogue has an invalid interface epoch")
-    protocol_text = (source / "brain_mcp" / "_interface_protocol.py").read_text(
-        encoding="utf-8"
-    )
-    protocol_match = re.search(
-        r"^PROXY_PROTOCOL = ([0-9]+)$", protocol_text, re.MULTILINE
-    )
-    if protocol_match is None:
-        raise ValueError("source proxy protocol declaration is invalid")
-    source_version = _read_version(str(source))
-    if source_version is None:
-        raise ValueError("source Brain Core version is missing")
-    new_cli_version = source_versions(repo_root).cli_version
-    cli_text = target.read_text(encoding="utf-8")
-    version_match = re.search(
-        r'^BRAIN_CLI_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"$',
-        cli_text,
-        re.MULTILINE,
-    )
-    if version_match is None:
-        raise ValueError(
-            f"installed Brain CLI version is unclassifiable: {target}"
-        )
-    old_cli_version = version_match.group(1)
-    report = preflight(
+    return prepare_cli_refresh(
+        repo_root,
+        targets[0],
+        policy=CliPolicy.REPLACE,
         selected_vault=vault_root,
-        source_brain_core_version=source_version,
-        old_cli_version=old_cli_version,
-        new_cli_version=new_cli_version,
-        interface_epoch=epoch,
-        proxy_protocol=int(protocol_match.group(1)),
         acknowledge_global_cli_cutover=acknowledge_global_cli_cutover,
         excluded_stale_brain_ids=excluded_stale_brain_ids,
     )
-    return {
-        "target": target,
-        "repo_root": repo_root,
-        "source_version": source_version,
-        "cli_version": new_cli_version,
-        "preflight": report,
-    }
 
 
-def _commit_cli_cutover(plan: dict) -> dict:
-    from _distribution import distribution_cutover_commit, install_distribution
+def _commit_cli_cutover(plan) -> dict:
+    from _distribution import apply_cli_refresh, distribution_cutover_commit
 
-    installed = install_distribution(
-        plan["repo_root"],
-        plan["target"],
-        cli_version=plan["cli_version"],
-        expected_brain_core_version=plan["source_version"],
-    )
-    return distribution_cutover_commit(installed)
+    return distribution_cutover_commit(apply_cli_refresh(plan))
 
 
 def _load_post_upgrade_semantic_config(vault_root: Path):
@@ -3531,17 +3487,20 @@ def main() -> None:
                 Path(vault_root),
                 Path(source),
                 acknowledge_global_cli_cutover=True,
-                excluded_stale_brain_ids=tuple(args.exclude_stale_brain),
+                excluded_stale_brain_ids=tuple(sorted(set(args.exclude_stale_brain))),
             )
         except (OSError, ValueError) as exc:
             raise ValueError(f"CLI cutover preflight failed: {exc}") from exc
         if cutover is None:
             return None
-        affected = cutover["preflight"].affected_brain_ids
+        for warning in cutover.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+        affected = cutover.preflight.affected_brain_ids
         if affected and not args.acknowledge_global_cli_cutover:
             print(
-                "The global CLI 2 replacement leaves these registered Brains on "
-                "launcher-only recovery until each is upgraded:",
+                "This CLI refresh raises the full-support floor to Brain Core "
+                f"{cutover.preflight.full_support_core_version}; these registered Brains "
+                "become recovery-only until each is upgraded:",
                 file=sys.stderr,
             )
             for brain_id in affected:
@@ -3551,9 +3510,9 @@ def main() -> None:
                     "rerun with --acknowledge-global-cli-cutover after reviewing "
                     "the affected Brain IDs"
                 )
-            response = input("Proceed with this exact global CLI cutover? [y/N]: ")
+            response = input("Proceed with this CLI refresh? [y/N]: ")
             if response.casefold() != "y":
-                raise ValueError("global CLI cutover was not acknowledged")
+                raise ValueError("the CLI refresh was not acknowledged")
         return None if args.dry_run else lambda _result: _commit_cli_cutover(cutover)
 
     result = upgrade(
@@ -3566,7 +3525,7 @@ def main() -> None:
         prepare_cutover=prepare_cutover,
     )
     if cutover is not None:
-        result["cutover_preflight"] = asdict(cutover["preflight"])
+        result["cutover_preflight"] = asdict(cutover.preflight)
     if result["status"] == "ok" and not args.dry_run:
         _write_upgrade_log(str(vault_root), result)
 

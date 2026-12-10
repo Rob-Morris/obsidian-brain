@@ -1171,6 +1171,56 @@ def test_cli_bootstrap_failure_stops_before_vault_creation(tmp_path):
     assert 'cli/_distribution.py' in result.stderr
 
 
+def _cli_refresh_install(tmp_path, *flags, path_prefix=None):
+    """Run install.sh from a source copy, on a PATH with no installed brain unless ``path_prefix`` holds one."""
+    source = tmp_path / 'source'
+    source.mkdir()
+    _copy_source_checkout(source)
+    # Stand in for the Core install step: these tests observe only the CLI refresh before it.
+    (source / 'src/brain-core/scripts/install.py').write_text('import sys\nsys.exit(0)\n')
+    fake_bin = tmp_path / 'fake-bin'
+    fake_bin.mkdir()
+    _write_executable(fake_bin / 'python3.12', f'#!/bin/sh\nexec "{REAL_PYTHON}" "$@"\n')
+    env = os.environ.copy()
+    env['PATH'] = os.pathsep.join(str(entry) for entry in (path_prefix, fake_bin, launcher_discovery_path()) if entry)
+    target = tmp_path / 'vault'
+    result = subprocess.run(['bash', 'install.sh', '--non-interactive', '--skip-mcp', *flags, str(target)],
+                            cwd=source, env=env, capture_output=True, text=True, timeout=120)
+    return result, Path(os.environ['HOME']) / '.local/bin/brain'
+
+
+def _below_floor_brain(tmp_path):
+    old = (tmp_path / 'old-brain').resolve()
+    (old / '.brain-core').mkdir(parents=True)
+    (old / '.brain-core/VERSION').write_text('0.70.0\n')
+    registry = Path(os.environ['XDG_CONFIG_HOME']) / 'brain/vaults'
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text(f'# brain registry v2\nold\tlocal\t{old}\n')
+
+
+def test_install_refuses_a_floor_raising_cli_refresh_before_vault_creation(tmp_path):
+    _below_floor_brain(tmp_path)
+    result, cli = _cli_refresh_install(tmp_path)
+    assert result.returncode != 0
+    assert 'brain upgrade --brain old' in result.stderr and 'recovery-only' in result.stderr
+    assert 'follow the guidance above' in result.stderr
+    assert 'CLI refresh refused before target-vault creation' in result.stderr
+    assert not (tmp_path / 'vault').exists()
+    assert not cli.exists()
+
+
+def test_install_forwards_the_acknowledgement_to_the_cli_refresh(tmp_path):
+    sys.path.insert(0, str(REPO_ROOT / 'cli'))
+    from _distribution import verify_installed_distribution
+
+    _below_floor_brain(tmp_path)
+    result, cli = _cli_refresh_install(tmp_path, '--acknowledge-global-cli-cutover')
+    assert result.returncode == 0, result.stderr
+    assert 'Brain CLI distribution ready' in result.stderr
+    _root, manifest = verify_installed_distribution(cli)
+    assert manifest['brain_core_version'] == (REPO_ROOT / 'src/brain-core/VERSION').read_text().strip()
+
+
 def test_conflicting_cli_flags_refuse_before_target_creation(tmp_path):
     target = tmp_path / 'vault'
     result = subprocess.run(['bash', str(REPO_ROOT / 'install.sh'), '--non-interactive',
@@ -1179,6 +1229,42 @@ def test_conflicting_cli_flags_refuse_before_target_creation(tmp_path):
     assert result.returncode != 0
     assert 'cannot be combined' in result.stderr
     assert not target.exists()
+
+
+_OLDER_CLI_REPORTS = {
+    'enforced-0.76.0': json.dumps({'schema': 'brain.command-result/1', 'command': 'brain.version',
+                                   'command_version': 2, 'status': 'ok', 'warnings': [], 'committed_effects': [],
+                                   'result': {'cli_version': '6.3.0', 'distributed_with_core_version': '0.76.0',
+                                              'full_support_core_version': '0.76.0'}}),
+    # CLI 1.x answers every version request with one line.
+    'cli-1': 'brain 1.0.3',
+}
+
+
+@pytest.mark.parametrize('older_cli', sorted(_OLDER_CLI_REPORTS))
+def test_install_refreshes_an_installed_cli_bundling_an_older_core(tmp_path, older_cli):
+    sys.path.insert(0, str(REPO_ROOT / 'cli'))
+    from _distribution import verify_installed_distribution
+
+    older = tmp_path / 'prefix/bin/brain'
+    report = _OLDER_CLI_REPORTS[older_cli]
+    _write_executable(older, f"#!/bin/sh\n[ \"$1\" = version ] && printf '%s\\n' '{report}' && exit 0\nexit 2\n")
+
+    result, _home_cli = _cli_refresh_install(tmp_path, path_prefix=older.parent)
+
+    assert result.returncode == 0, result.stderr
+    _root, manifest = verify_installed_distribution(older)
+    assert manifest['brain_core_version'] == (REPO_ROOT / 'src/brain-core/VERSION').read_text().strip()
+
+
+def test_windows_cli_refresh_carries_consent_and_reports_a_refusal():
+    script = (REPO_ROOT / 'install.ps1').read_text()
+    assert '[switch]$AcknowledgeGlobalCliCutover' in script and '[string[]]$ExcludeStaleBrain' in script
+    assert '"--acknowledge-global-cli-cutover"' in script and '"--exclude-stale-brain", $staleBrain' in script
+    assert '$cliPolicy += $cutoverConsent' in script and '$upgradeArgs += $cutoverConsent' in script
+    assert 'if (-not $ReplaceCli) { $cliPolicy += "--when-needed" }' in script
+    assert '$LASTEXITCODE -eq 3' in script and 'EXIT_REFRESH_REFUSED' in script
+    assert 'The CLI refresh was refused before any change; follow the guidance above.' in script
 
 
 def test_windows_upgrade_routes_before_unused_fresh_mcp_choices():

@@ -235,15 +235,22 @@ build_upgrade_cmd() {
     if [ "$NON_INTERACTIVE" = true ]; then
         upgrade_cmd+=(--unattended)
     fi
+    build_cutover_consent
+    upgrade_cmd+=(${CUTOVER_CONSENT[@]+"${CUTOVER_CONSENT[@]}"})
+}
+
+# The same refresh consent drives the CLI refresh and the upgrade route.
+build_cutover_consent() {
+    CUTOVER_CONSENT=()
     if [ "$ACKNOWLEDGE_GLOBAL_CLI_CUTOVER" = true ]; then
-        upgrade_cmd+=(--acknowledge-global-cli-cutover)
+        CUTOVER_CONSENT+=(--acknowledge-global-cli-cutover)
     fi
     # Bash 3.2 (the macOS system shell) treats "${empty_array[@]}" as an
     # unbound variable under `set -u`. The `+` form expands to zero arguments
     # when no exclusions were supplied while preserving spaces in populated
     # entries.
     for stale_brain_id in ${STALE_BRAIN_EXCLUSIONS[@]+"${STALE_BRAIN_EXCLUSIONS[@]}"}; do
-        upgrade_cmd+=(--exclude-stale-brain "$stale_brain_id")
+        CUTOVER_CONSENT+=(--exclude-stale-brain "$stale_brain_id")
     done
 }
 
@@ -888,11 +895,28 @@ else
             CLI_TARGET="$(command -v brain)"
             CLI_TARGET_DIR="$(dirname "$CLI_TARGET")"
         fi
+        # One refresh decision for every route: refresh when absent, damaged or
+        # bundling an older Brain Core, always through the whole-registry preflight.
         cli_policy=()
-        if [ "$REPLACE_CLI" != true ]; then cli_policy+=(--preserve-existing); fi
-        if [ -n "$PYTHON" ] && "$PYTHON" "$REPO_DIR/cli/_distribution.py" "$REPO_DIR" "$CLI_TARGET" ${cli_policy[@]+"${cli_policy[@]}"} >/dev/null; then
+        if [ "$REPLACE_CLI" != true ]; then cli_policy+=(--when-needed); fi
+        build_cutover_consent
+        cli_policy+=(${CUTOVER_CONSENT[@]+"${CUTOVER_CONSENT[@]}"})
+        cli_exit=1
+        if [ -n "$PYTHON" ]; then
+            set +e
+            "$PYTHON" "$REPO_DIR/cli/_distribution.py" "$REPO_DIR" "$CLI_TARGET" ${cli_policy[@]+"${cli_policy[@]}"} >/dev/null
+            cli_exit=$?
+            set -e
+        fi
+        # 3 is _distribution.EXIT_REFRESH_REFUSED: the refresh was refused before any change.
+        if [ "$cli_exit" -eq 3 ]; then
             printf '\n' >&2
-            info "Installed Brain CLI distribution: $CLI_TARGET"
+            info "The CLI refresh was refused before any change; follow the guidance above."
+            info "Vault installation has not started."
+            err "CLI refresh refused before target-vault creation."
+        elif [ "$cli_exit" -eq 0 ]; then
+            printf '\n' >&2
+            info "Brain CLI distribution ready: $CLI_TARGET"
             export PATH="$CLI_TARGET_DIR:$PATH"
             case ":${PATH}:" in
                 *":${CLI_TARGET_DIR}:"*) ;;

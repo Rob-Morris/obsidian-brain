@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from enum import Enum
 import hashlib
 import json
 import os
@@ -13,9 +14,16 @@ import shutil
 import stat
 import subprocess
 import sys
+from typing import TYPE_CHECKING
 import uuid
 
-from _version_contract import SourceVersions, parse_source_versions
+from _version_contract import (
+    COMMAND_INTERFACE_CORE_VERSION, ENFORCED_FLOOR_REPORT_VERSION, SEMVER_PATTERN, SEMVER_RE, SourceVersions,
+    parse_source_versions, parse_version_contract, version_tuple,
+)
+
+if TYPE_CHECKING:
+    from _launcher.cutover import CutoverPreflight
 
 
 MANIFEST_NAME = ".brain-cli-distribution.json"
@@ -302,23 +310,296 @@ def _render_bootloader(path: Path, identity: str) -> bytes:
     return content.replace(marker, replacement)
 
 
-def ensure_cli(source_root: Path, cli_binary: Path, *, replace_cli: bool = False,
-               bootstrap_python: Path | None = None) -> InstalledDistribution | None:
-    """Preserve a healthy global CLI; install only by explicit request or known absence/damage."""
+class CliState(Enum):
+    ABSENT = "absent"
+    DAMAGED = "damaged"
+    UNREADABLE = "unreadable"
+    HEALTHY = "healthy"
+
+
+@dataclass(frozen=True, slots=True)
+class InstalledCli:
+    """What the installed CLI reports about itself.
+
+    A healthy CLI's ``distributed_with_core_version`` is None when it predates
+    version reports (CLI 1.x); it counts as older than any source.
+    ``full_support_core_version`` is the floor it enforces, None when it reports
+    none or an advisory one. ``reason`` says why an unreadable CLI could not be read.
+    """
+
+    state: CliState
+    cli_version: str | None = None
+    distributed_with_core_version: str | None = None
+    full_support_core_version: str | None = None
+    reason: str | None = None
+
+
+class CliPolicy(Enum):
+    PRESERVE = "preserve"  # refresh only when needed
+    REPLACE = "replace"    # refresh even at the same version
+    SKIP = "skip"          # never change the CLI; report what it leaves
+
+
+class RefreshDecision(Enum):
+    INSTALL = "install"
+    REPAIR = "repair"
+    REFRESH = "refresh"
+    REPLACE = "replace"
+    CURRENT = "current"
+    SKIPPED = "skipped"
+
+
+_CHANGES_CLI = frozenset({
+    RefreshDecision.INSTALL, RefreshDecision.REPAIR, RefreshDecision.REFRESH, RefreshDecision.REPLACE,
+})
+# The standalone installer's exit status when a refresh is refused before any change.
+EXIT_REFRESH_REFUSED = 3
+
+
+class CliRefreshRefused(ValueError):
+    """A refresh that would break an invariant, refused before any change."""
+
+
+@dataclass(frozen=True, slots=True)
+class SourceInterfaceContract:
+    brain_core_version: str
+    cli_version: str
+    interface_epoch: int
+    proxy_protocol: int
+    full_support_core_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class CliRefreshPlan:
+    """A checked decision about the shared CLI, made before any change.
+
+    ``preflight`` is the whole-registry preflight when the plan changes the CLI,
+    the selected-Brain preflight when it does not and a Brain is selected, and
+    None for an install that keeps the CLI.
+    """
+
+    source_root: Path
+    cli_binary: Path
+    decision: RefreshDecision
+    installed: InstalledCli
+    preflight: CutoverPreflight | None
+    warnings: tuple[str, ...]
+    bootstrap_python: Path | None = None
+
+    @property
+    def changes_cli(self) -> bool:
+        return self.decision in _CHANGES_CLI
+
+
+def source_interface_contract(source_root: Path) -> SourceInterfaceContract:
+    """Read the contract a source tree's CLI distribution would install."""
+
+    source = source_root.resolve()
+    versions = source_versions(source)
+    core = source / "src" / "brain-core"
+    catalogue = json.loads((core / "command-catalogue.json").read_text(encoding="utf-8"))
+    epoch = catalogue.get("interface_epoch")
+    if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 1:
+        raise ValueError("source command catalogue has an invalid interface epoch")
+    protocol = re.search(
+        r"^PROXY_PROTOCOL = ([0-9]+)$",
+        (core / "brain_mcp" / "_interface_protocol.py").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if protocol is None:
+        raise ValueError("source proxy protocol declaration is invalid")
+    floor = parse_version_contract(
+        core=versions.brain_core_version,
+        version_contract=(source / "cli" / "_version_contract.py").read_text(encoding="utf-8"),
+    ).full_support_core_version
+    if floor is None:
+        raise ValueError("source CLI full-support floor declaration is invalid")
+    return SourceInterfaceContract(
+        versions.brain_core_version, versions.cli_version, epoch, int(protocol.group(1)), floor
+    )
+
+
+def probe_cli(cli_binary: Path) -> InstalledCli:
+    """Ask the installed CLI what it is, without changing it.
+
+    Absence and structural launcher damage are honest states. Anything else
+    that is not a readable version report (permission errors, timeouts,
+    operation errors) raises ``ValueError`` naming why.
+    """
     binary = cli_binary.expanduser().absolute()
-    if not replace_cli and (binary.exists() or binary.is_symlink()):
-        try:
-            result = subprocess.run([str(binary), "--version"], cwd=binary.parent,
-                                    capture_output=True, text=True, timeout=10, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ValueError(f"CLI health could not be established; repair it explicitly: {binary}: {exc}") from exc
-        if result.returncode == 0 and result.stdout.strip().startswith("brain "):
-            return None
-        structural = result.returncode == 4 and any(message in result.stderr for message in (
-            "is missing or incomplete", "installed MCP bootstrap is missing"))
-        if not structural:
-            raise ValueError(f"Existing CLI was preserved; inspect or explicitly replace it: {binary}; {result.stderr.strip()}")
-    return install_from_source(source_root, binary, bootstrap_python=bootstrap_python)
+    if not (binary.exists() or binary.is_symlink()):
+        return InstalledCli(CliState.ABSENT)
+    try:
+        result = subprocess.run([str(binary), "version", "--json"], cwd=binary.parent,
+                                capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"the installed CLI at {binary} could not be run: {exc}") from exc
+    if result.returncode == 4 and "is missing or incomplete" in result.stderr:
+        return InstalledCli(CliState.DAMAGED)
+    if result.returncode != 0:
+        raise ValueError(f"the installed CLI at {binary} could not be read: version --json exited "
+                         f"{result.returncode}; {result.stderr.strip()}")
+    try:
+        return _version_report(result.stdout)
+    except ValueError as exc:
+        raise ValueError(f"the installed CLI at {binary} could not be read: {exc}") from exc
+
+
+_LEGACY_VERSION_LINE = re.compile(rf"^brain ({SEMVER_PATTERN})$")
+
+
+def _version_report(stdout: str) -> InstalledCli:
+    legacy = _LEGACY_VERSION_LINE.fullmatch(stdout.strip())
+    if legacy is not None:
+        # CLI 1.x answers every version request with one line and reports no bundled Core.
+        return InstalledCli(CliState.HEALTHY, legacy.group(1))
+    try:
+        envelope = json.loads(stdout)
+    except ValueError as exc:
+        raise ValueError("its version report is not JSON") from exc
+    if not isinstance(envelope, dict) or envelope.get("command") != "brain.version" or envelope.get("status") != "ok":
+        raise ValueError("its version report is not a successful brain.version result")
+    report = envelope.get("result")
+    command_version = envelope.get("command_version")
+    if not isinstance(report, dict) or not isinstance(command_version, int):
+        raise ValueError("its version report has no result or command version")
+    cli_version = report.get("cli_version")
+    core_version = report.get("distributed_with_core_version")
+    if not all(isinstance(value, str) and SEMVER_RE.fullmatch(value) for value in (cli_version, core_version)):
+        raise ValueError("its version report does not name its CLI and bundled Core versions")
+    floor = report.get("full_support_core_version")
+    enforced = (
+        command_version >= ENFORCED_FLOOR_REPORT_VERSION and isinstance(floor, str) and SEMVER_RE.fullmatch(floor)
+    )
+    return InstalledCli(CliState.HEALTHY, cli_version, core_version, floor if enforced else None)
+
+
+def _observe(binary: Path) -> InstalledCli:
+    try:
+        return probe_cli(binary)
+    except ValueError as exc:
+        return InstalledCli(CliState.UNREADABLE, reason=str(exc))
+
+
+def installed_cli_identity(installed: InstalledCli) -> str:
+    """The installed CLI's version for the preflight, or the sentinel for none or an unreadable one."""
+    from _launcher.cutover import UNINSTALLED_CLI, UNKNOWN_CLI
+
+    if installed.state is CliState.ABSENT:
+        return UNINSTALLED_CLI
+    return installed.cli_version or UNKNOWN_CLI
+
+
+def installed_floor(installed: InstalledCli) -> str:
+    """The floor the installed CLI enforced; an advisory, unknown or absent one is the command-interface boundary."""
+    return installed.full_support_core_version or COMMAND_INTERFACE_CORE_VERSION
+
+
+def prepare_cli_refresh(
+    source_root: Path,
+    cli_binary: Path,
+    *,
+    policy: CliPolicy,
+    selected_vault: Path | None = None,
+    acknowledge_global_cli_cutover: bool = False,
+    excluded_stale_brain_ids: tuple[str, ...] = (),
+    bootstrap_python: Path | None = None,
+) -> CliRefreshPlan:
+    """Probe the installed CLI, decide whether to refresh it, and preflight the result.
+
+    This is the one refresh decision every install and upgrade route makes; it
+    changes nothing. A refresh moves only forward: the CLI is refreshed when its
+    bundled Core is older than the source's, on request, or when it is absent or
+    structurally damaged. A refresh runs the whole-registry preflight; with a
+    selected Brain, keeping the CLI runs that Brain's preflight. Refusals raise
+    before any change: ``CutoverPreflightError`` from the preflight,
+    ``CliRefreshRefused`` for a backward replacement, ``ValueError`` otherwise.
+    """
+    from _launcher.cutover import PreflightScope, preflight
+
+    source = source_root.resolve()
+    binary = cli_binary.expanduser().absolute()
+    contract = source_interface_contract(source)
+    installed = _observe(binary)
+    decision = _decide(installed, contract.brain_core_version, policy)
+    changes = decision in _CHANGES_CLI
+    report = None
+    if changes or selected_vault is not None:
+        report = preflight(
+            scope=PreflightScope.REGISTRY if changes else PreflightScope.SELECTED,
+            selected_vault=selected_vault,
+            source_brain_core_version=contract.brain_core_version,
+            old_cli_version=installed_cli_identity(installed),
+            new_cli_version=contract.cli_version if changes else installed_cli_identity(installed),
+            interface_epoch=contract.interface_epoch,
+            proxy_protocol=contract.proxy_protocol,
+            acknowledge_global_cli_cutover=acknowledge_global_cli_cutover,
+            excluded_stale_brain_ids=excluded_stale_brain_ids,
+            previous_full_support_core_version=installed_floor(installed),
+            full_support_core_version=contract.full_support_core_version,
+        )
+    warnings = _installed_warnings(installed, decision, contract.brain_core_version, binary)
+    if report is not None:
+        warnings += report.registry_warnings
+    return CliRefreshPlan(source, binary, decision, installed, report, warnings, bootstrap_python)
+
+
+def apply_cli_refresh(plan: CliRefreshPlan) -> InstalledDistribution | None:
+    """Install the planned distribution; a plan that keeps the CLI changes nothing."""
+    if not plan.changes_cli:
+        return None
+    return install_from_source(plan.source_root, plan.cli_binary, bootstrap_python=plan.bootstrap_python)
+
+
+def _decide(installed: InstalledCli, core_version: str, policy: CliPolicy) -> RefreshDecision:
+    if policy is CliPolicy.SKIP:
+        return RefreshDecision.SKIPPED
+    if policy is CliPolicy.REPLACE:
+        if installed.state is CliState.HEALTHY and _newer(installed, core_version):
+            raise CliRefreshRefused(
+                f"the installed CLI bundles Brain Core {installed.distributed_with_core_version}, newer than this "
+                f"source's {core_version}; a refresh only moves forward, so use a source at or above "
+                f"{installed.distributed_with_core_version}"
+            )
+        return RefreshDecision.REPLACE
+    if installed.state is CliState.ABSENT:
+        return RefreshDecision.INSTALL
+    if installed.state is CliState.DAMAGED:
+        return RefreshDecision.REPAIR
+    if installed.state is CliState.UNREADABLE:
+        # An unreadable CLI never authorises replacement; only an explicit request does.
+        raise CliRefreshRefused(f"Existing CLI was preserved; inspect or explicitly replace it: {installed.reason}")
+    return RefreshDecision.REFRESH if _behind(installed, core_version) else RefreshDecision.CURRENT
+
+
+def _behind(installed: InstalledCli, core_version: str) -> bool:
+    bundled = installed.distributed_with_core_version
+    return bundled is None or version_tuple(bundled) < version_tuple(core_version)
+
+
+def _newer(installed: InstalledCli, core_version: str) -> bool:
+    bundled = installed.distributed_with_core_version
+    return bundled is not None and version_tuple(bundled) > version_tuple(core_version)
+
+
+def _installed_warnings(installed: InstalledCli, decision: RefreshDecision, core_version: str,
+                        binary: Path) -> tuple[str, ...]:
+    """What a plan must report about the CLI it acts on or leaves, so nothing drifts silently."""
+    if decision is RefreshDecision.REPLACE and installed.state is CliState.UNREADABLE:
+        return (f"replacing a CLI that could not be read: {installed.reason}",)
+    if decision is not RefreshDecision.SKIPPED:
+        return ()
+    left = f"The shared Brain CLI at {binary} was not refreshed"
+    remedy = "Refresh it by rerunning with replace_cli (--replace-cli)."
+    if installed.state is CliState.UNREADABLE:
+        return (f"{left} and could not be checked: {installed.reason}",)
+    if installed.state is CliState.DAMAGED:
+        return (f"{left} and is damaged: its distribution is missing or incomplete. {remedy}",)
+    if installed.state is CliState.HEALTHY and _behind(installed, core_version):
+        bundled = installed.distributed_with_core_version or "an unreported Core"
+        return (f"{left}; it bundles Brain Core {bundled}, older than {core_version}, and applies older "
+                f"Brain rules until it is refreshed. {remedy}",)
+    return ()
 
 
 def validate_bootstrap_python(python: Path | None = None) -> Path:
@@ -691,20 +972,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("source_root", type=Path)
     parser.add_argument("cli_binary", type=Path)
     parser.add_argument("--bootstrap-python", type=Path, help="Absolute Python 3.12+ base interpreter for non-interactive MCP startup")
-    parser.add_argument("--preserve-existing", action="store_true", help="Preserve a healthy installed CLI")
+    parser.add_argument("--when-needed", action="store_true",
+                        help="Refresh the installed CLI only when it is absent, damaged or bundles an older Brain Core")
+    parser.add_argument("--acknowledge-global-cli-cutover", action="store_true",
+                        help="Acknowledge every registered Brain a floor-raising refresh leaves recovery-only.")
+    parser.add_argument("--exclude-stale-brain", action="append", default=[], metavar="BRAIN_ID",
+                        help="Explicitly exclude one stale or unreadable registry entry from a floor-raising refresh.")
     args = parser.parse_args(argv)
+    from _launcher.cutover import CutoverPreflightError
+
     try:
-        result = (ensure_cli(args.source_root, args.cli_binary, bootstrap_python=args.bootstrap_python) if args.preserve_existing
-                  else install_from_source(args.source_root, args.cli_binary, bootstrap_python=args.bootstrap_python))
-        if result is None:
-            print(json.dumps({"status": "preserved", "cli_binary": str(args.cli_binary)}))
-            return 0
+        plan = prepare_cli_refresh(
+            args.source_root, args.cli_binary,
+            policy=CliPolicy.PRESERVE if args.when_needed else CliPolicy.REPLACE,
+            acknowledge_global_cli_cutover=args.acknowledge_global_cli_cutover,
+            excluded_stale_brain_ids=tuple(sorted(set(args.exclude_stale_brain))),
+            bootstrap_python=args.bootstrap_python,
+        )
+        for warning in plan.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+        result = apply_cli_refresh(plan)
+    except (CutoverPreflightError, CliRefreshRefused) as exc:
+        print(f"CLI refresh refused before any change: {exc}", file=sys.stderr)
+        return EXIT_REFRESH_REFUSED
     except (DistributionInstallError, OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    if result is None:
+        print(json.dumps({"status": "preserved", "decision": plan.decision.value,
+                          "cli_binary": str(args.cli_binary), "warnings": list(plan.warnings)}))
+        return 0
     print(
         json.dumps(
             {
+                "decision": plan.decision.value,
                 "cli_binary": str(result.cli_binary),
                 "distribution_root": str(result.distribution_root),
                 "cli_version": result.cli_version,
@@ -713,6 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
                 "cleanup_recovery_paths": [
                     str(path) for path in result.cleanup_recovery_paths
                 ],
+                "warnings": list(plan.warnings),
             },
             separators=(",", ":"),
         )

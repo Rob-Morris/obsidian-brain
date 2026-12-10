@@ -36,13 +36,14 @@ import _common._venv as venv  # noqa: E402
 from _bootstrap import runtime as bootstrap_runtime  # noqa: E402
 from _bootstrap.file_transaction import FilePlan  # noqa: E402
 from _bootstrap.workspace_schema import ManifestCompatibility, plan_workspace_migration  # noqa: E402
-from _launcher import approval_management, cutover, lifecycle, workspace as launcher_workspace  # noqa: E402
+from _launcher import approval_management, cutover, workspace as launcher_workspace  # noqa: E402
 from _launcher.discovery import LAUNCHER_CATALOGUE  # noqa: E402
 from _launcher.doctor import DoctorSeverity, run_vault_check  # noqa: E402
 from _local_cli import main, session as local_session  # noqa: E402
 from _local_cli.parser import LocalCliUsageError, build_discovery_parser, parse_discovery_arguments  # noqa: E402
 from _local_cli.runtime import SelectedBrain, command_python, resolve_selected_brain  # noqa: E402
-from _version_contract import CLI_FULL_SUPPORT_CORE_VERSION, CoreSupport  # noqa: E402
+from _version_contract import CLI_FULL_SUPPORT_CORE_VERSION, COMMAND_INTERFACE_CORE_VERSION, CoreSupport  # noqa: E402
+import _distribution  # noqa: E402
 import cli_compat_fixture as fixture  # noqa: E402
 import workspace_registry  # noqa: E402
 
@@ -686,12 +687,14 @@ def test_selection_and_registry_reads_resolve_the_released_binding(recorded):
 
 def test_cutover_preflight_classifies_the_released_brain(recorded):
     brain_id = _workspace_migration(recorded).classification.brain
-    version, cli_version, epoch, protocol = lifecycle._source_interface_contract(
-        REPO_ROOT, REPO_ROOT / "src" / "brain-core")
+    contract = _distribution.source_interface_contract(REPO_ROOT)
     preflight = cutover.preflight(
-        selected_vault=recorded.vault, source_brain_core_version=version, old_cli_version="unknown",
-        new_cli_version=cli_version, interface_epoch=epoch, proxy_protocol=protocol,
-        acknowledge_global_cli_cutover=False, excluded_stale_brain_ids=())
+        scope=cutover.PreflightScope.REGISTRY, selected_vault=recorded.vault,
+        source_brain_core_version=contract.brain_core_version, old_cli_version=cutover.UNKNOWN_CLI,
+        new_cli_version=contract.cli_version, interface_epoch=contract.interface_epoch,
+        proxy_protocol=contract.proxy_protocol, acknowledge_global_cli_cutover=False, excluded_stale_brain_ids=(),
+        previous_full_support_core_version=COMMAND_INTERFACE_CORE_VERSION,
+        full_support_core_version=contract.full_support_core_version)
     assert preflight.selected_brain_ids == (brain_id,)
     assert [(item.brain_id, item.brain_core_version, item.requires_recovery_cli)
             for item in preflight.classified_brains] == [(brain_id, recorded.version, False)]

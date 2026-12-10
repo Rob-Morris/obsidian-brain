@@ -69,8 +69,18 @@ def test_source_upgrade_uses_selected_helper_and_honest_cli_identity(
         "'new_version':Path(core, 'VERSION').read_text().strip(), 'files_modified':[MESSAGE]}\n"
     )
     binary = tmp_path / "brain"
-    if identity != "uninstalled":
-        binary.write_text('BRAIN_CLI_VERSION="8.0.0"\n' if identity != "unknown" else "working wrapper without declaration\n")
+    if identity == "8.0.0":  # a CLI that answers the version probe, as installed CLIs do
+        report = json.dumps({
+            "schema": "brain.command-result/1", "command": "brain.version", "command_version": 2,
+            "status": "ok", "warnings": [], "committed_effects": [],
+            "result": {"cli_version": "8.0.0", "distributed_with_core_version": "0.55.0",
+                       "full_support_core_version": "0.76.0", "launcher_catalogue_schema": "brain.launcher-catalogue/1",
+                       "launcher_catalogue_fingerprint": "sha256:0", "launcher_command_count": 1},
+        })
+        binary.write_text(f"#!/bin/sh\nprintf '%s\\n' '{report}'\n")
+        binary.chmod(0o755)
+    elif identity == "unknown":
+        binary.write_text("working wrapper without declaration\n")
     vault = tmp_path / "vault"
     (vault / ".brain-core").mkdir(parents=True)
     (vault / ".brain-core/VERSION").write_text("0.55.0\n")

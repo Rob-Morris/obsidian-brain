@@ -72,7 +72,7 @@
     },
     {
       "command_id": "brain.install",
-      "version": 6,
+      "version": 7,
       "owner": "launcher",
       "classification": "machine_mutation",
       "mcp": null,
@@ -160,7 +160,7 @@
     },
     {
       "command_id": "brain.upgrade",
-      "version": 4,
+      "version": 5,
       "owner": "launcher",
       "classification": "machine_mutation",
       "mcp": null,
@@ -171,7 +171,7 @@
     },
     {
       "command_id": "brain.version",
-      "version": 1,
+      "version": 2,
       "owner": "launcher",
       "classification": "none",
       "mcp": null,
@@ -397,5 +397,5 @@
       "authority": "operator"
     }
   ],
-  "fingerprint": "sha256:5e05544169d3fe21e13bc637098a356b36f1c57da0cff3e3593686eb1ec0d8c3"
+  "fingerprint": "sha256:76310178e583faac379d4767074dc580f9093c38bead9262af564d5c5953eeb5"
 }

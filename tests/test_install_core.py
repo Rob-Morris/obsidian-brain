@@ -473,3 +473,20 @@ def test_managed_install_keeps_explicit_skip_cli_intent(tmp_path, monkeypatch, c
     assert install_core.main([str(tmp_path / 'vault'), '--skip-cli', '--mcp-scope', 'skip']) == 0
     assert requests[0][0] == 'brain.install'
     assert requests[0][1]['skip_cli'] is True
+
+
+def test_managed_install_forwards_cli_refresh_consent(tmp_path, monkeypatch, capsys):
+    from _bootstrap import machine_cli
+    requests = []
+    monkeypatch.setattr(machine_cli, 'approvals_present', lambda: True)
+    def invoke(command, request, **kwargs):
+        requests.append(request)
+        return {'schema': 'brain.command-result/1', 'status': 'ok'}
+    monkeypatch.setattr(machine_cli, 'invoke', invoke)
+    assert install_core.main([str(tmp_path / 'vault'), '--mcp-scope', 'skip']) == 0
+    assert install_core.main([str(tmp_path / 'vault'), '--mcp-scope', 'skip', '--acknowledge-global-cli-cutover',
+                              '--exclude-stale-brain', 'old-b', '--exclude-stale-brain', 'old-a',
+                              '--exclude-stale-brain', 'old-b']) == 0
+    assert (requests[0]['acknowledge_global_cli_cutover'], requests[0]['excluded_stale_brain_ids']) == (False, [])
+    assert (requests[1]['acknowledge_global_cli_cutover'], requests[1]['excluded_stale_brain_ids']) == (
+        True, ['old-a', 'old-b'])

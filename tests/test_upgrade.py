@@ -2008,17 +2008,19 @@ class TestPrecompileDefinitionRemediation:
         )
         monkeypatch.setattr(
             _distribution,
-            "install_distribution",
+            "install_from_source",
             lambda *_args, **_kwargs: installed,
         )
 
         result = upgrade._commit_cli_cutover(
-            {
-                "repo_root": REPO_ROOT,
-                "target": installed.cli_binary,
-                "cli_version": CLI_VERSION,
-                "source_version": CORE_VERSION,
-            }
+            _distribution.CliRefreshPlan(
+                REPO_ROOT,
+                installed.cli_binary,
+                _distribution.RefreshDecision.REPLACE,
+                _distribution.InstalledCli(_distribution.CliState.ABSENT),
+                None,
+                (),
+            )
         )
 
         assert result["cleanup_recovery_paths"] == [str(recovery)]

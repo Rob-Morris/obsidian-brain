@@ -251,7 +251,8 @@ def test_installed_smoke_protocol_contract_on_every_platform(command_vault_clone
     assert environment["platform"] == sys.platform
 
 
-def _run_install_ps1(vault: Path, env: dict[str, str], *, launcher: str | None) -> subprocess.CompletedProcess[str]:
+def _run_install_ps1(vault: Path, env: dict[str, str], *, launcher: str | None,
+                     extra: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     args = [
         "pwsh",
         "-NoProfile",
@@ -270,6 +271,7 @@ def _run_install_ps1(vault: Path, env: dict[str, str], *, launcher: str | None) 
         "-Client",
         "all",
         "-NonInteractive",
+        *extra,
     ])
     return subprocess.run(
         args,
@@ -391,6 +393,32 @@ def test_native_windows_install_and_granular_mcp_round_trip(tmp_path):
     replay = call(["result", "read"], {"result_id": mutation["delivery"]["result_id"], "page": 0}, session_file)
     assert replay["committed_effects"] == mutation["committed_effects"]
     assert memory.read_bytes() == after
+
+
+@native_windows
+def test_native_windows_install_refuses_a_floor_raising_cli_refresh_until_acknowledged(tmp_path):
+    env = _windows_smoke_env(tmp_path)
+    env["XDG_CONFIG_HOME"] = str(tmp_path / "config")
+    old = (tmp_path / "Old Brain").resolve()
+    (old / ".brain-core").mkdir(parents=True)
+    (old / ".brain-core" / "VERSION").write_text("0.70.0\n", encoding="utf-8")
+    registry = tmp_path / "config" / "brain" / "vaults"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(f"# brain registry v2\nold\tlocal\t{old}\n", encoding="utf-8")
+    vault = tmp_path / "New Brain"
+    cli = Path(env["LOCALAPPDATA"]) / "Programs" / "Brain" / "bin" / "brain.cmd"
+
+    refused = _run_install_ps1(vault, env, launcher=sys.executable)
+
+    assert refused.returncode != 0
+    assert "brain upgrade --brain old" in refused.stderr
+    assert "The CLI refresh was refused before any change" in refused.stdout + refused.stderr
+    assert not vault.exists() and not cli.exists()
+
+    acknowledged = _run_install_ps1(vault, env, launcher=sys.executable, extra=("-AcknowledgeGlobalCliCutover",))
+
+    assert acknowledged.returncode == 0, acknowledged.stderr
+    assert cli.is_file() and (vault / ".brain-core" / "VERSION").is_file()
 
 
 @native_windows
