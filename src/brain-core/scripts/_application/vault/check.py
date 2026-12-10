@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .._decoding import reject_unexpected
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import ClassVar, Mapping
 
@@ -75,7 +75,8 @@ def execute(context: InvocationContext, request: VaultCheckRequest):
     from _repair_common import family_for_finding
 
     try:
-        result = check.run_checks(context.selected_brain.vault_root, workspace_dir=context.workspace_dir)
+        result = check.run_checks(context.selected_brain.vault_root, workspace_dir=context.workspace_dir,
+                                  workspace_verdict=context.workspace_verdict)
         result = check.filter_and_summarize_findings(
             result,
             severity=request.severity.value if request.severity else None,
@@ -151,4 +152,4 @@ def decode(payload: Mapping[str, object]) -> VaultCheckRequest:
 
 
 def catalogue_entry():
-    return _catalogue_entry(VaultCheckRequest, execute)
+    return replace(_catalogue_entry(VaultCheckRequest, execute), recovery_route=True)

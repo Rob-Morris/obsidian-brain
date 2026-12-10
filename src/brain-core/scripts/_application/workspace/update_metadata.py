@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar, Mapping
 
 from .._caller_workspace import (
@@ -129,4 +129,4 @@ def decode(payload: Mapping[str, object]) -> WorkspaceUpdateMetadataRequest:
 
 
 def catalogue_entry():
-    return caller_workspace_entry(WorkspaceUpdateMetadataRequest, execute)
+    return replace(caller_workspace_entry(WorkspaceUpdateMetadataRequest, execute), recovery_route=True)

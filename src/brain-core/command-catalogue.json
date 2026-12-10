@@ -1,6 +1,6 @@
 {
   "schema": "brain.command-catalogue/1",
   "interface_epoch": 3,
-  "static_fingerprint": "sha256:aeff24a184bca0e1c99c422305318d50267bfca0617bcd74a653bcdc627eb45e",
+  "static_fingerprint": "sha256:6f3d00ff910a4fbc01c2221dd82bf31964ce44a4e6c23b11f646621db3943cdf",
   "installed_application_command_count": 110
 }

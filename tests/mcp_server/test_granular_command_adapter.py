@@ -485,14 +485,16 @@ def test_control_rejects_even_null_unadvertised_operation_selector(tmp_path):
 
 
 def test_stale_workspace_context_returns_structured_local_recovery():
+    from _bootstrap.workspace_validity import BindingDetails
     from _command_interface.direct import WorkspaceCompatibilityError
 
     catalogue = current_application_catalogue()
     mcp = MCPServer("workspace-compatibility")
+    command = "brain workspace upgrade --brain test-brain --workspace /local/folder"
     def compose(**metadata):
-        raise WorkspaceCompatibilityError("Workspace metadata requires upgrade", reason="upgrade_required", folder="/local/folder",
-            detected_version=None, supported_version=1,
-            remediation_command="brain workspace upgrade --brain test-brain --workspace /local/folder")
+        raise WorkspaceCompatibilityError(BindingDetails(
+            "upgrade_required", "/local/folder", "schema_version", ("schema_version",), (command,), None, "legacy",
+            None, 1, f"Workspace metadata schema legacy; supported schema 1. Run {command} to review and upgrade it."))
     register_application_tools(mcp, catalogue=catalogue, resolver=current_request_resolver(),
                                context_factory=compose, invocation_guard=lambda: None)
     response = asyncio.run(mcp.call_tool("runtime_status", {}))
@@ -502,6 +504,8 @@ def test_stale_workspace_context_returns_structured_local_recovery():
     assert error["details"]["reason"] == "upgrade_required"
     assert error["details"]["supported_version"] == 1
     assert "brain workspace upgrade --brain test-brain" in error["details"]["remediation_command"]
+    assert error["details"]["next_commands"] == [command]
+    assert error["details"]["fields"] == ["schema_version"]
 
 
 def test_worker_preserves_context_and_serialisation_through_cancellation(tmp_path):

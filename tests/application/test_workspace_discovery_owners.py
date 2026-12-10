@@ -169,6 +169,8 @@ def test_public_transports_keep_symbolic_workspace_filter_separate_from_caller(
     assert application_for(root).invoke(WorkspaceCreateRequest("caller")).status == "ok"
     vault_registry.register(root, "fixture-brain")
     save_workspace_manifest_data(folder, {"schema_version": 1, "brain": "fixture-brain", "slug": "caller"})
+    import workspace_registry
+    workspace_registry.register_workspace(root, "caller", folder)
     app = application_for(root, workspace_dir=folder)
     payload = {"workspace": "workspace/subcortex", "workspace_match": "relevant"}
     if command == "search":

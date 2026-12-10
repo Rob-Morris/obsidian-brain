@@ -5,6 +5,7 @@ import json
 import pytest
 from brain_test_support import link_folder, register_other_brain
 from _common import parse_frontmatter, serialize_frontmatter
+from _bootstrap.workspace_validity import classify_selected_folder
 from _lifecycle.workspace_checks import workspace_findings
 from _lifecycle.derived_cache_state import require_fresh_compiled_router
 from _application.vault.check import VaultCheckRequest
@@ -123,7 +124,9 @@ def test_historical_terminal_identity_is_valid_but_removed_hubs_are_not(scoped, 
         fields["type"] = "living/project"
         source.write_text(serialize_frontmatter(fields, body=body))
     compile_router.persist_compiled_router(str(root), compile_router.compile(str(root)))
-    findings = workspace_findings(root, require_fresh_compiled_router(root), workspace_dir=local)
+    router = require_fresh_compiled_router(root)
+    findings = workspace_findings(root, router, workspace_dir=local,
+                                  workspace_verdict=classify_selected_folder(root, local, router))
     codes = {item["code"] for item in findings}
     if kind == "terminal":
         assert codes == {"workspace_binding_terminal_inactive"}
@@ -360,7 +363,9 @@ def test_the_workspace_end_reports_a_missing_row_as_an_error(scoped, row):
     else:
         # A registry whose rows cannot be read fails closed: the folder's binding is invalid, not silently registered.
         assert reported == [("workspace_binding_configured_invalid", "error")]
-        [raw] = [item for item in workspace_findings(root, require_fresh_compiled_router(root), workspace_dir=local)
+        router = require_fresh_compiled_router(root)
+        [raw] = [item for item in workspace_findings(root, router, workspace_dir=local,
+                                                     workspace_verdict=classify_selected_folder(root, local, router))
                  if item["file"] == manifest_file]
         assert raw["evidence"] == {"reason": "workspace_registry_unreadable", "field": None,
                                    "workspace": "workspace/alpha"}

@@ -129,28 +129,28 @@ class WorkspaceMutationPayload:
 def resolve_mutation_context(context, router, selector, *, parent=OMITTED, creation=False,
                              explicit_tags=(), workspace_identity=False):
     """Validate startup intent even for overrides, then resolve one policy snapshot."""
-    from _bootstrap.workspace_binding import read_workspace_metadata
-    from _bootstrap.workspace_validity import resolve_selected_workspace_binding
     from _common import document_revision_at, resolve_parent_reference
     from _common._workspace import BindingState, membership, normalise_tags, require_workspace, workspace_policy
     import vault_registry
     from pathlib import Path
 
     sources = []
-    metadata = None
-    if (context.workspace_dir is not None
+    # Composition classified the selected folder once; this reuses that verdict and its manifest read.
+    verdict = context.workspace_verdict
+    if (verdict is None and context.workspace_dir is not None
             and context.workspace_dir.resolve() != context.selected_brain.vault_root.resolve()):
-        metadata = read_workspace_metadata(context.workspace_dir)
-    # Composition has already refused an explicitly selected folder with no binding.
-    binding = resolve_selected_workspace_binding(context.selected_brain.vault_root, router, metadata, explicit=False)
-    if binding.state not in {BindingState.VALID, BindingState.UNCONFIGURED}:
-        raise ValueError(f"Workspace binding is {binding.state.value}: {binding.guidance}")
+        raise TypeError("a selected folder is classified at composition; this context carries no verdict")
+    # Only a valid binding scopes a mutation: an invalid or unclassified folder (which composition refuses
+    # outside the recovery routes) and an inactive hub all refuse here with the verdict's own guidance.
+    if verdict is not None and verdict.state is not BindingState.VALID:
+        raise ValueError(f"Workspace binding is {verdict.state.value}: {verdict.guidance}")
+    metadata = verdict.metadata if verdict is not None else None
     manifest = metadata.data if metadata is not None else None
     if metadata is not None:
         for path in (metadata.manifest_path, metadata.legacy_path):
             sources.append(ObservedResource("workspace-manifest", str(path),
                 content_digest(path.read_bytes()) if path.exists() else None))
-    bound_workspace = binding.reference
+    bound_workspace = verdict.reference if verdict is not None else None
     if bound_workspace is not None:
         bound_hub = router["artefact_index"][bound_workspace]
         sources.append(ObservedResource("workspace-source", bound_workspace,

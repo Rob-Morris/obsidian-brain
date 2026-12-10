@@ -178,12 +178,14 @@ def test_session_start_carries_trusted_workspace_context(command_vault_clone, re
 
     assert bootstrap["workspace"]["directory"] == str(workspace.resolve())
     assert bootstrap["workspace"]["location"] == "external"
-    assert bootstrap["workspace_configuration"]["binding_status"] == "unconfigured"
+    # A selected folder with no binding is unbound; session.start reports it rather than refusing.
+    assert bootstrap["workspace_configuration"]["binding_status"] == "configured_invalid"
+    assert bootstrap["workspace_configuration"]["details"]["reason"] == "unbound"
     workspace_section = rendered.split("## Workspace\n", 1)[1].split("\n## ", 1)[0]
     assert f"- `directory`: `{workspace.resolve()}`" in workspace_section
     assert "- `location`: `external`" in workspace_section
     configuration_section = rendered.split("## Workspace Configuration\n", 1)[1].split("\n## ", 1)[0]
-    assert "- `binding_status`: `unconfigured`" in configuration_section
+    assert "- `binding_status`: `configured_invalid`" in configuration_section
 
 
 def test_cold_session_start_returns_the_shared_progress_snapshot(

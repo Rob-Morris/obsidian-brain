@@ -476,11 +476,13 @@ def test_long_lived_composer_reuses_brain_identity_until_registry_changes(
 
     monkeypatch.setattr(direct_context.vault_registry, "registry_path", lambda: registry)
 
-    def resolve(_root):
+    def read():
         calls.append("resolve")
-        return "test-brain"
+        return {}
 
-    monkeypatch.setattr(direct_context, "resolve_direct_brain_id", resolve)
+    # One read of the Brain registry serves the Brain ID and the folder's classification until it changes.
+    monkeypatch.setattr(direct_context.vault_registry, "load_registry_entries", read)
+    monkeypatch.setattr(direct_context, "_brain_id_in", lambda _root, _entries: "test-brain")
     composer = direct_context.DirectContextComposer(vault_root=vault)
 
     assert composer._brain_id() == "test-brain"

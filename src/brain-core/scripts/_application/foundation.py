@@ -8,6 +8,7 @@ from .access_contracts import CommandAuthorisationState
 from ._decoding import reject_unexpected
 from ._response_budget import MODEL_TEXT_BUDGET, encoded_result_size
 
+from dataclasses import replace
 import json
 from typing import Mapping
 
@@ -457,13 +458,12 @@ def build_application_catalogue(
 
     owners = _FoundationOwners()
     entries = (
-        _entry(CommandDescribeRequest, owners.command_describe),
-        _entry(CommandListRequest, owners.command_list),
-        _entry(
-            InvocationReadRequest,
-            owners.invocation_read,
-            authority=Authority.READER,
-        ),
+        # Discovery runs from any folder, so an agent can find the recovery routes.
+        replace(_entry(CommandDescribeRequest, owners.command_describe), recovery_route=True),
+        replace(_entry(CommandListRequest, owners.command_list), recovery_route=True),
+        # An interrupted recovery mutation's outcome is inspected, not rerun.
+        replace(_entry(InvocationReadRequest, owners.invocation_read, authority=Authority.READER),
+                recovery_route=True),
         *additional_entries,
     )
     catalogue = ApplicationCatalogue(

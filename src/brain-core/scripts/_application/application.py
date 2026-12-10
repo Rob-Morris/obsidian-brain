@@ -33,6 +33,10 @@ class CommandApplication:
         self._context, self._catalogue = context, catalogue
 
     def invoke(self, request: object) -> CommandResult:
+        """Invoke ``request``; every result passes the one invalid-workspace projection."""
+        return as_manual_fix_in_invalid_workspace(self._context, self._catalogue, self._invoke(request))
+
+    def _invoke(self, request: object) -> CommandResult:
         """Check permission before resources, admit under owner guards, then record outcome."""
         command_id, version, _result_type = command_identity(request)
         context = self._context
@@ -221,6 +225,34 @@ class CommandApplication:
 
     def _report(self, phase, command_id, error):
         report_failure_safely(self._context, phase=phase, command_id=command_id, error=error)
+
+
+def as_manual_fix_in_invalid_workspace(context: InvocationContext, catalogue: ApplicationCatalogue,
+                                       result: CommandResult) -> CommandResult:
+    """In an invalid or unclassified workspace folder, give a next command that would refuse there as a manual fix.
+
+    Only recovery routes run in such a folder, so a refusal that names any other
+    command, such as ``vault.repair-text`` for non-standard text, names it to run
+    from the vault or a session with no workspace. A valid folder, or no folder,
+    keeps the runnable next command.
+    """
+    from _bootstrap.workspace_validity import run_elsewhere
+    from .projection import project_identity
+
+    verdict = context.workspace_verdict
+    if verdict is None or not verdict.refuses:
+        return result
+    if not isinstance(result, (Error, Partial)) or not isinstance(result.error.next_action, CommandNextAction):
+        return result
+    action = result.error.next_action
+    if action.command_id in catalogue.recovery_route_ids:
+        return result
+    words = project_identity(action.command_id).cli_argv or tuple(action.command_id.split("."))
+    request = {argument.name: argument.value for argument in action.arguments} or None
+    instruction = run_elsewhere(*words, vault=context.selected_brain.vault_root, request=request,
+                                note=f"this workspace folder is {verdict.state.value} ({verdict.details.reason}), "
+                                     "so it would refuse here")
+    return replace(result, error=replace(result.error, next_action=InstructionNextAction(instruction)))
 
 
 def authority_denied_result(context: InvocationContext, entry: ApplicationEntry, **_unused):

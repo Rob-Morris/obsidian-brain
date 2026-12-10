@@ -68,5 +68,5 @@ def decode(payload):
 
 
 def catalogue_entry():
-    return control_entry(AccessStatusRequest, execute,
-        summary="Inspect permissions, current authorisation and canonical command consent reviews.")
+    return replace(control_entry(AccessStatusRequest, execute,
+        summary="Inspect permissions, current authorisation and canonical command consent reviews."), recovery_route=True)

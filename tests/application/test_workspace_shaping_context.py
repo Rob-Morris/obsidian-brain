@@ -144,10 +144,13 @@ def test_invalid_binding_fails_before_any_shaping_write(scoped, selection):
     manifest["slug"] = "missing"
     save_workspace_manifest_data(directory, manifest)
     before = {path: path.read_bytes() for path in root.rglob("*.md")}
-    result = app.invoke(ShapingStartRequest(DESIGN_REFERENCE, ShapingMode.REFINE,
-        workspace_context=WorkspaceSelector(selection) if selection else None))
-    assert result.status == "error", result
-    assert result.effects == "none"
+    from _command_interface.direct import WorkspaceCompatibilityError
+
+    # Composition refuses the invalid folder before shaping runs, whatever the selector.
+    with pytest.raises(WorkspaceCompatibilityError) as refused:
+        app.invoke(ShapingStartRequest(DESIGN_REFERENCE, ShapingMode.REFINE,
+            workspace_context=WorkspaceSelector(selection) if selection else None))
+    assert refused.value.details.reason == "hub_missing"
     assert before == {path: path.read_bytes() for path in root.rglob("*.md")}
 
 

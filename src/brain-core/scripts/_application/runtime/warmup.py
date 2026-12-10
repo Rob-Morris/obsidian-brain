@@ -92,4 +92,5 @@ def catalogue_entry():
         retry_class=RetryClass.SAFE,
         projections=ALL_APPLICATION_PROJECTIONS,
         summary="Start, join or retry selected-Brain runtime warm-up.",
+        recovery_route=True,
     )

@@ -346,7 +346,7 @@ def test_metadata_cannot_relink_and_clear_preserves_binding_registry(command_vau
 
 @pytest.mark.parametrize("alias", ["brain-b", "missing-alias"])
 def test_session_rejects_manifest_bound_to_another_or_missing_brain(command_vault_clone, tmp_path, alias):
-    from session import build_session_model
+    from session import build_session_model, classify_session_folder
     from _lifecycle.derived_cache_state import require_fresh_compiled_router
 
     root = command_vault_clone.vault_root
@@ -361,12 +361,14 @@ def test_session_rejects_manifest_bound_to_another_or_missing_brain(command_vaul
     manifest = {"schema_version": 1, "brain": alias, "slug": "same-key"}
     save_workspace_manifest_data(workspace, manifest)
     view = require_fresh_compiled_router(str(root))
-    model = build_session_model(view, str(root), workspace_dir=str(workspace))
+    model = build_session_model(view, str(root), workspace_dir=str(workspace),
+                              workspace_verdict=classify_session_folder(str(root), view, str(workspace)))
     assert model["workspace_configuration"]["binding_status"] == "configured_invalid"
     assert "selected Brain" in model["workspace_configuration"]["guidance"]
     assert model.get("workspace_record") is None
     save_workspace_manifest_data(workspace, {**manifest, "brain": "brain-a"})
     import workspace_registry
     workspace_registry.register_workspace(root, "same-key", workspace)
-    valid = build_session_model(view, str(root), workspace_dir=str(workspace))
+    valid = build_session_model(view, str(root), workspace_dir=str(workspace),
+                              workspace_verdict=classify_session_folder(str(root), view, str(workspace)))
     assert valid["workspace_configuration"]["binding_status"] == "valid"

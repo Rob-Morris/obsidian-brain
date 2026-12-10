@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .._decoding import reject_unexpected
 from ..access_contracts import AccessConfiguration
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar, Mapping
 
 from .._read_support import (
@@ -98,4 +98,4 @@ def decode(payload: Mapping[str, object]) -> VaultReadConfigRequest:
 
 
 def catalogue_entry():
-    return _catalogue_entry(VaultReadConfigRequest, execute)
+    return replace(_catalogue_entry(VaultReadConfigRequest, execute), recovery_route=True)

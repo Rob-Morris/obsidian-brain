@@ -61,6 +61,9 @@ class ApplicationEntry:
     preparation: PreparationSpec | None = None
     retain_output: bool = True
     output_owner_bound: bool = False
+    # A recovery route runs from a folder that is not a valid workspace: it fixes the
+    # binding, reads the caller's own results, or reports the verdict.
+    recovery_route: bool = False
 
     @property
     def command_id(self) -> str:
@@ -78,6 +81,8 @@ class ApplicationEntry:
         validate_command_id(self.command_id)
         if type(self.retain_output) is not bool or type(self.output_owner_bound) is not bool:
             raise ValueError("Result-retention policy fields must be booleans")
+        if type(self.recovery_route) is not bool:
+            raise ValueError("application entry recovery_route must be a boolean")
         if not isinstance(self.initial_class, InitialAuthorisationClass):
             raise ValueError("application entry requires an explicit initial authorisation class")
         reserved = REQUEST_IDENTITY_FIELDS | {"brain_operation", "brain_session"}
@@ -172,6 +177,11 @@ class ApplicationCatalogue:
         return entry
 
     @property
+    def recovery_route_ids(self) -> frozenset[str]:
+        """The commands that run in an invalid or unclassified workspace folder, with its verdict."""
+        return frozenset(entry.command_id for entry in self.entries if entry.recovery_route)
+
+    @property
     def fingerprint(self) -> str:
         payload = {
             "schema": self.schema,
@@ -194,6 +204,7 @@ class ApplicationCatalogue:
                     "initial_class": entry.initial_class.value,
                     "retain_output": entry.retain_output,
                     "output_owner_bound": entry.output_owner_bound,
+                    "recovery_route": entry.recovery_route,
                     "retry_class": entry.retry_class.value,
                     "summary": entry.summary,
                     "open_world": entry.open_world,

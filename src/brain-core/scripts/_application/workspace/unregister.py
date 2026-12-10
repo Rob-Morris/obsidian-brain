@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import ClassVar, Mapping
 
@@ -204,4 +204,4 @@ def decode(payload: Mapping[str, object]) -> WorkspaceUnregisterRequest:
 
 
 def catalogue_entry():
-    return compound_workspace_entry(WorkspaceUnregisterRequest, execute)
+    return replace(compound_workspace_entry(WorkspaceUnregisterRequest, execute), recovery_route=True)

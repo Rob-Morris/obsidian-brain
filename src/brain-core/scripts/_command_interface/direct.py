@@ -59,20 +59,35 @@ class InvalidResultSession(ValueError):
     """Caller-selected result proof or inherited identity is invalid, before execution."""
 
 
-class WorkspaceCompatibilityError(DirectContextError):
-    """Known no-effect workspace metadata refusal, shared by local and MCP projections."""
+class CompositionRefusal(DirectContextError):
+    """A known no-effect refusal reached before execution, projected as the command's own error."""
 
-    def __init__(self, message, *, reason, folder, detected_version, supported_version, remediation_command):
-        super().__init__(message)
-        from _application.results import WorkspaceCompatibilityDetails
-
-        self.details = WorkspaceCompatibilityDetails(reason, str(folder), detected_version,
-                                                     supported_version, remediation_command)
+    def __init__(self, error):
+        super().__init__(error.message)
+        self.error = error
 
     def result(self, entry):
-        from _application.results import CommandError, Error, ErrorCode
+        from _application.results import Error
 
-        return Error(entry.command_id, entry.command_version, CommandError(ErrorCode.CONFLICT, str(self), self.details))
+        return Error(entry.command_id, entry.command_version, self.error)
+
+
+class WorkspaceCompatibilityError(CompositionRefusal):
+    """The selected folder is not a valid workspace of the selected Brain; one typed refusal for every reason.
+
+    Its message is the verdict's message, so an outdated-metadata refusal
+    begins with the wording older CLIs recognise (``Workspace metadata schema``).
+    """
+
+    def __init__(self, details):
+        from _application.results import CommandError, ErrorCode, WorkspaceCompatibilityDetails
+
+        super().__init__(CommandError(ErrorCode.CONFLICT, details.message,
+                                      WorkspaceCompatibilityDetails(**details.wire())))
+
+    @property
+    def details(self):
+        return self.error.details
 
 
 class DirectMaintenanceInvoker:
@@ -89,7 +104,6 @@ class DirectMaintenanceInvoker:
         self._composer = composer
 
     def repair(self, family: "RepairFamily", *, invocation_id: str):
-        import vault_registry
         from _application.adapter import ApplicationAdapter
         from _application.maintenance.run import MaintenanceRunRequest
         from _application.results import CommandError, Error, ErrorCode, RequestErrorDetails
@@ -110,7 +124,10 @@ class DirectMaintenanceInvoker:
         # Every table family is a script-eligible catalogue command; the repair-table test enforces it.
         try:
             context = self._composer.compose(command_id=family.command_id, dry_run=False, invocation_id=invocation_id)
-        except (DirectContextError, vault_registry.RegistryReadError, OSError) as exc:
+        except CompositionRefusal as exc:
+            # The family's own typed refusal, reason and details intact, under the pass's identity.
+            return Error(MaintenanceRunRequest.COMMAND_ID, MaintenanceRunRequest.COMMAND_VERSION, exc.error)
+        except (DirectContextError, OSError) as exc:
             # Composition has no effects: the sibling never started, so the group simply failed.
             return failed(ErrorCode.CONFLICT, f"could not compose the repair's context: {exc}", None)
         return ApplicationAdapter(catalogue, current_request_resolver()).invoke(
@@ -245,7 +262,7 @@ class DirectContextComposer:
         self._identity_signature = None
         self._identity: DirectIdentity | None = None
         self._brain_id_signature = None
-        self._cached_brain_id: str | None = None
+        self._cached_registry: tuple[str, dict] | None = None
         self._capability_state: tuple[
             DirectIdentity,
             Path | None,
@@ -357,11 +374,14 @@ class DirectContextComposer:
         if (maintenance_invoker and self._context_kind == "standalone"
                 and identity.principal == DEFAULT_PRINCIPAL):
             maintenance = DirectMaintenanceInvoker(self)
-        workspace = _resolve_workspace(self._root, self._workspace_dir,
-            require_binding=command_id not in {
-                "workspace.register", "workspace.rebind", "workspace.unregister", "session.start", "command.list", "command.describe",
-                "access.prepare", "access.request", "access.status", "access.reduce",
-            })
+        selected_entry = next((entry for entry in self._catalogue.entries
+                               if entry.command_id == command_id), None)
+        workspace = _resolve_workspace(self._workspace_dir)
+        verdict = self._workspace_verdict(workspace)
+        if verdict is not None and verdict.refuses and command_id not in self._catalogue.recovery_route_ids:
+            # Every command refuses in an invalid or unclassified folder, reads included;
+            # recovery routes run with the verdict.
+            raise WorkspaceCompatibilityError(verdict.details)
         tier = (
             DependencyTier.MANAGED
             if current_process_in_managed_runtime(self._root)
@@ -412,9 +432,8 @@ class DirectContextComposer:
             derived_snapshots=self._derived_snapshots,
             session_mirror=self._session_mirror,
             maintenance=maintenance,
+            workspace_verdict=verdict,
         )
-        selected_entry = next((entry for entry in self._catalogue.entries
-                               if entry.command_id == command_id), None)
         navigation = command_id is not None and command_id.startswith("result.")
         if result_session is None and not navigation and (
                 command_id in RESULT_STORAGE_OPTIONAL_COMMANDS
@@ -467,18 +486,41 @@ class DirectContextComposer:
             raise DirectContextError("Private result storage is unavailable.") from None
         return replace(context, result_delivery=delivery)
 
-    def _brain_id(self) -> str:
+    def _registry(self) -> tuple[str, dict]:
+        """The selected Brain's ID and this machine's Brain registry, read once per registry change.
+
+        An unreadable registry refuses every command, recovery routes included:
+        authorisation needs the Brain ID before any folder is classified.
+        """
         signature = _path_signature(Path(vault_registry.registry_path()))
         with self._lock:
-            if (
-                self._cached_brain_id is not None
-                and signature == self._brain_id_signature
-            ):
-                return self._cached_brain_id
-            brain_id = resolve_direct_brain_id(self._root)
-            self._cached_brain_id = brain_id
+            if self._cached_registry is not None and signature == self._brain_id_signature:
+                return self._cached_registry
+            try:
+                entries = vault_registry.load_registry_entries()
+            except vault_registry.RegistryReadError as exc:
+                from _bootstrap.workspace_validity import unreadable_vault_registry_verdict
+
+                verdict = unreadable_vault_registry_verdict(self._root, self._workspace_dir, exc)
+                raise WorkspaceCompatibilityError(verdict.details) from exc
+            self._cached_registry = (_brain_id_in(self._root, entries), entries)
             self._brain_id_signature = signature
-            return brain_id
+            return self._cached_registry
+
+    def _brain_id(self) -> str:
+        return self._registry()[0]
+
+    def _workspace_verdict(self, workspace: Path | None):
+        """Classify the selected folder once for this invocation, through the shared router snapshot.
+
+        ``None`` means no folder was selected; the vault itself is the Brain's global context.
+        """
+        from _bootstrap.workspace_validity import classify_selected_folder
+
+        if workspace is None:
+            return None
+        return classify_selected_folder(self._root, workspace, self._derived_snapshots.peek_router(),
+                                        entries=self._registry()[1])
 
     def _capability_refresher_for(
         self,
@@ -589,6 +631,10 @@ def resolve_direct_brain_id(root: Path) -> str:
         entries = vault_registry.load_registry_entries()
     except vault_registry.RegistryReadError as exc:
         raise DirectContextError(str(exc)) from exc
+    return _brain_id_in(root, entries)
+
+
+def _brain_id_in(root: Path, entries) -> str:
     matches = sorted(entry.brain_id for entry in entries.values() if vault_registry.row_matches(entry, root))
     if len(matches) > 1:
         raise DirectContextError("selected Brain path has multiple local registry identities")
@@ -598,57 +644,14 @@ def resolve_direct_brain_id(root: Path) -> str:
     return f"local-path-{digest}"
 
 
-def _resolve_workspace(root: Path, workspace_dir: Path | None, *, require_binding=True) -> Path | None:
+def _resolve_workspace(workspace_dir: Path | None) -> Path | None:
+    """The selected folder as a regular absolute path; the binding classifier judges it."""
     if workspace_dir is None:
         return None
     if not workspace_dir.is_absolute() or workspace_dir.is_symlink():
         raise DirectContextError("direct workspace must be a regular absolute path")
-    workspace = workspace_dir.resolve()
-    if not require_binding:
-        # Registration owns binding validation; bootstrap and consent remain recovery routes.
-        return workspace
-    from _bootstrap.workspace_binding import resolve_brain_target
+    return workspace_dir.resolve()
 
-    try:
-        target = resolve_brain_target(
-            workspace_env=str(workspace),
-            vault_root_env=str(root),
-            start_dir=workspace,
-        )
-    except Exception as exc:
-        raise DirectContextError(f"direct workspace cannot be resolved: {exc}") from exc
-    target_vault = Path(target.vault_root).resolve()
-    if (
-        target.source == "vault_self"
-        and target.workspace_dir is None
-        and workspace == root
-        and target_vault == root
-    ):
-        return workspace
-    if (
-        target.workspace_dir is None
-        or Path(target.workspace_dir).resolve() != workspace
-        or target_vault != root
-    ):
-        raise DirectContextError("direct workspace is not bound to the selected Brain")
-    from _bootstrap.workspace_binding import read_workspace_manifest, require_current_workspace_manifest, WorkspaceBindingError
-
-    manifest = read_workspace_manifest(workspace)
-    try:
-        require_current_workspace_manifest(workspace, manifest)
-    except WorkspaceBindingError as exc:
-        from _bootstrap.workspace_schema import SCHEMA_VERSION
-        from _bootstrap.workspace_binding import workspace_upgrade_command
-
-        # Every refusal here is a schema verdict on local metadata; the upgrade
-        # preview reports the same verdict with its folder-level guidance.
-        version = manifest.get("schema_version")
-        raise WorkspaceCompatibilityError(str(exc),
-            reason="upgrade_required" if exc.code == "workspace_upgrade_required" else exc.code,
-            folder=workspace, detected_version=version if type(version) is int else None,
-            supported_version=SCHEMA_VERSION,
-            remediation_command=workspace_upgrade_command(workspace, manifest)) from exc
-    return workspace
 
 
 @dataclass(frozen=True, slots=True)

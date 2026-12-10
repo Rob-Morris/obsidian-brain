@@ -14,13 +14,30 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from _common._workspace import (BindingFacet, BindingObservation, BindingState, HubObservation,
+from _common._workspace import (BindingFacet, BindingObservation, BindingState, BrainRow, HubObservation,
                                 InvalidBindingCause, MetadataObservation, RegistrationObservation,
                                 WorkspaceBinding, WorkspaceRegistryState, resolve_workspace_binding)
+import vault_registry
 
 from .recovery_commands import brain_command
-from .workspace_binding import (BrainFacts, WorkspaceMetadata, observe_brain, workspace_upgrade_command,
-                                workspace_upgrade_guidance)
+from .workspace_binding import (BrainFacts, WorkspaceMetadata, observe_brain, read_workspace_metadata,
+                                workspace_upgrade_command, workspace_upgrade_guidance)
+from .workspace_schema import SCHEMA_VERSION, ManifestCompatibility
+
+# Where a command that would refuse in an invalid folder runs instead.
+ELSEWHERE = "the vault or a session with no workspace"
+
+# The verdict states in which every command outside the recovery routes refuses.
+REFUSING_STATES = frozenset({BindingState.CONFIGURED_INVALID, BindingState.UNCLASSIFIED})
+
+
+def run_elsewhere(*words: str, note: str, brain: str | None = None, vault=None, request: dict | None = None) -> str:
+    """A manual fix that runs one ``brain`` command from the vault or a session with no workspace.
+
+    The command is rendered by ``brain_command``, the one renderer, and never
+    names ``--workspace``: from an invalid folder it would refuse.
+    """
+    return f"Run {brain_command(*words, brain=brain, vault=vault, request=request)} from {ELSEWHERE}; {note}."
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +202,13 @@ class BindingDetails:
         """``Run <first command>``, or the manual fix when no command can fix the state."""
         return f"Run {self.next_commands[0]}" if self.next_commands else self.manual_fix
 
+    def wire(self) -> dict[str, Any]:
+        """The details as every refusal and ``session.start`` report them, under their released keys."""
+        return {"reason": self.reason, "folder": self.folder, "detected_version": self.detected_version,
+                "supported_version": self.supported_version, "remediation_command": self.remediation_command,
+                "field": self.field, "fields": self.fields, "next_commands": self.next_commands,
+                "manual_fix": self.manual_fix, "compatibility": self.compatibility}
+
 
 @dataclass(frozen=True)
 class SelectedBinding:
@@ -192,10 +216,21 @@ class SelectedBinding:
 
     binding: WorkspaceBinding
     details: BindingDetails | None = None
+    # The one read of the folder's manifest the verdict came from, so its consumers never read it again.
+    metadata: WorkspaceMetadata | None = None
+
+    def __post_init__(self):
+        if (self.state in REFUSING_STATES) != (self.details is not None):
+            raise ValueError("a refusing verdict carries details, and only a refusing verdict does")
 
     @property
     def state(self) -> BindingState:
         return self.binding.state
+
+    @property
+    def refuses(self) -> bool:
+        """Whether every command outside the recovery routes refuses in this folder."""
+        return self.state in REFUSING_STATES
 
     @property
     def reference(self) -> str | None:
@@ -328,12 +363,13 @@ def _brain_mismatch(facts):
                                      f"or register Brain {facts.brain_id!r} on this machine."))
 
 
-def _vault_registry_unreadable(facts):
-    import vault_registry
+def _unreadable_vault_registry_fix(detail) -> _Fix:
+    return _Fix(f"This machine's Brain registry cannot be read ({detail}).",
+                manual_fix=f"Restore read access to {vault_registry.registry_path()}.")
 
-    path = vault_registry.registry_path()
-    return _Fix(f"This machine's Brain registry cannot be read ({facts.brain.detail}).",
-                manual_fix=f"Restore read access to {path}.")
+
+def _vault_registry_unreadable(facts):
+    return _unreadable_vault_registry_fix(facts.brain.detail)
 
 
 def _hub_missing(facts):
@@ -351,9 +387,8 @@ def _hub_invalid(facts):
     if BindingFacet.NONSTANDARD in facets:
         path, code = facts.hub.nonstandard
         problem = f"Workspace hub {reference} is the non-standard file {path} ({code}), which the identity index omits."
-        repair = brain_command("vault", "repair-text", brain=facts.brain_id, request={"paths": [path]})
-        return _Fix(problem, manual_fix=f"Run {repair} from the vault or a session with no workspace; "
-                                        "it writes Brain content.")
+        return _Fix(problem, manual_fix=run_elsewhere("vault", "repair-text", brain=facts.brain_id,
+                                                      request={"paths": [path]}, note="it writes Brain content"))
     if BindingFacet.BLOCKED in facets:
         paths = ", ".join(facts.hub.blocked)
         return _Fix(f"No hub for {reference} is in the identity index, and {paths} cannot be read; any of them "
@@ -404,8 +439,6 @@ def _local_defaults_invalid(facts):
 
 
 def _unregistered(facts):
-    from _bootstrap.workspace_schema import ManifestCompatibility
-
     problem = f"The selected Brain's workspace registry has no row for {facts.key} at {facts.folder}."
     if facts.metadata.classification.compatibility is ManifestCompatibility.LEGACY:
         # register refuses outdated linked metadata; upgrade migrates it and writes the row together.
@@ -498,20 +531,22 @@ BUILDERS: dict[InvalidBindingCause, Callable[[_Facts], _Fix]] = {
 }
 
 
-def _details(facts: _Facts) -> BindingDetails:
-    from _bootstrap.workspace_schema import SCHEMA_VERSION
-
-    binding = facts.binding
-    fix = BUILDERS[binding.cause](facts)
+def _assemble(cause, folder, metadata, fix: _Fix, fields=()) -> BindingDetails:
+    """One details object from a builder's answer and the manifest read, when there was one."""
     message = fix.message or (f"{fix.problem} Run {fix.next_commands[0]}." if fix.next_commands
                               else f"{fix.problem} {fix.manual_fix}")
-    classification = facts.metadata.classification
-    data = facts.metadata.data
+    classification = metadata.classification if metadata is not None else None
+    data = metadata.data if metadata is not None else None
     detected = data.get("schema_version") if data is not None else None
     return BindingDetails(
-        binding.cause.value, str(facts.folder), binding.field, binding.fields, fix.next_commands, fix.manual_fix,
+        cause.value, str(folder), fields[0] if fields else None, tuple(fields), fix.next_commands, fix.manual_fix,
         classification.compatibility.value if classification is not None else None,
         detected if type(detected) is int else None, SCHEMA_VERSION, message)
+
+
+def _details(facts: _Facts) -> BindingDetails:
+    binding = facts.binding
+    return _assemble(binding.cause, facts.folder, facts.metadata, BUILDERS[binding.cause](facts), binding.fields)
 
 
 # ---------------------------------------------------------------------------
@@ -519,24 +554,22 @@ def _details(facts: _Facts) -> BindingDetails:
 # ---------------------------------------------------------------------------
 
 def resolve_selected_workspace_binding(vault_root, router, metadata: WorkspaceMetadata | None, *,
-                                       explicit: bool) -> SelectedBinding:
+                                       explicit: bool, entries: dict | None = None) -> SelectedBinding:
     """Classify the folder ``metadata`` was read from against the selected Brain at ``vault_root``.
 
     ``explicit`` says the folder was selected explicitly, so a folder with no
     binding is ``unbound`` rather than global context. Reads are made only for
     the checks the metadata reaches: the Brain registry once it names a valid
     Brain, then the hub and the workspace registry once that Brain is selected.
+    ``entries`` reuses the caller's read of this machine's Brain registry.
     """
-    from _common._workspace import BrainRow
-    from _bootstrap.workspace_schema import ManifestCompatibility
-
     if metadata is None:
         observed = BindingObservation(MetadataObservation(None, None, None, None), explicit, None, None, None)
         return SelectedBinding(resolve_workspace_binding(router, observed))
     classification = metadata.classification
     brain = hub = registration = None
     if classification is not None and classification.linked:
-        brain = observe_brain(vault_root, classification.brain)
+        brain = observe_brain(vault_root, classification.brain, entries=entries)
         if brain.observation.row is BrainRow.LIVE_AT_SELECTED:
             hub = _observe_hub(vault_root, router, classification.slug)
             registration = _observe_registration(
@@ -548,5 +581,43 @@ def resolve_selected_workspace_binding(vault_root, router, metadata: WorkspaceMe
                                   registration.observation if registration else None)
     binding = resolve_workspace_binding(router, observed)
     if binding.state is not BindingState.CONFIGURED_INVALID:
-        return SelectedBinding(binding)
-    return SelectedBinding(binding, _details(_Facts(Path(vault_root), metadata, binding, brain, hub, registration)))
+        return SelectedBinding(binding, metadata=metadata)
+    facts = _Facts(Path(vault_root), metadata, binding, brain, hub, registration)
+    return SelectedBinding(binding, _details(facts), metadata)
+
+
+def classify_selected_folder(vault_root, folder, router, *, entries: dict | None = None) -> SelectedBinding | None:
+    """One invocation's verdict for the folder it selected; ``None`` means no folder was selected.
+
+    The vault itself is the Brain's global context, so selecting it selects no
+    folder. A selected folder is selected explicitly, so a folder with no
+    binding is ``unbound``. A router that cannot be read leaves the folder
+    unclassified (``router`` is the loader's ``{"error": ...}``), and
+    ``entries`` reuses the caller's read of this machine's Brain registry.
+    """
+    if folder is None or Path(folder).resolve() == Path(vault_root).resolve():
+        return None
+    metadata = read_workspace_metadata(Path(folder))
+    if "error" in router:
+        return _router_unavailable(vault_root, metadata, router["error"])
+    return resolve_selected_workspace_binding(vault_root, router, metadata, explicit=True, entries=entries)
+
+
+def _router_unavailable(vault_root, metadata: WorkspaceMetadata, detail) -> SelectedBinding:
+    """The unclassified verdict: no check can run without the router, and refreshing it is the fix."""
+    command = brain_command("runtime", "refresh-router", vault=vault_root)
+    fix = _Fix(f"The compiled router cannot be read ({detail}), so the selected folder {metadata.folder} "
+               "cannot be classified.", (command,))
+    binding = WorkspaceBinding(BindingState.UNCLASSIFIED, None, InvalidBindingCause.ROUTER_UNAVAILABLE)
+    return SelectedBinding(binding, _assemble(binding.cause, metadata.folder, metadata, fix), metadata)
+
+
+def unreadable_vault_registry_verdict(vault_root, folder, error) -> SelectedBinding:
+    """The verdict when this machine's Brain registry cannot be read, before any folder can be classified.
+
+    Composition needs the selected Brain's ID before it reaches the folder, so
+    every command refuses with this reason, recovery routes included.
+    """
+    binding = WorkspaceBinding(BindingState.CONFIGURED_INVALID, None, InvalidBindingCause.VAULT_REGISTRY_UNREADABLE)
+    target = Path(folder if folder is not None else vault_root)
+    return SelectedBinding(binding, _assemble(binding.cause, target, None, _unreadable_vault_registry_fix(error)))

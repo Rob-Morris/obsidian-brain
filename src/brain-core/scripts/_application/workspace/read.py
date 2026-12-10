@@ -105,4 +105,4 @@ def catalogue_entry():
     from dataclasses import replace
     from ..preparation import ResultReadPreparation
     return replace(_catalogue_entry(WorkspaceReadRequest, execute),
-                   preparation=ResultReadPreparation(read_result))
+                   preparation=ResultReadPreparation(read_result), recovery_route=True)

@@ -1050,7 +1050,7 @@ def check_text_encoding(vault_root, router=None, *, ctx=None):
     return findings
 
 
-def run_checks(vault_root, router=None, *, workspace_dir=None):
+def run_checks(vault_root, router=None, *, workspace_dir=None, workspace_verdict=None):
     """Run all compliance checks. Returns structured result dict.
 
     Safe for import — never calls sys.exit().
@@ -1090,7 +1090,8 @@ def run_checks(vault_root, router=None, *, workspace_dir=None):
     for check_fn in ALL_CHECKS:
         if check_fn is check_workspace_contract and workspace_dir is not None:
             from _lifecycle.workspace_checks import workspace_findings
-            findings.extend(workspace_findings(vault_root, router, workspace_dir=workspace_dir, text_reader=ctx.read_text))
+            findings.extend(workspace_findings(vault_root, router, workspace_dir=workspace_dir, text_reader=ctx.read_text,
+                                               workspace_verdict=workspace_verdict))
         else:
             findings.extend(check_fn(vault_root, router, ctx=ctx))
     findings.extend(collect_bootstrap_check_findings(vault_root, read_bytes=ctx.read_bytes))

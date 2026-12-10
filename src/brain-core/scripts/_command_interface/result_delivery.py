@@ -647,6 +647,7 @@ class ResultDeliverySession:
         from _application.registry import current_request_resolver
         from _application.application import CommandApplication
         request=current_request_resolver().resolve(query['command_id'],query['payload'])
+        self._refuse_in_invalid_workspace(context, query['command_id'])
         # Refresh is a fresh read with current source authority, never mutation replay.
         fresh=replace(context,invocation_id='result-refresh-'+uuid.uuid4().hex,
                       operation_id=None,result_delivery=self)
@@ -667,6 +668,23 @@ class ResultDeliverySession:
         if self._revision(context,request.location.value)!=revision:
             raise ValueError('Source changed during refresh; retry this page.')
         return canonical_result_envelope(result)
+
+    @staticmethod
+    def _refuse_in_invalid_workspace(context, command_id):
+        """A fresh read is a new invocation of its source: in an invalid or unclassified folder it refuses.
+
+        Navigation reaches only results the caller already owns; refreshing a
+        live query would run its source where composition refuses it, so this
+        returns the verdict's own typed refusal instead of serving stale pages.
+        """
+        from _application.delivery_failure import RefreshRefused
+        from _application.registry import current_application_catalogue
+        from .direct import WorkspaceCompatibilityError
+
+        verdict = context.workspace_verdict
+        if (verdict is not None and verdict.refuses
+                and command_id not in current_application_catalogue().recovery_route_ids):
+            raise RefreshRefused(WorkspaceCompatibilityError(verdict.details).error)
 
     def clear(self,context):
         """Forget this verified namespace only, preserving its resume credential."""

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Mapping, Protocol
 if TYPE_CHECKING:
     from .preparation import OperationBinding
     from .access_session import AuthorisationSession
+    from _bootstrap.workspace_validity import SelectedBinding
 
 from .access_contracts import AuthorisationAccess
 from .receipts import OwnedReceiptPort
@@ -287,6 +288,8 @@ class InvocationContext:
     admission: InvocationAdmission | None = None
     maintenance: MaintenanceInvoker | None = None
     result_delivery: ResultDeliveryPort | None = None
+    # The selected folder's verdict, classified once at composition; None means no folder was selected.
+    workspace_verdict: SelectedBinding | None = None
 
     def __post_init__(self) -> None:
         if not self.profile.strip():

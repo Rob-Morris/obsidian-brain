@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .._decoding import reject_unexpected
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar, Mapping
 
 from .._lexical_maintenance import (
@@ -41,4 +41,5 @@ def decode(payload: Mapping[str, object]) -> RetrievalRefreshLexicalRequest:
 
 
 def catalogue_entry():
-    return lexical_catalogue_entry(RetrievalRefreshLexicalRequest, execute)
+    # Named when a recovery mutation's index refresh fails, so it runs in an invalid workspace.
+    return replace(lexical_catalogue_entry(RetrievalRefreshLexicalRequest, execute), recovery_route=True)

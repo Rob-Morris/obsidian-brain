@@ -96,13 +96,24 @@ class RequestErrorDetails:
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceCompatibilityDetails:
-    """Observed local metadata and its exact caller-local recovery command."""
+    """Why the selected folder is not a valid workspace, and how to fix it.
+
+    The first five fields are the released shape. ``remediation_command`` is
+    the first of ``next_commands``, or the empty string when no command can
+    fix the state; ``manual_fix`` is set exactly then. ``field`` is the first
+    failing manifest key or hub field and ``fields`` every one, in check order.
+    """
 
     reason: str
     folder: str
     detected_version: int | None
     supported_version: int
     remediation_command: str
+    field: str | None = None
+    fields: tuple[str, ...] = ()
+    next_commands: tuple[str, ...] = ()
+    manual_fix: str | None = None
+    compatibility: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

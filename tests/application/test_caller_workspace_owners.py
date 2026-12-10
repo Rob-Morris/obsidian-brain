@@ -103,12 +103,29 @@ def test_workspace_mutations_have_one_caller_local_contract(
     assert ("folder" if compound else "caller") in entry.projections[0].reason.lower()
 
 
+def _bound_workspace(root: Path, tmp_path: Path, key="workspace") -> Path:
+    """A valid workspace folder: hub, current manifest and registry row, as binding leaves it."""
+    import vault_registry
+
+    vault_registry.register(root, "command-vault")
+    assert application_for(root).invoke(WorkspaceCreateRequest(key)).status == "ok"
+    folder = (tmp_path / key).resolve()
+    _bind_folder(root, folder, key)
+    return folder
+
+
+def _bind_folder(root: Path, folder: Path, key: str) -> None:
+    path = folder / ".brain" / "local" / "workspace.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"schema_version: 1\nbrain: command-vault\nslug: {key}\n")
+    workspace_registry.register_workspace(root, key, folder)
+
+
 def test_workspace_owner_preflight_requires_available_caller_filesystem(
     command_vault_clone,
     tmp_path,
 ):
-    workspace = (tmp_path / "workspace").resolve()
-    workspace.mkdir()
+    workspace = _bound_workspace(command_vault_clone.vault_root, tmp_path)
     result = application_for(
         command_vault_clone.vault_root,
         dependency_tier=DependencyTier.BOOTSTRAP,
@@ -126,8 +143,7 @@ def test_workspace_dry_run_plans_without_invoking_legacy_mutator(
     tmp_path,
     monkeypatch,
 ):
-    workspace = (tmp_path / "workspace").resolve()
-    workspace.mkdir()
+    workspace = _bound_workspace(command_vault_clone.vault_root, tmp_path)
     monkeypatch.setattr(
         configure,
         "configure_workspace_bootstrap_action",
@@ -151,8 +167,7 @@ def test_workspace_bootstrap_enumerates_each_changed_caller_file(
     tmp_path,
     monkeypatch,
 ):
-    workspace = (tmp_path / "workspace").resolve()
-    workspace.mkdir()
+    workspace = _bound_workspace(command_vault_clone.vault_root, tmp_path)
     monkeypatch.setattr(
         configure,
         "configure_workspace_bootstrap_action",
@@ -908,6 +923,7 @@ def _planner_refusal(refusal, root, tmp_path):
         unreadable.write_text("user-owned\n")
         expected = ".gitignore"
     else:
+        _bind_folder(root, workspace, "workspace")
         unreadable = workspace / "CLAUDE.md"
         unreadable.write_text("user-owned\n")
         command, arguments = "workspace.configure-bootstrap", {"surface": "claude"}

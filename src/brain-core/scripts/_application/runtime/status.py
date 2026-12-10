@@ -71,4 +71,5 @@ def catalogue_entry():
         projections=ALL_APPLICATION_PROJECTIONS,
         preparation=LIVE_QUERY,
         summary="Read the selected Brain's recorded runtime warm-up status.",
+        recovery_route=True,
     )

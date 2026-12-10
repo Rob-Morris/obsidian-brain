@@ -924,7 +924,7 @@
     },
     {
       "command_id": "session.start",
-      "version": 9,
+      "version": 10,
       "owner": "application",
       "classification": "control",
       "mcp": "session_start",
@@ -1346,5 +1346,5 @@
       "authority": "reader"
     }
   ],
-  "fingerprint": "sha256:e8dbdb5c59185c59aaf574bca18cf4bdbdb218b7b8e5df650b07a7f304727d9c"
+  "fingerprint": "sha256:e15463dca590a6ea336f1e29f6474bfa430ee89d6cf68165a2aab34505f510b3"
 }

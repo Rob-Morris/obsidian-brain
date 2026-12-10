@@ -19,7 +19,9 @@ def binding_code(state: BindingState) -> str:
     return f"workspace_binding_{state.value}"
 
 
-_REPORTED_BINDING_STATES = frozenset(BindingState) - {BindingState.VALID, BindingState.UNCONFIGURED}
+# An unclassified folder is not a finding of its own: its cause, an unreadable router, is the router finding.
+_REPORTED_BINDING_STATES = frozenset(BindingState) - {BindingState.VALID, BindingState.UNCONFIGURED,
+                                                       BindingState.UNCLASSIFIED}
 
 # The codes this module emits, by severity; ``report`` refuses any other, so a new code is declared here first.
 ERROR_CODES = frozenset({
@@ -80,10 +82,15 @@ def _ownership_failure(graph, record, complete_index):
     return None
 
 
-def workspace_findings(vault_root, router, *, workspace_dir=None, text_reader=None, graph=None):
+def workspace_findings(vault_root, router, *, workspace_dir=None, text_reader=None, graph=None,
+                       workspace_verdict=None):
+    """Brain-end workspace diagnostics, and the folder-end verdict for ``workspace_dir``.
+
+    ``workspace_verdict`` is the verdict composition reached for that folder;
+    a selected folder without one is a caller fault, because classifying here
+    would classify a second time.
+    """
     from _common._workspace import membership, require_workspace, workspace_policy, canonical_query_workspace
-    from _bootstrap.workspace_binding import read_workspace_metadata
-    from _bootstrap.workspace_validity import resolve_selected_workspace_binding
 
     findings = []
 
@@ -168,17 +175,19 @@ def workspace_findings(vault_root, router, *, workspace_dir=None, text_reader=No
                            "Preserve historical relevance or explicitly correct/remove the tag; create a workspace only when intended, never adopt from tags",
                            severity="info", evidence={"workspace": reference})
     if workspace_dir is not None and workspace_dir.resolve() != Path(vault_root).resolve():
-        metadata = read_workspace_metadata(workspace_dir)
-        manifest_path = str(metadata.source_path or metadata.manifest_path)
-        binding = resolve_selected_workspace_binding(vault_root, router, metadata, explicit=False)
-        if binding.state is BindingState.TERMINAL_INACTIVE:
-            report(binding_code(binding.state), manifest_path, binding.guidance,
-                   "Reactivate the workspace hub before scoped mutation", evidence={"workspace": binding.reference})
-        elif binding.state is BindingState.CONFIGURED_INVALID:
-            details = binding.details
+        verdict = workspace_verdict
+        if verdict is None:
+            raise TypeError("a selected folder is classified once, by its caller; pass workspace_verdict")
+        manifest_path = str(verdict.metadata.source_path or verdict.metadata.manifest_path)
+        if verdict.state is BindingState.TERMINAL_INACTIVE:
+            report(binding_code(verdict.state), manifest_path, verdict.guidance,
+                   "Reactivate the workspace hub before scoped mutation", evidence={"workspace": verdict.reference})
+        elif verdict.state is BindingState.CONFIGURED_INVALID:
+            details = verdict.details
             # Evidence is the declared condition only; the commands and manual fix are prose (DD-086).
-            evidence = {"reason": details.reason, "field": details.field, "workspace": binding.reference}
-            code = ("workspace_registry_missing" if binding.cause in _MISSING_ROW_CAUSES
+            evidence = {"reason": details.reason, "field": details.field, "workspace": verdict.reference}
+            code = ("workspace_registry_missing" if verdict.cause in _MISSING_ROW_CAUSES
                     else "workspace_binding_configured_invalid")
             report(code, manifest_path, details.message, details.fix, evidence=evidence)
+        # An unclassified folder adds nothing: run_checks reports its unreadable router as the router finding.
     return findings

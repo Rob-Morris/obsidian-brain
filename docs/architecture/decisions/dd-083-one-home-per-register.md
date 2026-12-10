@@ -10,7 +10,9 @@
 Item 6 made `workspace_registry_missing` report-only (`info`). A bound folder
 without a row on this machine is now an invalid binding: the binding classifier
 (`resolve_workspace_binding`) gains a fail-closed registration step, so
-`session.start`, mutation context and `vault.check` share one verdict.
+invocation composition classifies the selected folder once and refuses every
+command outside the recovery routes in an invalid folder, and `session.start`,
+mutation context and `vault.check` reuse that one verdict.
 
 - From the workspace end, `vault.check` reports `workspace_registry_missing`
   as an `error` judgement finding for the `unregistered` and

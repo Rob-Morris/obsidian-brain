@@ -60,14 +60,6 @@ class SessionConfigLoadError(RuntimeError):
     """Raised when the Brain config cannot be read safely for session bootstrap."""
 
 
-class SessionWorkspaceLoadError(RuntimeError):
-    """Raised when the active workspace manifest cannot be read safely."""
-
-    def __init__(self, manifest_path: str, message: str):
-        super().__init__(message)
-        self.manifest_path = manifest_path
-
-
 def _read_user_body(vault_root, rel_path):
     """Read a user file and return its body with frontmatter stripped.
 
@@ -232,54 +224,54 @@ def _workspace_summary(workspace_dir, vault_root):
     }
 
 
-def _workspace_configuration_summary(
-    workspace_summary,
-    workspace_binding,
-    resolution=None,
-):
-    """Describe the local CLI workspace-binding capability for agent discovery."""
-    from _common._workspace import BindingState
+def _workspace_configuration_summary(manifest_link, verdict):
+    """Describe the local CLI workspace-binding capability, and this folder's verdict, for agent discovery.
+
+    A folder with a refusal's details names its own next commands there, so the
+    generic registration guidance is left out rather than offered beside them.
+    """
     from _bootstrap.workspace_schema import ManifestCompatibility
 
-    state = resolution.state if resolution is not None else BindingState.UNCONFIGURED
-    details = resolution.details if resolution is not None else None
-
+    details = verdict.details
     result = {
         "surface": "local CLI",
-        "binding_status": BindingState(state).value,
-        "canonical_workspace": resolution.reference if resolution is not None else None,
-        "guidance": resolution.guidance if resolution is not None else None,
+        "binding_status": verdict.state.value,
+        "canonical_workspace": verdict.reference,
+        "guidance": verdict.guidance,
         "purpose": "Configure a local folder as a Brain workspace.",
-        "command": (
+    }
+    if details is None:
+        result["command"] = (
             "brain workspace register --brain <registered-local-brain-id> "
             "--workspace <absolute-local-workspace-path> "
             "--request-json '{\"slug\":\"<workspace-key>\"}'"
-        ),
-        "selection": (
+        )
+        result["selection"] = (
             "Run on the agent's local machine; select the intended registered Brain "
             "with --brain, or use --vault <local-vault-path> instead. For a missing hub, "
             "run the returned workspace.create creation command, then retry. "
             "Registration needs operator permission and exceptional consent in a local "
             "brain session run job when not initially authorised; MCP consent does not transfer."
-        ),
-        "remote_boundary": (
-            "MCP cannot configure the connecting agent's local filesystem."
-        ),
-        "effect": (
+        )
+    result["remote_boundary"] = "MCP cannot configure the connecting agent's local filesystem."
+    if details is None:
+        result["effect"] = (
             "Attaches an existing active workspace, then writes "
             f"{WORKSPACE_MANIFEST_REL}; reports each boundary separately."
-        ),
-    }
-    if details is not None and details.compatibility == ManifestCompatibility.LEGACY.value:
-        # Keyed on the details' compatibility, so outdated metadata shows whatever the reason.
-        result["metadata_upgrade"] = {
-            "reason": details.reason, "folder": workspace_summary["directory"],
-            "detected_version": details.detected_version, "supported_version": details.supported_version,
-            "remediation_command": details.remediation_command,
-        }
-    if workspace_binding:
-        result["current_binding"] = workspace_binding
+        )
+    else:
+        # The same details object a refusal carries, including for metadata that cannot be read.
+        result["details"] = _json_safe(details.wire())
+        if details.compatibility == ManifestCompatibility.LEGACY.value:
+            # Keyed on the details' compatibility, so outdated metadata shows whatever the reason.
+            result["metadata_upgrade"] = {key: result["details"][key] for key in _RELEASED_UPGRADE_KEYS}
+    if manifest_link:
+        result["current_binding"] = manifest_link
     return result
+
+
+# The released keys of ``metadata_upgrade``: the details' own values under those keys.
+_RELEASED_UPGRADE_KEYS = ("reason", "folder", "detected_version", "supported_version", "remediation_command")
 
 
 def _json_safe(value):
@@ -300,11 +292,6 @@ def _read_workspace_metadata(workspace_dir):
     from _bootstrap.workspace_binding import read_workspace_metadata
 
     metadata = read_workspace_metadata(Path(os.path.abspath(os.path.expanduser(str(workspace_dir)))))
-    if metadata.failure is not None:
-        raise SessionWorkspaceLoadError(
-            str(metadata.source_path),
-            f"failed to load workspace manifest {metadata.source_path}: {metadata.detail}",
-        )
     if metadata.source_path == metadata.legacy_path:
         print(
             f"Warning: workspace manifest found at legacy location "
@@ -325,19 +312,27 @@ def _extract_workspace_defaults(manifest):
     return _json_safe(defaults)
 
 
-def _resolve_workspace_binding(vault_root, router, metadata):
-    """Classify the folder's binding against the selected Brain; a session's folder is never explicit here."""
+def classify_session_folder(vault_root, router, workspace_dir):
+    """The standalone session script's own verdict for its folder, outside invocation composition.
+
+    Composed callers (``session.start``) pass the verdict composition reached.
+    This script runs on its own, so it classifies here, and its folder is the
+    ambient one it was started in, not an explicit selection: a folder with no
+    binding is unconfigured rather than ``unbound``.
+    """
     from _bootstrap.workspace_validity import resolve_selected_workspace_binding
+
+    metadata = _read_workspace_metadata(workspace_dir) if _workspace_summary(workspace_dir, vault_root) else None
     return resolve_selected_workspace_binding(vault_root, router, metadata, explicit=False)
 
 
-def _resolve_workspace_record(workspace, router, resolution):
+def _resolve_workspace_record(workspace, router, verdict):
     """Expose only a canonical hub selected by the exact manifest link."""
     from _common._workspace import BindingState
 
-    if not workspace or resolution.state not in {BindingState.VALID, BindingState.TERMINAL_INACTIVE}:
+    if not workspace or verdict.state not in {BindingState.VALID, BindingState.TERMINAL_INACTIVE}:
         return None
-    reference = resolution.reference
+    reference = verdict.reference
     entry = router["artefact_index"][reference]
     return {"slug": reference.split("/", 1)[1],
             "workspace_mode": "embedded" if workspace.get("location") == "embedded" else "linked",
@@ -548,6 +543,7 @@ def build_session_model(
     access_summary=None,
     load_config_if_missing=True,
     include_command_catalogue=False,
+    workspace_verdict=None,
 ):
     """Build the canonical session model from router + authored bootstrap sources.
 
@@ -562,6 +558,9 @@ def build_session_model(
         load_config_if_missing: Whether to lazily load config from disk when the
             caller did not supply it.
         include_command_catalogue: Whether to include the staged bounded route.
+        workspace_verdict: The verdict already reached for ``workspace_dir``:
+            composition's, or ``classify_session_folder``'s for the standalone
+            script. A selected folder without one is a caller fault.
 
     Returns:
         dict with the canonical session model.
@@ -574,17 +573,17 @@ def build_session_model(
     env["obsidian_cli_available"] = obsidian_cli_available
     config_summary = _summarise_config(config)
     workspace_summary = _workspace_summary(workspace_dir, vault_root)
-    workspace_metadata = _read_workspace_metadata(workspace_dir) if workspace_summary else None
+    if workspace_verdict is None:
+        if workspace_summary is not None:
+            raise TypeError("a session's folder is classified once, by its caller; pass workspace_verdict")
+        # No folder: the Brain's global context, which the classifier reports as unconfigured.
+        workspace_verdict = classify_session_folder(vault_root, router, None)
+    workspace_metadata = workspace_verdict.metadata
     workspace_manifest = workspace_metadata.data if workspace_metadata is not None else None
     workspace_defaults = _extract_workspace_defaults(workspace_manifest)
-    workspace_binding = extract_workspace_binding(workspace_manifest)
-    workspace_resolution = _resolve_workspace_binding(vault_root, router, workspace_metadata)
-    workspace_record = _resolve_workspace_record(workspace_summary, router, workspace_resolution)
-    workspace_configuration = _workspace_configuration_summary(
-        workspace_summary,
-        workspace_binding,
-        workspace_resolution,
-    )
+    manifest_link = extract_workspace_binding(workspace_manifest)
+    workspace_record = _resolve_workspace_record(workspace_summary, router, workspace_verdict)
+    workspace_configuration = _workspace_configuration_summary(manifest_link, workspace_verdict)
     core_body = _load_session_core_body(vault_root)
     brain_core_version = meta.get("brain_core_version", "")
 
@@ -620,18 +619,18 @@ def build_session_model(
         model["maintenance"] = advisory
     if workspace_summary:
         model["workspace"] = workspace_summary
-    if workspace_binding:
-        model["workspace_binding"] = workspace_binding
+    if manifest_link:
+        model["workspace_binding"] = manifest_link
     if workspace_record:
         model["workspace_record"] = workspace_record
     if workspace_defaults:
         model["workspace_defaults"] = workspace_defaults
     from _common._workspace import BindingState
 
-    if workspace_resolution.state in {BindingState.VALID, BindingState.TERMINAL_INACTIVE}:
+    if workspace_verdict.state in {BindingState.VALID, BindingState.TERMINAL_INACTIVE}:
         from dataclasses import asdict
         from _common._workspace import workspace_policy
-        reference = workspace_resolution.reference
+        reference = workspace_verdict.reference
         try:
             model["workspace_policy"] = {
                 "workspace": reference,
@@ -907,10 +906,6 @@ def _config_inspect_command(vault_root) -> str:
     return f"cat {shared} {local}"
 
 
-def _workspace_manifest_inspect_command(manifest_path: str) -> str:
-    return f"cat {quote_arg(manifest_path)}"
-
-
 _RECOVERY_BY_CLASS = {
     "runtime": {
         "command": lambda vault_root, _detail=None: build_repair_command(vault_root, "runtime"),
@@ -927,10 +922,6 @@ _RECOVERY_BY_CLASS = {
     "config": {
         "command": lambda vault_root, _detail=None: _config_inspect_command(vault_root),
         "action": "Inspect and fix the broken Brain config file, then rerun session.py.",
-    },
-    "workspace": {
-        "command": lambda _vault_root, detail=None: _workspace_manifest_inspect_command(str(detail)),
-        "action": "Inspect and fix the broken workspace manifest, then rerun session.py.",
     },
 }
 
@@ -991,22 +982,6 @@ def _config_degraded_session_payload(vault_root, *, workspace_dir=None, message)
         workspace_dir=workspace_dir,
         message=message,
         recovery_class="config",
-    )
-
-
-def _workspace_degraded_session_payload(
-    vault_root,
-    *,
-    workspace_dir=None,
-    message,
-    manifest_path: str,
-):
-    return _session_error_payload(
-        vault_root,
-        workspace_dir=workspace_dir,
-        message=message,
-        recovery_class="workspace",
-        recovery_detail=manifest_path,
     )
 
 
@@ -1090,7 +1065,7 @@ def main():
     try:
         with open(router_path, encoding="utf-8") as f:
             router = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         payload = _router_degraded_session_payload(
             vault_root,
             workspace_dir=workspace_dir,
@@ -1104,6 +1079,7 @@ def main():
             vault_root,
             context=args.context,
             workspace_dir=workspace_dir,
+            workspace_verdict=classify_session_folder(vault_root, router, workspace_dir),
         )
     except SessionCoreStructureError as exc:
         payload = _session_core_degraded_session_payload(
@@ -1117,14 +1093,6 @@ def main():
             vault_root,
             workspace_dir=workspace_dir,
             message=str(exc),
-        )
-        return _emit_degraded_session(payload, as_json=args.json)
-    except SessionWorkspaceLoadError as exc:
-        payload = _workspace_degraded_session_payload(
-            vault_root,
-            workspace_dir=workspace_dir,
-            message=str(exc),
-            manifest_path=exc.manifest_path,
         )
         return _emit_degraded_session(payload, as_json=args.json)
     except (OSError, RuntimeError) as exc:

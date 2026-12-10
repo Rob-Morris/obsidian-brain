@@ -34,7 +34,7 @@ from _application.resolver import RequestResolver
 from _application.results import CommandError, Error, ErrorCode
 from _application.types import EffectClass, InitialAuthorisationClass, Projection, RetryClass
 from _common import _operational_log
-from _command_interface.direct import InvalidResultSession, WorkspaceCompatibilityError
+from _command_interface.direct import CompositionRefusal, InvalidResultSession
 
 from ._interface_protocol import (
     CommandInterfaceHeader,
@@ -225,7 +225,7 @@ def _handler(
                 **({"result_session": result_session} if session_present else {}),
                 **({"operation_id": operation_id} if operation_id is not None else {}),
             )
-        except WorkspaceCompatibilityError as exc:
+        except CompositionRefusal as exc:
             projection = project_adapter_result(exc.result(entry))
         except DeliveryFailure as exc:
             projection = project_delivery_failure(entry.command_id, entry.command_version, exc)

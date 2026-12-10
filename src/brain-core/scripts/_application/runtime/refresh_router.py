@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .._decoding import reject_unexpected
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar, Mapping
 
 from .._router_maintenance import (
@@ -41,4 +41,4 @@ def decode(payload: Mapping[str, object]) -> RuntimeRefreshRouterRequest:
 
 
 def catalogue_entry():
-    return router_catalogue_entry(RuntimeRefreshRouterRequest, execute)
+    return replace(router_catalogue_entry(RuntimeRefreshRouterRequest, execute), recovery_route=True)

@@ -182,6 +182,7 @@ class TestBuildSessionModel:
             _minimal_router(tmp_path),
             str(tmp_path),
             workspace_dir=str(workspace_dir),
+            workspace_verdict=session.classify_session_folder(str(tmp_path), _minimal_router(tmp_path), str(workspace_dir)),
             load_config_if_missing=False,
         )
 
@@ -242,6 +243,7 @@ class TestBuildSessionModel:
             _minimal_router(vault_root),
             str(vault_root),
             workspace_dir=str(workspace_dir),
+            workspace_verdict=session.classify_session_folder(str(vault_root), _minimal_router(vault_root), str(workspace_dir)),
             load_config_if_missing=False,
         )
 
@@ -270,6 +272,7 @@ class TestBuildSessionModel:
             _minimal_router(tmp_path),
             str(tmp_path),
             workspace_dir=str(workspace_dir),
+            workspace_verdict=session.classify_session_folder(str(tmp_path), _minimal_router(tmp_path), str(workspace_dir)),
             load_config_if_missing=False,
         )
 
@@ -294,6 +297,7 @@ class TestBuildSessionModel:
             _minimal_router(tmp_path),
             str(tmp_path),
             workspace_dir=str(workspace_dir),
+            workspace_verdict=session.classify_session_folder(str(tmp_path), _minimal_router(tmp_path), str(workspace_dir)),
             load_config_if_missing=False,
         )
 
@@ -301,18 +305,25 @@ class TestBuildSessionModel:
             "tags": ["workspace/legacy"],
         }
 
-    def test_invalid_workspace_manifest_raises(self, tmp_path):
+    def test_invalid_workspace_manifest_is_reported_with_its_details(self, tmp_path):
         workspace_dir = tmp_path / "demo-workspace"
         (workspace_dir / ".brain" / "local").mkdir(parents=True)
-        (workspace_dir / ".brain" / "local" / "workspace.yaml").write_text("defaults: [broken\n")
+        manifest = workspace_dir / ".brain" / "local" / "workspace.yaml"
+        manifest.write_text("defaults: [broken\n")
 
-        with pytest.raises(RuntimeError, match="failed to load workspace manifest"):
-            session.build_session_model(
-                _minimal_router(tmp_path),
-                str(tmp_path),
-                workspace_dir=str(workspace_dir),
-                load_config_if_missing=False,
-            )
+        model = session.build_session_model(
+            _minimal_router(tmp_path),
+            str(tmp_path),
+            workspace_dir=str(workspace_dir),
+            workspace_verdict=session.classify_session_folder(str(tmp_path), _minimal_router(tmp_path), str(workspace_dir)),
+            load_config_if_missing=False,
+        )
+
+        configuration = model["workspace_configuration"]
+        assert configuration["binding_status"] == "configured_invalid"
+        assert configuration["details"]["reason"] == "malformed_manifest"
+        assert configuration["details"]["next_commands"] == []
+        assert str(manifest) in configuration["details"]["manual_fix"]
 
     def test_registry_cannot_fabricate_an_unresolved_workspace_record(self, tmp_path, monkeypatch, capsys):
         from _bootstrap.workspace_binding import read_workspace_metadata
@@ -326,7 +337,7 @@ class TestBuildSessionModel:
         manifest.parent.mkdir(parents=True)
         manifest.write_text("links:\n  workspace: brain-demo\n")
 
-        resolution = session._resolve_workspace_binding(str(tmp_path), {}, read_workspace_metadata(folder))
+        resolution = session.classify_session_folder(str(tmp_path), {}, folder)
         record = session._resolve_workspace_record(
             {"directory": str(folder), "location": "external"}, {}, resolution)
 
@@ -529,7 +540,7 @@ class TestSessionCli:
         assert payload["message"] == "managed runtime unavailable"
         assert payload["recovery"]["action"] == "Repair the canonical managed runtime, then rerun session.py."
 
-    def test_main_emits_degraded_json_when_workspace_manifest_is_invalid(
+    def test_main_reports_an_invalid_workspace_manifest_in_its_session(
         self, tmp_path, monkeypatch, capsys
     ):
         bc = tmp_path / ".brain-core"
@@ -559,14 +570,12 @@ class TestSessionCli:
             ],
         )
 
-        assert session.main() == 2
+        assert session.main() == 0
 
         payload = json.loads(capsys.readouterr().out)
-        assert payload["status"] == "degraded"
-        assert payload["workspace_dir"] == str(workspace_dir)
-        assert "failed to load workspace manifest" in payload["message"]
-        assert payload["recovery"]["action"] == "Inspect and fix the broken workspace manifest, then rerun session.py."
-        assert str(workspace_dir / ".brain" / "local" / "workspace.yaml") in payload["recovery"]["command"]
+        details = payload["workspace_configuration"]["details"]
+        assert details["reason"] == "malformed_manifest"
+        assert details["folder"] == str(workspace_dir)
 
     def test_main_emits_degraded_json_when_config_is_invalid(
         self, tmp_path, monkeypatch, capsys
@@ -670,6 +679,7 @@ def test_includes_workspace_binding_when_manifest_declares_brain(tmp_path):
         _minimal_router(tmp_path),
         str(tmp_path),
         workspace_dir=str(workspace_dir),
+        workspace_verdict=session.classify_session_folder(str(tmp_path), _minimal_router(tmp_path), str(workspace_dir)),
         load_config_if_missing=False,
     )
 
@@ -696,6 +706,7 @@ def test_omits_workspace_binding_when_manifest_binding_is_incomplete(tmp_path):
         _minimal_router(tmp_path),
         str(tmp_path),
         workspace_dir=str(workspace_dir),
+        workspace_verdict=session.classify_session_folder(str(tmp_path), _minimal_router(tmp_path), str(workspace_dir)),
         load_config_if_missing=False,
     )
 

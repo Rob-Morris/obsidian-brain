@@ -345,9 +345,19 @@ def test_invalid_startup_binding_cannot_be_bypassed(scoped, selection, broken):
         (workspace / ".brain/local/workspace.yaml").write_text("not: [valid yaml")
     if broken in {"missing", "stale-parent"}:
         save_workspace_manifest_data(workspace, manifest)
-    result = app.invoke(create_request(workspace_context=WorkspaceSelector(selection) if selection else None))
-    assert result.status == "error", result
-    assert result.effects == "none"
+    request = create_request(workspace_context=WorkspaceSelector(selection) if selection else None)
+    if broken == "terminal":
+        # An inactive hub is a valid binding that the mutation context itself refuses to scope.
+        result = app.invoke(request)
+        assert result.status == "error" and result.effects == "none", result
+    else:
+        # Composition refuses an invalid folder before any owner runs, whatever the selector.
+        from _command_interface.direct import WorkspaceCompatibilityError
+
+        with pytest.raises(WorkspaceCompatibilityError) as refused:
+            app.invoke(request)
+        assert refused.value.details.reason == {"missing": "hub_missing", "stale-parent": "local_defaults_invalid",
+                                                "malformed": "malformed_manifest"}[broken]
     assert not (root / "Designs/Subject.md").exists()
 
 

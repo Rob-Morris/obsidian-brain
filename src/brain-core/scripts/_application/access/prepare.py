@@ -1,5 +1,5 @@
 """Prepare exact operation consent without entering the target operation."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 from typing import ClassVar, Literal, Mapping
 
@@ -115,5 +115,5 @@ def decode(payload):
 
 
 def catalogue_entry():
-    return control_entry(AccessPrepareRequest, execute, mutation=True,
-        summary="Prepare or inspect exact operation consent without entering the target operation.")
+    return replace(control_entry(AccessPrepareRequest, execute, mutation=True,
+        summary="Prepare or inspect exact operation consent without entering the target operation."), recovery_route=True)

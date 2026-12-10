@@ -96,7 +96,8 @@ def detect(context: InvocationContext) -> tuple[MaintenanceFinding, ...]:
     import check
 
     try:
-        raw = check.run_checks(context.selected_brain.vault_root, workspace_dir=context.workspace_dir)
+        raw = check.run_checks(context.selected_brain.vault_root, workspace_dir=context.workspace_dir,
+                               workspace_verdict=context.workspace_verdict)
         # A broken producer (a non-mapping repair or evidence, an unknown scope) fails detection too.
         return classify(raw["findings"])
     except (OSError, ValueError) as exc:

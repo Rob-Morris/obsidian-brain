@@ -18,6 +18,8 @@ class BindingState(str, Enum):
     VALID = "valid"
     TERMINAL_INACTIVE = "terminal_inactive"
     CONFIGURED_INVALID = "configured_invalid"
+    # The compiled router could not be read, so a selected folder could not be classified at all.
+    UNCLASSIFIED = "unclassified"
 
 
 class InvalidBindingCause(str, Enum):
@@ -25,8 +27,11 @@ class InvalidBindingCause(str, Enum):
 
     Members follow the check order: metadata, the Brain, the hub, hub policy
     and local defaults, registration, then the current schema.
+    ``ROUTER_UNAVAILABLE`` precedes them all: it is the cause of an
+    ``UNCLASSIFIED`` verdict, reached before any check can run.
     """
 
+    ROUTER_UNAVAILABLE = "router_unavailable"
     MANIFEST_UNREADABLE = "manifest_unreadable"
     MALFORMED_MANIFEST = "malformed_manifest"
     MALFORMED_BINDING = "malformed_binding"

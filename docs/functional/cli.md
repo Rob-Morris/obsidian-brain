@@ -307,20 +307,62 @@ exit
 
 Continue only after an authorised decision. JSON-encode returned review values;
 MCP consent does not transfer to a CLI job and cannot raise its permission
-ceiling. Discovery and access controls remain available for unbound or outdated
-folders. Invalid declared linkage refuses rather than falling back to a default
-Brain. An explicit selection must agree with the registration target.
+ceiling. An explicit selection must agree with the registration target.
 
-Ordinary use of supported legacy metadata returns a no-effect `conflict` with
-`details.reason: upgrade_required`, the affected folder, detected/supported
-schema versions and an exact Brain-pinned `remediation_command`. When the
-declared Brain resolves to the selected Brain, unusable metadata returns the
-same shape with the refusal code as `details.reason` (`malformed_manifest`,
-`malformed_binding`, `invalid_version` or `future_version`); its message names
-the offending field, and the pinned upgrade command reports the folder as
-blocked with its guidance and changes nothing. Bootstrap
-remains available and includes the same local recovery guidance; reads do not
-upgrade a manifest.
+A folder selected with `--workspace` (or by the MCP server's workspace) must be
+a valid workspace of the selected Brain: its manifest readable and current, its
+Brain the selected one, its hub present, active and valid, its policy and local
+defaults valid, and the Brain's registry recording the folder for its key. Every
+command refuses in an invalid folder, reads included, with one no-effect
+`conflict` whose `details` are:
+
+- `reason`: the first check the folder fails, in check order:
+  `manifest_unreadable`, `malformed_manifest`, `malformed_binding`,
+  `invalid_version`, `future_version`, `unbound`, `brain_unregistered`,
+  `brain_stale`, `brain_mismatch`, `vault_registry_unreadable`, `hub_missing`,
+  `hub_invalid`, `hub_inactive`, `hub_policy_invalid`, `local_defaults_invalid`,
+  `unregistered`, `registration_mismatch`, `claimed_elsewhere`,
+  `claims_incomplete`, `workspace_registry_invalid`,
+  `workspace_registry_unreadable` or `upgrade_required`;
+- `folder`, `field` (the first failing manifest key or hub field) and `fields`;
+- `next_commands`: the runnable commands that fix this state, in order, or
+  none; `manual_fix` is set exactly when there are none;
+- `compatibility`, `detected_version` and `supported_version` for the manifest
+  schema, and `remediation_command`: the first next command, or the empty
+  string. The message of an `upgrade_required` refusal starts with
+  `Workspace metadata schema`.
+
+After a fix, the next call names the next unmet check or succeeds. When this
+machine's Brain registry cannot be read, every command refuses with
+`vault_registry_unreadable`, because the selected Brain's identity cannot be
+read. When the compiled router cannot be read, no check can run: the folder is
+`unclassified`, and every command outside the recovery routes refuses with
+reason `router_unavailable`, whose next command is `brain runtime
+refresh-router --vault <vault>`.
+
+The recovery routes run in an invalid or unclassified folder and receive its
+verdict. There are 26:
+`session.start`, `command.list`, `command.describe`, `access.*`,
+`workspace.register`, `workspace.rebind`, `workspace.unregister`,
+`workspace.create`, `workspace.list`, `workspace.read`,
+`workspace.update-policy`, `workspace.update-metadata`,
+`workspace.repair-registry`, `runtime.refresh-router`, `vault.check`,
+`result.read`, `result.search` and `result.clear`, and the commands those
+routes name as their next step: `invocation.read`, `vault.read-config`,
+`runtime.status`, `runtime.warmup` and `retrieval.refresh-lexical`. In an
+invalid or unclassified folder, guidance never names a command that would
+refuse there: a refusal whose next command is not a recovery route, such as
+`vault.repair-text` for non-standard text, gives it as a manual fix (an
+instruction, not a runnable next action) naming the `brain` command to run from
+the vault or a session with no workspace. A live query's `result.read` that
+would refresh its source refuses with the folder's details instead.
+`session.start` reports the same details in its workspace configuration, in
+place of the generic registration guidance, including for a manifest it cannot
+read, and `vault.check` reports the reason as a finding. Commands that write
+Brain content, such as hub status changes, unarchiving and `vault.repair-text`,
+are not recovery routes: run them from the vault or a session with no
+workspace. The launcher's `workspace upgrade` and `workspace discover` do not
+pass through this check. Reads never upgrade a manifest.
 
 Observed plans, admission and receipts cover the registry and folder boundaries.
 Registration locks the Brain before the folder; cross-Brain rebind locks Brains

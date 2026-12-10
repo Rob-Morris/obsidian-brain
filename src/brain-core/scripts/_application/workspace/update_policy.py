@@ -135,4 +135,4 @@ def decode(payload: Mapping[str, object]):
 
 def catalogue_entry():
     return replace(contributor_mutation_entry(WorkspaceUpdatePolicyRequest, execute),
-                   preparation=OperationPreparation(prepare))
+                   preparation=OperationPreparation(prepare), recovery_route=True)

@@ -117,6 +117,7 @@ def compose_local_context(
     derived_snapshots=None,
     session_mirror=None,
     maintenance=None,
+    workspace_verdict=None,
 ) -> InvocationContext:
     """Compose trusted state already resolved by a concrete local adapter."""
 
@@ -171,6 +172,7 @@ def compose_local_context(
             else SynchronousSessionMirror(root)
         ),
         maintenance=maintenance,
+        workspace_verdict=workspace_verdict,
     )
 
     return replace(context, access=authorisation.bind(context))

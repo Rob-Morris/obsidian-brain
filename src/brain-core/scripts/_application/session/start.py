@@ -35,7 +35,7 @@ class SessionStartPayload:
 @dataclass(frozen=True, slots=True)
 class SessionStartRequest:
     COMMAND_ID: ClassVar[str] = "session.start"
-    COMMAND_VERSION: ClassVar[int] = 9
+    COMMAND_VERSION: ClassVar[int] = 10
     RESULT_TYPE: ClassVar[type] = SessionStartPayload
 
 
@@ -83,6 +83,14 @@ def execute(context: InvocationContext, request: SessionStartRequest):
 
         router = load_compiled_router(context.selected_brain.vault_root)
     if "error" in router:
+        verdict = context.workspace_verdict
+        if verdict is not None and verdict.refuses:
+            # An unclassified folder: the session cannot be built, and the verdict names the router's repair.
+            from ..results import WorkspaceCompatibilityDetails
+
+            return Error(SessionStartRequest.COMMAND_ID, SessionStartRequest.COMMAND_VERSION, CommandError(
+                ErrorCode.CONFLICT, verdict.details.message,
+                WorkspaceCompatibilityDetails(**verdict.details.wire())))
         return command_error(
             SessionStartRequest,
             ErrorCode.CONFLICT,
@@ -105,6 +113,7 @@ def execute(context: InvocationContext, request: SessionStartRequest):
             access_summary=asdict(context.access.summary()),
             load_config_if_missing=False,
             include_command_catalogue=True,
+            workspace_verdict=context.workspace_verdict,
         )
         if context.session_mirror is None:
             raise RuntimeError("session mirror publisher is not available")
@@ -140,5 +149,6 @@ def catalogue_entry():
         authority=Authority.READER,
         effect_class=EffectClass.DERIVED_CACHE_WRITE,
         retry_class=RetryClass.SAFE,
+        recovery_route=True,
         projections=ALL_APPLICATION_PROJECTIONS,
     )

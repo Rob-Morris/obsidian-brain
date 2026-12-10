@@ -164,4 +164,4 @@ def decode(payload: Mapping[str, object]):
 
 
 def catalogue_entry():
-    return compound_workspace_entry(WorkspaceRebindRequest, execute)
+    return replace(compound_workspace_entry(WorkspaceRebindRequest, execute), recovery_route=True)

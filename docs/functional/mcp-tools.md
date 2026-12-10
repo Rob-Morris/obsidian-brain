@@ -483,15 +483,22 @@ unregister and metadata updates need local filesystem access and have no MCP
 projection. Upgrade and read-only discovery are local CLI operations with
 explicit scope/roots; MCP cannot configure a connecting agent's filesystem.
 
-Outdated local workspace metadata returns a structured no-effect recovery
-diagnostic with `details.reason: upgrade_required`, schema versions, affected
-folder and a pinned local `workspace upgrade` command. When the declared Brain
-resolves to the selected Brain, unusable metadata returns the same shape with
-the refusal as `details.reason` (`malformed_manifest`, `malformed_binding`,
-`invalid_version` or `future_version`) and a message naming the offending
-field; the pinned upgrade command then reports that folder as blocked with its
-guidance and changes nothing. `session.start`, discovery
-and access controls remain usable; MCP cannot perform that local migration.
+When the MCP server's workspace folder is not a valid workspace of its Brain,
+or cannot be classified because the compiled router cannot be read (reason
+`router_unavailable`), every tool outside the recovery routes refuses, reads included, with one
+no-effect `conflict` whose `details` name the `reason`, the `folder`, the
+failing `field` and `fields`, the runnable `next_commands` (or a `manual_fix`
+when there are none), the manifest `compatibility` and schema versions, and
+`remediation_command` (the first next command, or the empty string). The
+reasons, the details and the recovery routes are those of the local CLI (see
+[cli.md](cli.md)). `session_start`, discovery, access controls, the workspace
+recovery tools, `runtime_refresh-router`, `runtime_status`, `runtime_warmup`,
+`retrieval_refresh-lexical`, `vault_check`, `vault_read-config`,
+`invocation_read` and `result_*` run from such a folder; MCP cannot perform
+local folder migrations itself. In such a folder, guidance never names a
+tool that would refuse there: Brain-content repairs such as
+`vault_repair-text` are given as manual fixes to run from the vault or a
+session with no workspace.
 
 `workspace.list` / `workspace.read` return canonical metadata and collections of
 zero, one or many known registrations. They accept no arbitrary caller-supplied

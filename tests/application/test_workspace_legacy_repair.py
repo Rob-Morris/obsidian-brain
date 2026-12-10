@@ -1,6 +1,7 @@
 """Explicit repair preserves both project-owned and workspace-owned legacy branches."""
 
 import compile_router
+import pytest
 
 from _application.artefact.create import ArtefactCreateRequest
 from _application.artefact.reparent import ArtefactReparentRequest
@@ -10,6 +11,7 @@ from _application.workspace.update_policy import WorkspaceUpdatePolicyRequest
 from _application.workspace_context import WorkspaceSelector
 from _common import parse_frontmatter, serialize_frontmatter
 from _lifecycle.ownership_graph import read_ownership_graph
+from _command_interface.direct import WorkspaceCompatibilityError
 from command_application import application_for
 
 
@@ -164,9 +166,19 @@ def test_legacy_scope_rename_composes_guarded_commands_without_losing_local_meta
     assert "default_parent" in blocked.error.message
 
     invoke(app, WorkspaceUpdatePolicyRequest(old, clear_parent=True))
-    blocked = local.invoke(ArtefactSetWorkspaceRequest(project, recursive=True, workspace_context=global_scope))
+    # Unregistering unlinked the folder, so it is an unbound selected folder: composition refuses from it.
+    with pytest.raises(WorkspaceCompatibilityError) as unbound:
+        local.invoke(ArtefactSetWorkspaceRequest(project, recursive=True, workspace_context=global_scope))
+    assert unbound.value.details.reason == "unbound"
+    # From a folder that is still valid, the folder's own defaults.parent is what refuses.
+    still_valid = application(root, tmp_path / "still-valid-folder")
+    (tmp_path / "still-valid-folder").mkdir()
+    invoke(still_valid, WorkspaceRegisterRequest(slug=old.split("/", 1)[1]))
+    invoke(still_valid, WorkspaceUpdateMetadataRequest(parent=project))
+    blocked = still_valid.invoke(ArtefactSetWorkspaceRequest(project, recursive=True, workspace_context=global_scope))
     assert blocked.status == "error" and blocked.effects == "none", blocked
     assert "defaults.parent" in blocked.error.message
+    invoke(still_valid, WorkspaceUnregisterRequest())
     invoke(local, WorkspaceUpdateMetadataRequest(clear_parent=True))
     blocked = app.invoke(ArtefactSetWorkspaceRequest(old, recursive=True, workspace_context=global_scope))
     assert blocked.status == "error" and blocked.effects == "none", blocked

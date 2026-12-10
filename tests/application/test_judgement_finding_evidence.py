@@ -60,9 +60,15 @@ def _recompile(root):
 
 
 def _findings(root, workspace_dir=None, router=None):
+    from _bootstrap.workspace_validity import classify_selected_folder
+    from _common import load_compiled_router
+
     if router is None:
         _recompile(root)
-    return check.run_checks(str(root), router, workspace_dir=workspace_dir)["findings"]
+    # A selected folder is classified once, by the caller, as composition does for vault.check.
+    verdict = (classify_selected_folder(root, workspace_dir, router or load_compiled_router(str(root)))
+               if workspace_dir is not None else None)
+    return check.run_checks(str(root), router, workspace_dir=workspace_dir, workspace_verdict=verdict)["findings"]
 
 
 def _finding(findings, code, file=None, check_name="workspace_contract"):
@@ -439,13 +445,15 @@ def test_the_cases_cover_every_classified_code_cause_and_binding_state():
     # Pinned in test_workspace_validity instead: unbound needs an explicitly selected folder, which only
     # composition selects; the others need a permission refusal or a second full Brain.
     elsewhere = {InvalidBindingCause.UNBOUND, InvalidBindingCause.MANIFEST_UNREADABLE,
-                 InvalidBindingCause.VAULT_REGISTRY_UNREADABLE, InvalidBindingCause.CLAIMED_ELSEWHERE}
+                 InvalidBindingCause.VAULT_REGISTRY_UNREADABLE, InvalidBindingCause.CLAIMED_ELSEWHERE,
+                 # An unclassified folder is no finding: vault.check reports its unreadable router instead.
+                 InvalidBindingCause.ROUTER_UNAVAILABLE}
     for cause in set(InvalidBindingCause) - elsewhere:
         # A cause saying the Brain has no row for the folder is reported as workspace_registry_missing.
         stem = "registry_missing" if cause in missing_row else "binding_configured_invalid"
         assert f"case_{stem}_{cause.value}" in covered, cause
     for state in BindingState:
-        if state not in {BindingState.VALID, BindingState.UNCONFIGURED}:
+        if state not in {BindingState.VALID, BindingState.UNCONFIGURED, BindingState.UNCLASSIFIED}:
             assert any(name.startswith(f"case_binding_{state.value}") for name in covered), state
 
 

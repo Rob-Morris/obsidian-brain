@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .._decoding import decode_empty
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar, Mapping
 
 from .._read_support import (
@@ -53,4 +53,4 @@ def decode(payload: Mapping[str, object]) -> WorkspaceListRequest:
 
 
 def catalogue_entry():
-    return _catalogue_entry(WorkspaceListRequest, execute)
+    return replace(_catalogue_entry(WorkspaceListRequest, execute), recovery_route=True)

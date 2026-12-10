@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 import threading
-from typing import Callable
+from typing import Any, Callable, Mapping
 
 from _common import COMPILED_ROUTER_REL, load_compiled_router
 from _search.lexical_query import load_index
@@ -37,9 +37,17 @@ class FileDerivedSnapshotStore:
         self._cache: dict[str, _CachedSnapshot] = {}
 
     def load_router(self) -> dict:
+        return copy.deepcopy(self.peek_router())
+
+    def peek_router(self) -> Mapping[str, Any]:
+        """The shared parsed router, without a copy: read-only, so callers never mutate it.
+
+        Composition classifies the selected folder on every invocation, so it
+        reads the snapshot in place rather than paying a deep copy each time.
+        """
         from _bootstrap.owned_paths import UnsafeFilesystemLayoutError
         try:
-            return self._load(
+            return self._shared(
                 "router",
                 self._root / COMPILED_ROUTER_REL,
                 lambda: load_compiled_router(self._root),
@@ -48,11 +56,11 @@ class FileDerivedSnapshotStore:
             return {"error": f"Failed to read compiled router: {exc}"}
 
     def load_lexical_index(self) -> dict:
-        return self._load(
+        return copy.deepcopy(self._shared(
             "lexical",
             self._root / OUTPUT_PATH,
             lambda: load_index(self._root),
-        )
+        ))
 
     def invalidate(self, *names: str) -> None:
         """Discard named snapshots, or every snapshot when no names are given."""
@@ -78,7 +86,8 @@ class FileDerivedSnapshotStore:
             signatures.append((OUTPUT_PATH, _signature(self._root / OUTPUT_PATH, self._root)))
         return "sha256:" + hashlib.sha256(json.dumps(signatures).encode()).hexdigest()
 
-    def _load(self, name: str, path: Path, loader: Callable[[], dict]) -> dict:
+    def _shared(self, name: str, path: Path, loader: Callable[[], dict]) -> dict:
+        """The cached value itself, refreshed when the file's signature changes."""
         with self._lock:
             from _bootstrap.owned_paths import UnsafeFilesystemLayoutError
             try:
@@ -91,16 +100,16 @@ class FileDerivedSnapshotStore:
                 ready = (router_version_matches(self._root, cached.value) if name == "router"
                          else cached.value.get("meta", {}).get("index_version") == INDEX_VERSION)
                 if ready:
-                    return copy.deepcopy(cached.value)
+                    return cached.value
                 self._cache.pop(name, None)
             for _attempt in range(self._MAX_STABILITY_ATTEMPTS):
                 before = _signature(path, self._root)
                 value = loader()
                 after = _signature(path, self._root)
                 if before == after:
-                    stored = copy.deepcopy(value)
-                    self._cache[name] = _CachedSnapshot(after, stored)
-                    return copy.deepcopy(stored)
+                    # The loader keeps no reference to a fresh parse, so it is cached as it is.
+                    self._cache[name] = _CachedSnapshot(after, value)
+                    return value
             raise DerivedSnapshotChangedError(
                 f"{name} derived snapshot changed during "
                 f"{self._MAX_STABILITY_ATTEMPTS} consecutive loads"

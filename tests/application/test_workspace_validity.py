@@ -207,7 +207,8 @@ def run_fixes(root, folder, tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_every_reason_has_one_builder():
-    assert set(BUILDERS) == set(InvalidBindingCause)
+    # An unreadable router is not a check's reason: no check runs, and its verdict has its own builder.
+    assert set(BUILDERS) == set(InvalidBindingCause) - {InvalidBindingCause.ROUTER_UNAVAILABLE}
 
 
 def test_classifier_contract_violations_raise_type_error(scoped):
@@ -242,7 +243,8 @@ def test_a_programming_error_while_resolving_the_brain_propagates(scoped, monkey
     monkeypatch.setattr(vault_registry, "require_live_in", broken)
     with pytest.raises(RuntimeError, match="programming error"):
         verdict(root, local)
-    with pytest.raises(RuntimeError, match="programming error"):
+    with pytest.raises(TypeError, match="workspace_verdict"):
+        # A selected folder is classified once, by its caller; the checks never classify it again.
         workspace_findings(root, _router(root), workspace_dir=local)
 
 
@@ -511,7 +513,8 @@ def test_an_inactive_hub_on_a_registered_current_folder_reads_and_refuses_scoped
     else:
         _manifest(local, defaults={"parent": "workspace/beta"})
     assert verdict(root, local).state is BindingState.TERMINAL_INACTIVE
-    session = build_session_model(_router(root), str(root), workspace_dir=str(local))
+    session = build_session_model(_router(root), str(root), workspace_dir=str(local),
+                                  workspace_verdict=verdict(root, local, explicit=True))
     assert session["workspace_configuration"]["binding_status"] == "terminal_inactive"
     app = application_for(root, workspace_dir=local)
     assert app.invoke(ArtefactReadRequest("workspace/alpha")).status == "ok"
@@ -839,15 +842,38 @@ FIX_CASES = {
         ctx.root / workspace_registry.REGISTRY_REL).write_text("{broken\n"),
     ("upgrade_required", "workspace upgrade"): lambda ctx: _older(ctx.local),
 }
+# The reason each fix leaves behind, in check order; None when the folder is then valid.
+NEXT_REASON = {
+    ("brain_unregistered", "register"): None,
+    ("brain_stale", "registry remove-stale"): "brain_unregistered",
+    ("brain_stale", "unregister"): "brain_unregistered",
+    ("hub_missing", "runtime refresh-router"): "hub_missing",
+    ("hub_missing", "workspace create"): "registration_mismatch",
+    ("hub_policy_invalid", "workspace update-policy"): None,
+    ("local_defaults_invalid", "workspace update-metadata"): None,
+    ("unregistered", "workspace register"): None,
+    ("unregistered", "workspace upgrade"): None,
+    ("registration_mismatch", "workspace unregister"): "unregistered",
+    ("claimed_elsewhere", "workspace unregister"): "unregistered",
+    ("claims_incomplete", "registry remove-stale"): "unregistered",
+    ("claims_incomplete", "workspace repair-registry"): "unregistered",
+    ("workspace_registry_invalid", "workspace repair-registry"): "unregistered",
+    ("workspace_registry_unreadable", "workspace repair-registry"): "unregistered",
+    ("upgrade_required", "workspace upgrade"): None,
+}
 # Reasons whose only fix is manual; each is pinned by its own test above.
 MANUAL_ONLY = {Cause.MANIFEST_UNREADABLE, Cause.MALFORMED_MANIFEST, Cause.MALFORMED_BINDING, Cause.INVALID_VERSION,
                Cause.FUTURE_VERSION, Cause.UNBOUND, Cause.BRAIN_MISMATCH, Cause.VAULT_REGISTRY_UNREADABLE,
                Cause.HUB_INVALID, Cause.HUB_INACTIVE}
 
 
+# Not a check's reason: an unreadable router leaves the folder unclassified; its fix runs in test_workspace_composition.
+PRECONDITIONS = {Cause.ROUTER_UNAVAILABLE}
+
+
 def test_every_offered_command_has_a_fix_run_and_every_reason_is_covered():
-    assert set(FIX_CASES) == OFFERED
-    assert {Cause(reason) for reason, _verb in OFFERED} | MANUAL_ONLY == set(Cause)
+    assert set(FIX_CASES) == set(NEXT_REASON) == OFFERED
+    assert {Cause(reason) for reason, _verb in OFFERED} | MANUAL_ONLY | PRECONDITIONS == set(Cause)
 
 
 @pytest.mark.parametrize("case", sorted(FIX_CASES), ids=lambda case: f"{case[0]}:{case[1]}")
@@ -862,7 +888,10 @@ def test_each_offered_command_runs_and_the_folder_moves_on(scoped, command_vault
     assert (details.reason, " ".join(words)) == case
     run_fix(reason, details.next_commands[0], local, tmp_path)
     after = verdict(root, local)
-    assert after.state is BindingState.VALID or after.details.next_commands[0] != details.next_commands[0]
+    assert (None if after.state is BindingState.VALID else after.details.reason) == NEXT_REASON[case]
+    if NEXT_REASON[case] == reason:
+        # A fix that leaves the same reason names a different next command (the router refresh, then the hub).
+        assert after.details.next_commands[0] != details.next_commands[0]
 
 
 # ---------------------------------------------------------------------------
@@ -875,14 +904,14 @@ def _claimed(ctx):
 
 
 CONDITIONS = {
-    # session.start still fails on a manifest it cannot read until it reports the details (commit 4).
-    Cause.MANIFEST_UNREADABLE: None,
+    # The router precondition: nothing is classified, so no caller reports a check's reason; pinned on its own.
+    Cause.ROUTER_UNAVAILABLE: None,
+    Cause.MANIFEST_UNREADABLE: "chmod-manifest",
     Cause.MALFORMED_MANIFEST: lambda ctx: _manifest(ctx.local, links="not-a-mapping"),
     Cause.MALFORMED_BINDING: lambda ctx: _manifest(ctx.local, slug="bad/path"),
     Cause.INVALID_VERSION: lambda ctx: _manifest(ctx.local, schema_version=0),
     Cause.FUTURE_VERSION: lambda ctx: _manifest(ctx.local, schema_version=99),
-    # Only an explicitly selected folder is unbound, and composition selects explicitly (commit 4).
-    Cause.UNBOUND: None,
+    Cause.UNBOUND: lambda ctx: (ctx.local / ".brain/local/workspace.yaml").unlink(),
     Cause.BRAIN_UNREGISTERED: lambda ctx: vault_registry.unregister(ctx.root),
     Cause.BRAIN_STALE: lambda ctx: (vault_registry.unregister(ctx.root), _stale_row(ctx.tmp),
                                     _manifest(ctx.local, brain="ghost")),
@@ -911,16 +940,20 @@ def test_every_cause_has_a_caller_condition():
     assert set(CONDITIONS) == set(Cause)
 
 
-def _verdicts(root, local):
-    """The binding verdict as session.start, vault.check and mutation context each report it."""
-    session = build_session_model(_router(root), str(root), workspace_dir=str(local))["workspace_configuration"]
+def _verdicts(root, local, selected):
+    """The binding verdict as session.start, vault.check and composition's refusal each report it."""
+    from _command_interface.direct import WorkspaceCompatibilityError
+
+    session = build_session_model(_router(root), str(root), workspace_dir=str(local),
+                                  workspace_verdict=selected)["workspace_configuration"]
     app = application_for(root, workspace_dir=local)
     check = app.invoke(VaultCheckRequest(check="workspace_contract"))
     assert check.status == "ok", check
-    raw = [item for item in workspace_findings(root, _router(root), workspace_dir=local)
+    raw = [item for item in workspace_findings(root, _router(root), workspace_dir=local, workspace_verdict=selected)
            if item["file"].startswith(str(local))]
-    mutation = app.invoke(ArtefactCreateRequest("living/design", "Subject", key="subject"))
-    return session, check.result.findings, raw, mutation
+    with pytest.raises(WorkspaceCompatibilityError) as refused:
+        app.invoke(ArtefactCreateRequest("living/design", "Subject", key="subject"))
+    return session, check.result.findings, raw, refused.value
 
 
 @pytest.mark.parametrize("cause", [cause for cause, setup in CONDITIONS.items() if setup is not None],
@@ -929,17 +962,20 @@ def test_each_caller_reports_the_reason_and_its_fix(scoped, command_vault_baseli
     root, local, _app, _parents = scoped
     setup = CONDITIONS[cause]
     registry = Path(vault_registry.registry_path())
-    if setup == "chmod":
+    manifest = local / ".brain/local/workspace.yaml"
+    if setup in {"chmod", "chmod-manifest"}:
         if not POSIX_USER:
             pytest.skip("permission refusal requires non-root POSIX")
-        registry.chmod(0)
+        (registry if setup == "chmod" else manifest).chmod(0)
     else:
         setup(SimpleNamespace(root=root, local=local, tmp=tmp_path, baseline=command_vault_baseline))
     try:
-        selected = verdict(root, local)
-        session, findings, raw, mutation = _verdicts(root, local)
+        selected = verdict(root, local, explicit=True)
+        session, findings, raw, refusal = _verdicts(root, local, selected)
     finally:
         registry.chmod(0o644)
+        if manifest.exists():
+            manifest.chmod(0o644)
     assert selected.cause is cause
     details = selected.details
 
@@ -955,15 +991,16 @@ def test_each_caller_reports_the_reason_and_its_fix(scoped, command_vault_baseli
     assert finding["evidence"] == {"reason": cause.value, "field": details.field, "workspace": selected.reference}
     assert finding["fix"] == details.fix
 
-    assert mutation.status == "error" and "configured_invalid" in mutation.error.message
-    assert details.message in mutation.error.message
+    assert refusal.details.reason == cause.value
+    assert refusal.error.message == details.message
 
 
 def test_session_start_shows_the_upgrade_block_for_outdated_metadata_whatever_the_reason(scoped):
     root, local, _app, _parents = scoped
     _older(local)
     workspace_registry.save_registry(root, {})
-    session = build_session_model(_router(root), str(root), workspace_dir=str(local))["workspace_configuration"]
+    session = build_session_model(_router(root), str(root), workspace_dir=str(local),
+                                  workspace_verdict=verdict(root, local, explicit=True))["workspace_configuration"]
     assert session["metadata_upgrade"]["reason"] == "unregistered"
     assert session["metadata_upgrade"]["remediation_command"] == f"brain workspace upgrade --brain brain --workspace {local}"
 

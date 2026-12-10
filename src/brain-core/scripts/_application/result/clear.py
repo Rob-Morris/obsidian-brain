@@ -44,5 +44,5 @@ def catalogue_entry():
         entry, initial_class=InitialAuthorisationClass.CONTROL,
         summary="Clear only the selected agent's retained-result namespace.",
         effect_class=EffectClass.CALLER_LOCAL_MUTATION, preparation=None,
-        retry_class=RetryClass.RECEIPT_REQUIRED,
+        retry_class=RetryClass.RECEIPT_REQUIRED, recovery_route=True,
     )

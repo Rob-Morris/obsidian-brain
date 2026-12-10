@@ -166,6 +166,12 @@ def test_same_persisted_user_command_routes_two_bound_brains_with_distinct_contr
         binding = workspace / ".brain/local/workspace.yaml"
         binding.parent.mkdir(parents=True)
         binding.write_text(f"schema_version: 1\nbrain: {identity}\nslug: project-{index}\n")
+        # A valid workspace: its hub exists and this machine's registry records the folder.
+        from _application.workspace.create import WorkspaceCreateRequest
+        from command_application import application_for
+        import workspace_registry
+        assert application_for(root).invoke(WorkspaceCreateRequest(f"project-{index}")).status == "ok"
+        workspace_registry.register_workspace(root, f"project-{index}", workspace)
         workspaces.append(workspace)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setenv("PYTHONHOME", "/foreign/python")

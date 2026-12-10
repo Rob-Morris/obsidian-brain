@@ -4,8 +4,8 @@ from typing import ClassVar, Literal, Mapping
 
 from .._decoding import reject_unexpected
 from .._read_support import catalogue_entry as reader_entry
-from ..delivery_failure import DeliveryFailure
-from ..results import ErrorCode, Ok, request_error
+from ..delivery_failure import DeliveryFailure, RefreshRefused
+from ..results import Error, ErrorCode, Ok, request_error
 from ..result_navigation import page_size_limits
 
 
@@ -75,6 +75,8 @@ def execute(context, request):
         frame = context.result_delivery.read(context, request)
     except DeliveryFailure as exc:
         return exc.navigation_error(request.COMMAND_ID, request.COMMAND_VERSION, request.result_id)
+    except RefreshRefused as exc:
+        return Error(request.COMMAND_ID, request.COMMAND_VERSION, exc.error)
     except ValueError as exc:
         return request_error(ResultReadRequest, ErrorCode.CONFLICT, str(exc))
     return Ok('result.read', ResultReadRequest.COMMAND_VERSION, ResultReadPayload(frame))
@@ -88,4 +90,4 @@ def decode(payload: Mapping[str, object]):
 
 def catalogue_entry():
     return replace(reader_entry(ResultReadRequest, execute),
-                   summary='Read one page or detail of an owned invocation result.')
+                   summary='Read one page or detail of an owned invocation result.', recovery_route=True)

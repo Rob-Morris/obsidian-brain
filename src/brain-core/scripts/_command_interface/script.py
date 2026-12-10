@@ -29,7 +29,7 @@ from .direct import (
     RESULT_STORAGE_OPTIONAL_COMMANDS,
     DirectContextError,
     InvalidResultSession,
-    WorkspaceCompatibilityError,
+    CompositionRefusal,
     compose_direct_context,
     direct_script_command_ids,
     resolve_direct_vault,
@@ -40,6 +40,10 @@ RESULT_SESSION_UNAVAILABLE_MESSAGE = (
     "Retained continuation is unavailable; the source outcome is unchanged. "
     "Do not rerun a mutation to recover output."
 )
+
+
+class UnsafeResultClientDirectory(ValueError):
+    """The caller's private result-client directory is not a private, owned directory."""
 
 
 class ScriptUsageError(ValueError):
@@ -230,7 +234,7 @@ def _run(argv, *, stdin, stdout, stderr, context_factory, script_path, owner_att
             **({"transport_identity": transport_identity, "owner_initialisation_allowed": owner_initialisation_allowed}
                if transport_identity is not None else {}),
         )
-    except WorkspaceCompatibilityError as exc:
+    except CompositionRefusal as exc:
         from _application.adapter import project_adapter_result
 
         entry = next(item for item in catalogue.entries if item.command_id == command_id)
@@ -252,14 +256,12 @@ def _run(argv, *, stdin, stdout, stderr, context_factory, script_path, owner_att
     except InvalidResultSession:
         print("command.py: invalid request — invalid result session; select its private file or run session start --result-session-file <new-private-path>", file=stderr)
         return 2
-    except ValueError:
+    except (ScriptUsageError, UnsafeResultClientDirectory):
+        # Only the caller's own selections are an invalid request; any other ValueError is an internal fault.
         print("command.py: invalid request — invalid invocation context", file=stderr)
         return 2
-    except DirectContextError as exc:
-        if str(exc) == "direct workspace is not bound to the selected Brain":
-            print("command.py: infrastructure — direct workspace is not bound to the selected Brain", file=stderr)
-        else:
-            print("command.py: infrastructure — invocation context unavailable", file=stderr)
+    except DirectContextError:
+        print("command.py: infrastructure — invocation context unavailable", file=stderr)
         return 4
     except OSError:
         print("command.py: infrastructure — invocation context unavailable", file=stderr)
@@ -425,11 +427,11 @@ def _result_client_directory(root: Path, *, create: bool) -> Path:
                 return target
             raise
         if not stat.S_ISDIR(info.st_mode):
-            raise ValueError("Unsafe result-client directory.")
+            raise UnsafeResultClientDirectory("Unsafe result-client directory.")
     try:
         private_files.validate_existing_dir(directory)
     except OSError:
-        raise ValueError("Result-client directory must be private and owned.") from None
+        raise UnsafeResultClientDirectory("Result-client directory must be private and owned.") from None
     return directory
 
 

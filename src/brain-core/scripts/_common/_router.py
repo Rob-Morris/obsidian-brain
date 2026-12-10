@@ -26,7 +26,7 @@ def load_compiled_router(vault_root):
         if not router_version_matches(vault_root, router):
             return {"error": "Compiled router producer version is outdated. Run runtime.refresh-router."}
         return router
-    except (json.JSONDecodeError, OSError) as e:
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
         return {"error": f"Failed to read compiled router: {e}"}
 
 

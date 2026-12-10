@@ -12,20 +12,18 @@ from _local_cli import main
 from _local_cli.runtime import SelectedBrain
 
 
-def test_unbound_ordinary_command_reports_actual_child_failure(command_vault_clone, tmp_path, capsys):
+def test_unbound_ordinary_command_returns_the_typed_refusal(command_vault_clone, tmp_path, capsys):
     workspace = tmp_path / "unbound-workspace"
     workspace.mkdir()
     selected = SelectedBrain(command_vault_clone.vault_root, workspace, "explicit_vault")
-    with pytest.raises(main.CliError) as failure:
-        main._invoke_application(
-            selected, "runtime.status", {},
-            SimpleNamespace(operator_key=None), dependency_tier="bootstrap",
-        )
-    message = str(failure.value)
-    assert "invalid JSON (exit 4)" in message
-    assert "already bound to the selected Brain" in message
-    assert "brain workspace register --brain" in message
-    assert str(workspace) not in message
+    result = main._invoke_application(
+        selected, "vault.read-router", {},
+        SimpleNamespace(operator_key=None), dependency_tier="bootstrap",
+    )
+    assert result["status"] == "error" and result["error"]["code"] == "conflict"
+    details = result["error"]["details"]
+    assert (details["reason"], details["folder"], details["next_commands"]) == ("unbound", str(workspace), [])
+    assert "workspace register" in details["manual_fix"]
     assert not (workspace / ".brain").exists()
     assert capsys.readouterr() == ("", "")
 
@@ -89,7 +87,7 @@ def test_legacy_bound_use_returns_structured_pinned_upgrade_without_writes(comma
     assert application_for(root).invoke(WorkspaceCreateRequest("canonical-key")).status == "ok"
     workspace_registry.register_workspace(root, "canonical-key", workspace)
     result = main._invoke_application(SelectedBrain(root, workspace, "explicit_vault"),
-        "runtime.status", {}, SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
+        "vault.read-router", {}, SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
     assert result["status"] == "error"
     assert result["error"]["code"] == "conflict"
     details = result["error"]["details"]
@@ -128,14 +126,16 @@ def test_malformed_bound_metadata_names_its_actual_problem_without_writes(comman
     manifest.write_text("brain: schema-brain\nslug: Not A Slug\n")
     original = manifest.read_bytes()
     result = main._invoke_application(SelectedBrain(root, workspace, "explicit_vault"),
-        "runtime.status", {}, SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
+        "vault.read-router", {}, SimpleNamespace(operator_key=None), dependency_tier="bootstrap")
     assert result["status"] == "error"
     assert result["error"]["code"] == "conflict"
     assert "Binding field slug must be a canonical workspace slug" in result["error"]["message"]
     details = result["error"]["details"]
     assert details["reason"] == "malformed_binding"
     assert details["folder"] == str(workspace)
-    assert "brain workspace upgrade --brain schema-brain" in details["remediation_command"]
+    # upgrade refuses metadata it cannot parse, so no command is named; the manual fix names the file.
+    assert (details["remediation_command"], details["next_commands"], details["field"]) == ("", [], "slug")
+    assert str(manifest) in details["manual_fix"]
     assert manifest.read_bytes() == original
 
 

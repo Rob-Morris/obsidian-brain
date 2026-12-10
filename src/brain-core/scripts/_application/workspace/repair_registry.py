@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .._decoding import optional_bool, reject_unexpected
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import ClassVar, Mapping
 
@@ -135,5 +135,6 @@ def catalogue_entry():
     from ..preparation import OperationPreparation
     from ._preparation import prepare_workspace_for_consent
 
-    return derived_cache_maintenance_entry(
-        WorkspaceRepairRegistryRequest, execute, OperationPreparation(prepare_workspace_for_consent))
+    return replace(derived_cache_maintenance_entry(
+        WorkspaceRepairRegistryRequest, execute, OperationPreparation(prepare_workspace_for_consent)),
+        recovery_route=True)

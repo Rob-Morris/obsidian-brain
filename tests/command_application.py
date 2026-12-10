@@ -69,6 +69,19 @@ class _Clock:
         return NOW
 
 
+def composed_workspace_verdict(vault_root, workspace_dir):
+    """The verdict composition reaches for ``workspace_dir``, as a fresh composition would per invocation.
+
+    ``None`` means no folder; an unreadable router leaves the folder unclassified.
+    """
+    from _bootstrap.workspace_validity import classify_selected_folder
+    from _common import load_compiled_router
+
+    if workspace_dir is None:
+        return None
+    return classify_selected_folder(vault_root.resolve(), workspace_dir, load_compiled_router(vault_root))
+
+
 def context_for(vault_root, *, dependency_tier=DependencyTier.PORTABLE, workspace_dir=None,
                 capabilities=(), providers=(), authority=None, dry_run=False,
                 derived_snapshots=None, session_mirror=None, allowed_commands=None,
@@ -105,7 +118,8 @@ def context_for(vault_root, *, dependency_tier=DependencyTier.PORTABLE, workspac
         providers=ProviderBindings(tuple(providers)), correlation_id="corr-read", invocation_id=invocation_id,
         receipt_reader=session.receipts, clock=clock or _Clock(), authorisation=session,
         dry_run=dry_run, workspace_dir=workspace_dir, derived_snapshots=derived_snapshots,
-        session_mirror=session_mirror if session_mirror is not None else SynchronousSessionMirror(vault_root.resolve()))
+        session_mirror=session_mirror if session_mirror is not None else SynchronousSessionMirror(vault_root.resolve()),
+        workspace_verdict=composed_workspace_verdict(vault_root, workspace_dir))
     return replace(context, access=session.bind(context))
 
 
@@ -118,7 +132,16 @@ class _TestApplication(CommandApplication):
     def invoke(self, request):
         self._calls += 1
         invocation_id = self._first_id if self._calls == 1 else f"{self._first_id}-{self._calls}"
-        context = replace(self._context, invocation_id=invocation_id)
+        # Each invocation is composed afresh, so its folder is classified again, and an invalid or
+        # unclassified folder refuses every command outside the recovery routes, as composition does.
+        from _application.identity import command_identity
+        from _command_interface.direct import WorkspaceCompatibilityError
+
+        verdict = composed_workspace_verdict(self._context.selected_brain.vault_root, self._context.workspace_dir)
+        if (verdict is not None and verdict.refuses
+                and command_identity(request)[0] not in self._catalogue.recovery_route_ids):
+            raise WorkspaceCompatibilityError(verdict.details)
+        context = replace(self._context, invocation_id=invocation_id, workspace_verdict=verdict)
         self._context = replace(context, access=context.authorisation.bind(context))
         return super().invoke(request)
 

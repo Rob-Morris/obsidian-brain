@@ -91,4 +91,4 @@ def decode(payload: Mapping[str, object]):
 
 def catalogue_entry():
     return replace(reader_entry(ResultSearchRequest, execute),
-                   summary='Search retained body units without rerunning the source.')
+                   summary='Search retained body units without rerunning the source.', recovery_route=True)
