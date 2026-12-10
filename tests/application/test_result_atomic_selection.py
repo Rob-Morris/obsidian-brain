@@ -130,11 +130,13 @@ def test_atomic_selection_rechecks_owner_and_latest_result(retained):
     store, session, _, result_id = retained
     save(session, result_id, ['first'], 'current')
     foreign = store.authenticate(store.issue())
-    with pytest.raises(ResultStoreError, match='unavailable'):
+    with pytest.raises(ResultStoreError) as foreign_read:
         store.read_view_selection(foreign, result_id, VIEW_KEY, 1)
+    assert foreign_read.value.code == 'not_retained'
     store.admit(session.owner, 'test.read', 'new-invocation')
-    with pytest.raises(ResultStoreError, match='superseded'):
+    with pytest.raises(ResultStoreError) as replaced_read:
         store.read_view_selection(session.owner, result_id, VIEW_KEY, 1)
+    assert replaced_read.value.code == 'not_retained'
 
 
 @pytest.mark.parametrize('items,page,start,maximum', [([], 1, 1, None),

@@ -103,8 +103,11 @@ changes; a new originating read creates a new invocation.
 
 Eligible output is retained without time expiry, latest invocation per command
 per result session per Brain. New admission of the same command replaces its
-slot; unrelated commands and navigation do not. Each call emits at most one
-page. `page: 0` means get-all intent within that bound. Query selections default
+slot; unrelated commands and navigation do not, so parallel callers need
+separate result sessions. Navigating a replaced or cleared result, or another
+session's result, is refused with reason `result_unavailable`; for new output,
+run a read-only originating command again, never a mutation. Each call emits at
+most one page. `page: 0` means get-all intent within that bound. Query selections default
 to 10 pages across calls; retained output has no default page-count cap.
 `max_pages` changes the selection, not the response cap; `"all"` selects the
 complete set across bounded calls. Use

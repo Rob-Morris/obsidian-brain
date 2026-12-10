@@ -101,7 +101,8 @@ request decoding and preparation. Use `session_start({"brain_session":"new"})`
 once to open a reusable result session. Save the one-time
 `result_session.credential` separately and pass it as `brain_session` on every
 subsequent call, including bootstrap continuations. Resume with that credential;
-use a distinct session for each logical agent. `result_read`, `result_search` and `result_clear`
+use a distinct session for each logical agent, because agents sharing one replace
+each other's results. `result_read`, `result_search` and `result_clear`
 require `brain_session` in their MCP transport schemas and reject its absence
 before context composition; it remains outside their canonical domain requests.
 Other retained source calls may omit it to open an ephemeral context rather
@@ -124,7 +125,10 @@ Eligible output retains the latest invocation per canonical command, result
 session and Brain, with no time expiry. New admission of the same command
 supersedes its previous output; unrelated commands and result navigation leave
 it intact. Late completion cannot replace a newer admission. Superseded IDs
-never select the newer result. Retention failure preserves the source outcome
+never select the newer result. Navigating a superseded or cleared ID, or one
+from another result session, is refused with delivery reason `result_unavailable`
+and a message naming those causes. For new output, run a read-only originating
+command again; never rerun a mutation to recover output. Retention failure preserves the source outcome
 and committed effects with unavailable delivery; never re-execute a mutation
 to recover its output. Use `invocation.read` for uncertain execution outcomes.
 

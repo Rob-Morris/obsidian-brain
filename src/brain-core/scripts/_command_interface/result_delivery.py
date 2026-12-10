@@ -21,6 +21,18 @@ from .result_store import FileResultStore, ResultStoreError
 from .result_cursor import ResultCursor
 
 
+NOT_RETAINED_MESSAGE = (
+    "This result session does not hold this result. Each session keeps only the latest result per "
+    "command, so a newer call of the same command replaced it, or the session's results were cleared; "
+    "or the ID belongs to another result session, which must be used to read it. For new output, run a "
+    "read-only originating command again; never rerun a mutation to recover output. Callers working in "
+    "parallel each need their own result session.")
+REPLACED_BEFORE_RETAINED_MESSAGE = (
+    "A newer call of the same command in this result session, or a clear of its results, replaced "
+    "this output before it could be retained. Callers working in parallel each need their own result "
+    "session.")
+
+
 def _digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:32]
 
@@ -33,6 +45,8 @@ def store_delivery_failure(error: ResultStoreError, limits) -> DeliveryFailure:
         return DeliveryFailure('capacity_exceeded', message, capacity_limits=values)
     if error.code == 'representation_too_large':
         return DeliveryFailure('representation_too_large', representation_recovery())
+    if error.code == 'not_retained':
+        return DeliveryFailure('result_unavailable', NOT_RETAINED_MESSAGE)
     return DeliveryFailure('result_unavailable', 'Private result storage is unavailable.')
 
 
@@ -182,6 +196,8 @@ class ResultDeliverySession:
                 self._save(result_id,key,view,query['revision'] if query else None)
                 output, _ = self._select(result_id,key,page=1,start=1,maximum=10 if query else None)
             except ResultStoreError as exc:
+                if exc.code == 'not_retained':
+                    raise DeliveryFailure('result_unavailable', REPLACED_BEFORE_RETAINED_MESSAGE) from None
                 raise store_delivery_failure(exc, self.store.limits) from None
             return self._stamp(output,result_id,key,query['revision'] if query else None,False,
                                list_query=query is not None)

@@ -12,6 +12,7 @@ from _application.adapter import ApplicationAdapter, project_adapter_result
 from _application.registry import current_application_catalogue, current_request_resolver
 from _application.results import Ok
 from _command_interface import script
+from _command_interface.result_delivery import NOT_RETAINED_MESSAGE
 from brain_mcp._command_adapter import register_application_tools
 
 
@@ -1025,7 +1026,7 @@ def test_ranked_owner_windows_are_explicit_and_top_k_opens_a_new_invocation(
     with pytest.raises(DeliveryFailure) as unavailable:
         session.read(context, ResultReadRequest(first_id, continuation=continuation))
     assert unavailable.value.reason == "result_unavailable"
-    assert unavailable.value.message == "Private result storage is unavailable."
+    assert unavailable.value.message == NOT_RETAINED_MESSAGE
     assert calls == [30, 45]
 
 

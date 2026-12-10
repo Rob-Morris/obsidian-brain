@@ -6,9 +6,12 @@ import pytest
 from _application.adapter import ApplicationAdapter
 from _application.registry import current_application_catalogue, current_request_resolver
 from _application.result_navigation import build_view
-from _command_interface.result_delivery import ResultDeliverySession
+from _command_interface.result_delivery import (NOT_RETAINED_MESSAGE, REPLACED_BEFORE_RETAINED_MESSAGE,
+                                                 ResultDeliverySession)
 from _command_interface.result_store import FileResultStore
 from command_application import context_for
+
+FIXTURE_DESIGN = 'Designs/project~command-fixture/Command Fixture Design.md'
 
 
 @pytest.fixture
@@ -96,3 +99,64 @@ def test_malformed_continuation_remains_a_conflict(retained):
     assert reply['error']['code'] == 'conflict'
     assert reply['error']['effects'] == 'none'
     assert reply['delivery'].get('reason') != 'capacity_exceeded'
+
+
+def test_replaced_result_says_so_and_names_recovery_under_the_released_reason(retained):
+    store, session, context, adapter, result_id, _ = retained
+    ticket = store.admit(session.owner, 'artefact.read', 'a-second-caller-on-the-same-session')
+    store.publish(session.owner, ticket, {'result': {'content': 'newer'}}, {'command_id': 'artefact.read'})
+    for command, extra in (('result.read', {}), ('result.search', {'literal': 'hit'})):
+        envelope = adapter.invoke(context, command, {'result_id': result_id, **extra}).structured_content
+        assert envelope['status'] == 'error' and envelope['error']['code'] == 'capability_unavailable'
+        assert envelope['delivery']['reason'] == 'result_unavailable'
+        assert envelope['delivery']['result_id'] == result_id
+        message = envelope['delivery']['message']
+        assert message.startswith(NOT_RETAINED_MESSAGE)
+        assert 'never rerun a mutation' in message and 'another result session' in message
+
+
+def test_storage_failure_keeps_the_storage_message(retained, monkeypatch):
+    from _command_interface.result_store import ResultStoreError
+
+    store, _, context, adapter, result_id, _ = retained
+    def fail(*args, **kwargs):
+        raise ResultStoreError('unavailable', 'Stored result data is invalid.')
+    monkeypatch.setattr(store, 'read_view_selection', fail)
+    envelope = adapter.invoke(context, 'result.read', {'result_id': result_id}).structured_content
+    assert envelope['delivery']['reason'] == 'result_unavailable'
+    assert envelope['delivery']['message'].startswith('Private result storage is unavailable.')
+
+
+def test_cleared_result_names_the_same_recovery(retained):
+    store, session, context, adapter, result_id, _ = retained
+    store.clear(session.owner)
+    envelope = adapter.invoke(context, 'result.read', {'result_id': result_id}).structured_content
+    assert envelope['delivery']['reason'] == 'result_unavailable'
+    assert envelope['delivery']['message'].startswith(NOT_RETAINED_MESSAGE)
+
+
+@pytest.mark.parametrize('interruption', ['newer call', 'clear'])
+def test_output_replaced_during_execution_keeps_the_source_outcome_and_forbids_rerunning(
+        retained, monkeypatch, interruption):
+    import _application.adapter as adapter_module
+
+    store, session, context, adapter, _, _ = retained
+    real = adapter_module.CommandApplication
+
+    class Interrupted(real):
+        def invoke(self, request):
+            outcome = super().invoke(request)
+            if interruption == 'newer call':
+                store.admit(session.owner, 'artefact.read', 'a-second-caller-on-the-same-session')
+            else:
+                store.clear(session.owner)
+            return outcome
+
+    monkeypatch.setattr(adapter_module, 'CommandApplication', Interrupted)
+    envelope = adapter.invoke(context, 'artefact.read', {'reference': FIXTURE_DESIGN}).structured_content
+    assert envelope['status'] == 'ok'
+    assert envelope['delivery']['reason'] == 'result_unavailable'
+    message = envelope['delivery']['message']
+    assert message.startswith(REPLACED_BEFORE_RETAINED_MESSAGE)
+    assert message.endswith('Source outcome is unchanged. Do not rerun a mutation to recover output.')
+    assert 'run a read-only originating command' not in message

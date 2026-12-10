@@ -364,11 +364,13 @@ class FileResultStore:
         for slot in self._slots(owner)['slots'].values():
             if slot['result_id'] == result_id:
                 return slot
-        raise ResultStoreError('unavailable', 'The result is superseded or unavailable.')
+        raise ResultStoreError('not_retained', 'The result is superseded, cleared or owned by another session.')
 
     def _result(self, owner_id, result_id):
         owner = self._owner(owner_id)
         slot = self._latest(owner, result_id)
+        if slot['state'] == 'cleared':
+            raise ResultStoreError('not_retained', 'The result was cleared.')
         if slot['state'] != 'published':
             raise ResultStoreError('unavailable', 'Retained output is pending or unavailable.')
         path = owner / _identifier(result_id)
@@ -391,6 +393,8 @@ class FileResultStore:
         with self._locked():
             owner = self._owner(owner_id)
             slot = self._latest(owner, ticket.get('result_id'))
+            if slot['state'] == 'cleared':
+                raise ResultStoreError('not_retained', 'The result was cleared.')
             expected = {key: value for key, value in slot.items() if key != 'state'}
             if ticket != expected or slot['state'] != 'pending':
                 raise ResultStoreError('invalid_ticket', 'The publication ticket is invalid or already used.')

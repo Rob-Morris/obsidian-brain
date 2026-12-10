@@ -71,8 +71,8 @@ def test_two_agents_same_principal_and_commands_are_independent(store):
     a = publish(store, first)
     b = publish(store, second)
     c = publish(store, first, 'other.read')
-    error('unavailable', lambda: store.load(first, b))
-    error('unavailable', lambda: store.metadata(second, a))
+    error('not_retained', lambda: store.load(first, b))
+    error('not_retained', lambda: store.metadata(second, a))
     assert store.load(first, a) == store.load(second, b)
     assert store.metadata(first, c)['command_id'] == 'other.read'
 
@@ -81,10 +81,10 @@ def test_admission_order_pending_error_and_late_completion(store):
     _, who = owner(store)
     old = publish(store, who)
     first = store.admit(who, 'test.read', 'first')
-    error('unavailable', lambda: store.load(who, old))
+    error('not_retained', lambda: store.load(who, old))
     error('unavailable', lambda: store.load(who, first['result_id']))
     second = store.admit(who, 'test.read', 'second')
-    error('unavailable', lambda: store.publish(who, first, {}, {}))
+    error('not_retained', lambda: store.publish(who, first, {}, {}))
     latest = store.publish(who, second, {'status': 'error'}, {})
     assert store.load(who, latest)['envelope']['status'] == 'error'
     assert second['sequence'] == first['sequence'] + 1
@@ -97,7 +97,7 @@ def test_tickets_bound_to_owner_command_invocation_sequence_and_once(store):
     ticket = store.admit(who, 'test.read', 'original')
     for key, value in [('sequence', 99), ('command_id', 'other'), ('invocation_id', 'other'), ('owner_id', other)]:
         error('invalid_ticket', lambda: store.publish(who, {**ticket, key: value}, {}, {}))
-    error('unavailable', lambda: store.publish(other, ticket, {}, {}))
+    error('not_retained', lambda: store.publish(other, ticket, {}, {}))
     store.publish(who, ticket, {}, {})
     error('invalid_ticket', lambda: store.publish(who, ticket, {}, {}))
 
@@ -109,8 +109,8 @@ def test_clear_revocation_and_reconstructed_authenticated_instance(store):
     old = publish(store, who)
     pending = store.admit(who, 'other.read', 'pending')
     store.clear(who)
-    error('unavailable', lambda: store.load(who, old))
-    error('invalid_ticket', lambda: store.publish(who, pending, {}, {}))
+    error('not_retained', lambda: store.load(who, old))
+    error('not_retained', lambda: store.publish(who, pending, {}, {}))
     assert resumed.authenticate(credential) == who
     assert store.admit(who, 'other.read', 'next')['sequence'] == pending['sequence'] + 1
     resumed.revoke(who)
@@ -256,7 +256,7 @@ def test_cross_process_admission_is_serial_and_latest_wins(store):
     latest = max(tickets, key=lambda t: t['sequence'])
     for ticket in tickets:
         if ticket != latest:
-            error('unavailable', lambda: store.publish(who, ticket, {}, {}))
+            error('not_retained', lambda: store.publish(who, ticket, {}, {}))
     assert store.publish(who, latest, {'latest': True}, {}) == latest['result_id']
 
 
@@ -339,7 +339,7 @@ def test_explicit_clear_works_even_after_limits_are_lowered(store):
     bounded.authenticate(credential)
     bounded.clear(who)
     assert store._size(store._owner_path(who)) < 2000
-    error('unavailable', lambda: store.load(who, old))
+    error('not_retained', lambda: store.load(who, old))
 
 
 def test_missing_binding_fails_closed_and_does_not_adopt_registry(store):
@@ -387,7 +387,7 @@ def test_reader_and_clear_are_serialised_without_partial_page_reads(store, monke
             release.set()
         assert reader.result(timeout=5) == {'text': 'complete'}
         cleanup.result(timeout=5)
-    error('unavailable', lambda: store.read_view_page(who, result_id, 'view', 1))
+    error('not_retained', lambda: store.read_view_page(who, result_id, 'view', 1))
 
 
 def _crash_before_publication(root, credential, ticket):
@@ -453,13 +453,13 @@ def test_observations_are_isolated_by_owner_result_view_and_latest_slot(store):
     assert store.observe_page(who, result_id, 'a', 1, 'one') is None
     assert store.observe_page(who, result_id, 'b', 1, 'two') is None
     assert store.observe_page(other, foreign, 'a', 1, 'three') is None
-    error('unavailable', lambda: store.observe_page(other, result_id, 'a', 1, 'foreign'))
+    error('not_retained', lambda: store.observe_page(other, result_id, 'a', 1, 'foreign'))
     error('page_out_of_range', lambda: store.observe_page(who, result_id, 'a', 2, 'missing'))
     for invalid in [0, -1, True]:
         error('page_out_of_range', lambda: store.observe_page(who, result_id, 'a', invalid, 'invalid'))
     error('invalid_input', lambda: store.observe_page(who, result_id, 'a', 1, 'x' * 1025))
     store.admit(who, 'test.read', 'replacement')
-    error('unavailable', lambda: store.observe_page(who, result_id, 'a', 1, 'old'))
+    error('not_retained', lambda: store.observe_page(who, result_id, 'a', 1, 'old'))
 
 
 def test_observation_failure_preserves_previous_revision_and_cleans_staging(store, monkeypatch):
@@ -586,8 +586,8 @@ def test_new_brain_identity_keeps_retired_bytes_and_session_isolation(store):
     result3 = publish(changed, third)
     error('invalid_credential', lambda: store.authenticate(new_credential))
     error('invalid_credential', lambda: store.authenticate(third_credential))
-    error('unavailable', lambda: changed.load(second, result3))
-    error('unavailable', lambda: changed.load(third, result2))
+    error('not_retained', lambda: changed.load(second, result3))
+    error('not_retained', lambda: changed.load(third, result2))
     resumed = FileResultStore(store._root, 'registered-brain-id', 'alice')
     assert resumed.authenticate(new_credential) == second
     assert resumed.load(second, result2)['envelope']['text'] == 'new identity'
