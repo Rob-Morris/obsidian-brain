@@ -6,6 +6,8 @@ Brains' claims), runs the pure classifier in ``_common._workspace`` and turns
 its verdict into one details object. The table beside it maps each reason to
 one builder, and every command a builder names is rendered by
 ``recovery_commands.brain_command`` and succeeds from the state it describes.
+``resolve_named_brain`` runs the first two checks with no Brain selected, for
+the resolution ladder and the launcher's discovery, through the same builders.
 """
 
 from __future__ import annotations
@@ -252,9 +254,13 @@ class SelectedBinding:
 
 @dataclass(frozen=True)
 class _Facts:
-    """What a builder reads: the verdict and the observations behind it."""
+    """What a builder reads: the verdict and the observations behind it.
 
-    vault_root: Path
+    ``vault_root`` is the selected Brain, or ``None`` on the resolution ladder,
+    where no Brain is selected yet and only metadata and Brain reasons arise.
+    """
+
+    vault_root: Path | None
     metadata: WorkspaceMetadata
     binding: WorkspaceBinding
     brain: BrainFacts | None
@@ -325,16 +331,28 @@ def _unbound(facts):
 def _brain_unregistered(facts):
     import vault_registry
 
+    if facts.vault_root is None:
+        # The ladder: no Brain is selected, so no command can name the vault to register.
+        return _Fix(f"The folder {facts.folder} names Brain ID {facts.brain_id!r}, which has no row on this machine.",
+                    manual_fix=(f"Register the Brain this folder belongs to under that ID: run "
+                                f"{vault_registry.register_guidance('<its vault folder>', brain_id=facts.brain_id)} "
+                                "giving that Brain's folder as vault_root."))
     return _Fix(f"The selected Brain at {facts.vault_root} is not registered on this machine, and Brain ID "
                 f"{facts.brain_id!r}, which the folder names, has no row.",
                 (vault_registry.register_guidance(facts.vault_root, brain_id=facts.brain_id),))
 
 
-def _stale_recovery(entry, entries):
-    """A stale row's recovery and, when it is the machine-wide removal, a sentence saying so."""
+def _stale_recovery(entry, entries, refusals=None):
+    """A stale row's recovery and, when it is the machine-wide removal, a sentence saying so.
+
+    ``refusals`` is ``vault_registry.REMOVAL_UNCHECKED`` from a caller that cannot
+    analyse removals: no command is then known to succeed.
+    """
     import vault_registry
 
-    refusals = vault_registry.prune_refusals(entries)
+    if refusals is vault_registry.REMOVAL_UNCHECKED:
+        return None, ""
+    refusals = vault_registry.prune_refusals(entries) if refusals is None else refusals
     command = vault_registry.stale_guidance(entry, entries, refusals)
     # stale_guidance names brain registry remove-stale exactly when nothing refuses it.
     effect = " It removes every stale Brain row on this machine." if command is not None and not refusals else ""
@@ -342,17 +360,22 @@ def _stale_recovery(entry, entries):
 
 
 def _brain_stale(facts):
-    command, effect = _stale_recovery(facts.brain.stale_entry, facts.brain.entries)
+    command, effect = _stale_recovery(facts.brain.stale_entry, facts.brain.entries, facts.brain.stale_refusals)
     if command is None:
         return _Fix(f"Brain ID {facts.brain_id!r}, which the folder names, has a stale row.",
                     manual_fix=facts.brain.detail)
-    return _Fix(f"{facts.brain.detail}{effect}", (command,))
+    # The stale-row explanation already names its recovery; the message adds only its whole effect.
+    return _Fix("", (command,), message=f"{facts.brain.detail}.{effect}")
 
 
 def _brain_mismatch(facts):
     from _common._workspace import BrainRow
 
     row = facts.brain.observation.row
+    if facts.vault_root is None:
+        # The ladder reaches this only for a row that is not a local Brain.
+        return _Fix(f"The folder {facts.folder} names Brain {facts.brain_id!r}, which is not a local Brain on this "
+                    "machine.", manual_fix="Remove the folder's metadata and register the folder with a local Brain.")
     problem = f"The folder names Brain {facts.brain_id!r}, which is not the selected Brain at {facts.vault_root}."
     if row is BrainRow.LIVE_ELSEWHERE:
         return _Fix(problem, manual_fix=f"Select Brain {facts.brain_id!r} at {facts.brain.path} for this folder.")
@@ -586,7 +609,71 @@ def resolve_selected_workspace_binding(vault_root, router, metadata: WorkspaceMe
     return SelectedBinding(binding, _details(facts), metadata)
 
 
-def classify_selected_folder(vault_root, folder, router, *, entries: dict | None = None) -> SelectedBinding | None:
+@dataclass(frozen=True)
+class NamedBrain:
+    """The resolution ladder's view of one folder, before any Brain is selected.
+
+    ``root`` is the live Brain the manifest names. Otherwise ``refusal`` is the
+    first unmet requirement of the metadata and Brain checks, with its details
+    from the same builders composition uses, and ``unlinked`` says the folder
+    states no link (its refusal, for an explicitly selected folder, is
+    ``unbound`` or an unusable schema).
+    """
+
+    metadata: WorkspaceMetadata
+    root: Path | None = None
+    refusal: SelectedBinding | None = None
+    unlinked: bool = False
+
+
+def _stated_brain_id(metadata: WorkspaceMetadata) -> str | None:
+    """The valid Brain ID the manifest states, in any supported schema, whether or not the rest is usable."""
+    from .workspace_schema import declared_link
+
+    data = metadata.data
+    if metadata.failure is not None or not isinstance(data, dict):
+        return None
+    brain = declared_link(data).brain
+    return brain if vault_registry.is_valid_brain_id(brain) else None
+
+
+def resolve_named_brain(metadata: WorkspaceMetadata, *, explicit: bool, entries: dict | None = None,
+                        stale_refusals=None) -> NamedBrain:
+    """Checks 1 and 2 with no Brain selected: the live root of the Brain a folder names, or why none resolves.
+
+    A folder whose named Brain is live resolves, whatever else is wrong with
+    its metadata: composition reports that, in check order, against the Brain
+    it resolved to. Only when no Brain resolves does the classifier's first
+    unmet requirement become the ladder's refusal, so a malformed binding is
+    reported before the Brain it fails to name. ``stale_refusals`` is
+    ``vault_registry.REMOVAL_UNCHECKED`` from a caller that cannot analyse
+    stale-row removals.
+    """
+    brain = None
+    brain_id = _stated_brain_id(metadata)
+    if brain_id is not None:
+        brain = observe_brain(None, brain_id, entries=entries, stale_refusals=stale_refusals)
+        if brain.observation.row is BrainRow.LIVE_ELSEWHERE:
+            return NamedBrain(metadata, root=Path(brain.path))
+
+    def classify(selected):
+        observed = BindingObservation(metadata.observation, selected,
+                                      brain.observation if brain is not None else None, None, None)
+        # Checks 1 and 2 read no router.
+        return resolve_workspace_binding({}, observed)
+
+    binding = classify(False)
+    unlinked = binding.state is BindingState.UNCONFIGURED
+    if unlinked and explicit:
+        binding = classify(True)
+    if binding.state is BindingState.UNCONFIGURED:
+        return NamedBrain(metadata, unlinked=True)
+    facts = _Facts(None, metadata, binding, brain, None, None)
+    return NamedBrain(metadata, refusal=SelectedBinding(binding, _details(facts), metadata), unlinked=unlinked)
+
+
+def classify_selected_folder(vault_root, folder, router, *, entries: dict | None = None,
+                             metadata: WorkspaceMetadata | None = None) -> SelectedBinding | None:
     """One invocation's verdict for the folder it selected; ``None`` means no folder was selected.
 
     The vault itself is the Brain's global context, so selecting it selects no
@@ -594,10 +681,11 @@ def classify_selected_folder(vault_root, folder, router, *, entries: dict | None
     binding is ``unbound``. A router that cannot be read leaves the folder
     unclassified (``router`` is the loader's ``{"error": ...}``), and
     ``entries`` reuses the caller's read of this machine's Brain registry.
+    ``metadata`` reuses the caller's one read of the folder's manifest.
     """
     if folder is None or Path(folder).resolve() == Path(vault_root).resolve():
         return None
-    metadata = read_workspace_metadata(Path(folder))
+    metadata = metadata if metadata is not None else read_workspace_metadata(Path(folder))
     if "error" in router:
         return _router_unavailable(vault_root, metadata, router["error"])
     return resolve_selected_workspace_binding(vault_root, router, metadata, explicit=True, entries=entries)

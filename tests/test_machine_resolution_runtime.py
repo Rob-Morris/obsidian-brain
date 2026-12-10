@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -214,7 +215,8 @@ def test_resolve_payload_surfaces_invalid_binding_from_malformed_workspace_manif
     assert payload["recovery_class"] == "session_resolution"
     assert payload["vault_root"] is None
     assert payload["session_resolution"]["code"] == "invalid_binding"
-    assert "failed to load .brain/local/workspace.yaml" in payload["message"]
+    # The ladder reports the shared classifier's reason and its message.
+    assert payload["message"].startswith(f"The workspace manifest {manifest_dir / 'workspace.yaml'} is malformed")
     assert payload["session_resolution"]["context"]["workspace_env"] == str(workspace)
 
 
@@ -238,7 +240,8 @@ def test_resolve_payload_refuses_a_brainless_workspace_link_without_fallback(tmp
 
     assert payload["vault_root"] is None
     assert payload["session_resolution"]["code"] == "invalid_binding"
-    assert "declares a workspace link but has no valid Brain identity" in payload["message"]
+    # The classifier's first unmet requirement: the link names no Brain the ladder could resolve.
+    assert "is malformed at " in payload["message"]
 
 
 def test_resolve_payload_treats_slug_only_manifest_as_missing_binding(
@@ -264,7 +267,11 @@ def test_resolve_payload_treats_slug_only_manifest_as_missing_binding(
     context = payload["session_resolution"]["context"]
     assert context["workspace_env"] == str(workspace)
     assert context["workspace_anchor_explicit"] is True
-    assert "has no Brain binding" in payload["message"]
+    assert payload["message"].startswith(f"The selected folder {workspace} has no workspace binding.")
+    details = payload["session_resolution"]["details"]
+    assert details["reason"] == "unbound"
+    # No command fixes an unbound folder, so the recovery is its manual fix, not a guessed command.
+    assert payload["recovery"]["action"] == details["manual_fix"]
 
 
 def test_no_anchor_stale_default_gets_combined_workspace_and_machine_guidance(tmp_path, monkeypatch):
@@ -284,3 +291,158 @@ def test_no_anchor_stale_default_gets_combined_workspace_and_machine_guidance(tm
     action = payload["recovery"]["action"]
     assert "workspace" in action
     assert "machine default Brain" in action
+
+
+# Imports in deployed modules that the closure deliberately omits: each is
+# reached only from code the resolver never runs. Any other import outside the
+# closure, at module level or inside a function, fails the test below.
+_UNDEPLOYED_IMPORTS = {
+    # Checks 3 to 5 read the hub and workspace registries of a selected Brain;
+    # the resolver selects none, so the ladder stops at the Brain check.
+    ("_bootstrap.workspace_validity", "_observe_hub"): {"_common._router"},
+    ("_bootstrap.workspace_validity", "_workspace_registry_state"): {"_bootstrap.diagnostics"},
+    ("_bootstrap.workspace_validity", "_observe_claims"): {"workspace_registry", "_bootstrap.diagnostics"},
+    ("_bootstrap.workspace_validity", "_observe_registration"): {"workspace_registry", "_bootstrap.diagnostics"},
+    ("_common._workspace", "workspace_reference"): {"_common._artefacts"},
+    ("_common._workspace", "indexed_workspace_fields"): {"_common._artefacts"},
+    ("_common._workspace", "validate_ownership"): {"_common._artefacts"},
+    ("_common._workspace", "is_terminal"): {"_common._artefacts"},
+    ("_common._workspace", "validate_default_parent"): {"_common._artefacts"},
+    # Stale-row removal analysis reads MCP and approval state; the resolver
+    # passes REMOVAL_UNCHECKED, so a stale row names no command instead.
+    ("vault_registry", "_removal_refusal"): {"_bootstrap.machine_cli"},
+    ("vault_registry", "stale_guidance"): {"_bootstrap.machine_cli"},
+    ("vault_registry", "_require_no_mcp_integrations"): {
+        "_bootstrap.file_transaction", "_bootstrap.mcp_registration", "_bootstrap.mcp_inventory"},
+    # Registry writers and the module's own CLI; the resolver only reads.
+    ("vault_registry", "unregister_action"): {"_bootstrap.mcp_registration"},
+    ("vault_registry", "prune_action"): {"_bootstrap.mcp_registration"},
+    ("vault_registry", "main"): {"_bootstrap.machine_cli"},
+}
+
+
+def _deployed_imports():
+    """Every import in every deployed module, with the function it sits in, resolved to a module name."""
+    import ast
+
+    deployed = {dest.removesuffix(".py").removesuffix("/__init__").replace("/", ".") for _src, dest in _DEPLOY_FILES}
+
+    def is_module(name):
+        path = SCRIPTS_DIR / name.replace(".", "/")
+        return path.with_suffix(".py").is_file() or (path / "__init__.py").is_file() or path.is_dir()
+
+    found = []
+    for source, dest in _DEPLOY_FILES:
+        module = dest.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+        package = module if dest.endswith("__init__.py") else module.rpartition(".")[0]
+
+        def visit(node, function):
+            for child in ast.iter_child_nodes(node):
+                scope = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function
+                if isinstance(child, ast.Import):
+                    found.extend((module, scope, alias.name) for alias in child.names)
+                elif isinstance(child, ast.ImportFrom):
+                    if child.level:
+                        parts = package.split(".") if package else []
+                        parts = parts[:len(parts) - (child.level - 1)]
+                        base = ".".join(parts + ([child.module] if child.module else []))
+                    else:
+                        base = child.module
+                    found.append((module, scope, base))
+                    # ``from package import submodule`` imports that submodule too.
+                    found.extend((module, scope, f"{base}.{alias.name}") for alias in child.names
+                                 if is_module(f"{base}.{alias.name}"))
+                visit(child, scope)
+
+        visit(ast.parse((SCRIPTS_DIR / source).read_text()), "<module>")
+    return deployed, found
+
+
+def test_every_import_in_the_deployed_closure_is_deployed_or_deliberately_unreached():
+    deployed, found = _deployed_imports()
+    packages = {name.rpartition(".")[0] for name in deployed}
+    stdlib = set(sys.stdlib_module_names) | {"__future__"}
+    missing = sorted({(module, scope, name) for module, scope, name in found
+                      if name.split(".")[0] not in stdlib and name not in deployed and name not in packages
+                      and name not in _UNDEPLOYED_IMPORTS.get((module, scope), ())})
+    assert missing == []
+    # A stale allowance would hide nothing, but it would claim a reachability argument nobody re-checked.
+    used = {(module, scope, name) for module, scope, name in found}
+    stale = sorted((key, name) for key, names in _UNDEPLOYED_IMPORTS.items() for name in names
+                   if (*key, name) not in used)
+    assert stale == []
+
+
+def _resolver_case(tmp_path, case):
+    """A machine and a workspace folder that the deployed resolver refuses with ``case``'s reason."""
+    xdg = tmp_path / "xdg"
+    registry = xdg / "brain" / "vaults"
+    registry.parent.mkdir(parents=True)
+    ghost = tmp_path / "ghost"
+    ghost.mkdir()
+    rows = {"stale": f"ghost\tlocal\t{ghost}\n", "remote": "faraway\tremote\thttps://brain.example/faraway\n"}
+    manifest = {
+        "brain_unregistered": "schema_version: 1\nbrain: nowhere\nslug: ws\n",
+        "brain_stale": "schema_version: 1\nbrain: ghost\nslug: ws\n",
+        "brain_mismatch": "schema_version: 1\nbrain: faraway\nslug: ws\n",
+        "vault_registry_unreadable": "schema_version: 1\nbrain: anything\nslug: ws\n",
+        "malformed_binding": "links:\n  workspace: ws\n",
+        "malformed_manifest": "\tbrain: broken\n",
+        "manifest_unreadable": "schema_version: 1\nbrain: nowhere\nslug: ws\n",
+        "unbound": "schema_version: 1\n",
+    }[case]
+    if case == "vault_registry_unreadable":
+        registry.write_bytes(b"\xff\xfe not utf-8\n")
+    else:
+        registry.write_text("".join(rows.values()))
+    workspace = tmp_path / "workspace"
+    path = workspace / ".brain" / "local" / "workspace.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(manifest)
+    if case == "manifest_unreadable":
+        path.chmod(0)
+    return xdg, workspace
+
+
+@pytest.mark.parametrize("case,code", [
+    ("brain_unregistered", "stale_binding"),
+    ("brain_stale", "stale_binding"),
+    ("brain_mismatch", "stale_binding"),
+    ("vault_registry_unreadable", "filesystem_access"),
+    ("malformed_binding", "invalid_binding"),
+    ("malformed_manifest", "invalid_binding"),
+    pytest.param("manifest_unreadable", "filesystem_access", marks=pytest.mark.skipif(
+        sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="needs POSIX permissions that bind the current user")),
+    ("unbound", "no_brain"),
+])
+def test_the_deployed_resolver_reports_each_ladder_reason_as_json(tmp_path, case, code):
+    runtime_root = tmp_path / "runtime"
+    ensure_resolution_runtime(SCRIPTS_DIR, runtime_root=runtime_root)
+    xdg, workspace = _resolver_case(tmp_path, case)
+    home = tmp_path / "home"
+    home.mkdir()
+    environment = {"HOME": str(home), "XDG_CONFIG_HOME": str(xdg), "BRAIN_WORKSPACE_DIR": str(workspace),
+                   "PATH": os.environ.get("PATH", "")}
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-s", "-E", str(runtime_root / "resolve_brain.py"), "--start-dir", str(tmp_path), "--json"],
+            capture_output=True, text=True, env=environment,
+        )
+    finally:
+        (workspace / ".brain" / "local" / "workspace.yaml").chmod(0o600)
+
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert (payload["status"], payload["vault_root"]) == ("degraded", None)
+    resolution = payload["session_resolution"]
+    details = resolution["details"]
+    assert (resolution["code"], details["reason"], details["folder"]) == (code, case, str(workspace))
+    # The message is the builders' message: it ends with the fix the details name.
+    assert payload["message"].endswith(details["manual_fix"] or f"Run {details['remediation_command']}.")
+    assert payload["recovery"]["command"] == details["remediation_command"]
+    assert bool(details["next_commands"]) != bool(details["manual_fix"])
+    if case == "brain_stale":
+        # The resolver cannot analyse removals, so it names no command and leaves the recovery to brain list.
+        assert details["next_commands"] == [] and payload["recovery"]["command"] == ""
+        assert "brain list names its recovery" in details["manual_fix"]

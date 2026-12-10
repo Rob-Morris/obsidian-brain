@@ -358,6 +358,23 @@ MANUAL_RECOVERY = ("This state needs manual recovery: no command recovers it yet
 APPROVAL_RECOVERY = "Recover managed approvals first; brain approvals inspect --json names the remedy."
 
 
+class _RemovalUnchecked:
+    """Stale-row guidance from a caller that cannot analyse removals.
+
+    Whether ``brain registry remove-stale`` would remove a row depends on MCP
+    and managed-approval state (``prune_refusals``). A caller whose closure
+    cannot read that state (the machine resolver) passes ``REMOVAL_UNCHECKED``
+    as ``refusals``: no command is named, because none is known to succeed, and
+    the explanation points at ``brain list``, which runs the full analysis.
+    """
+
+    def __repr__(self):
+        return "REMOVAL_UNCHECKED"
+
+
+REMOVAL_UNCHECKED = _RemovalUnchecked()
+
+
 @dataclass(frozen=True)
 class RemovalRefusal:
     """Why ``brain registry remove-stale`` refuses one stale row, and the remedy for that row."""
@@ -427,8 +444,11 @@ def stale_guidance(entry, entries, refusals=None):
     accept it (``prune_refusals`` is empty). While another row blocks it, a
     canonical row that is removable on its own is named for ``brain
     unregister``, which removes it unless managed approvals hold records (their
-    strict inventory then refuses the blocking row first).
+    strict inventory then refuses the blocking row first). With
+    ``REMOVAL_UNCHECKED`` no command is known to succeed, so none is named.
     """
+    if refusals is REMOVAL_UNCHECKED:
+        return None
     from _bootstrap import machine_cli
 
     refusals = prune_refusals(entries) if refusals is None else refusals
@@ -450,8 +470,10 @@ def _default_id():
 
 
 def stale_explanation(entry, entries, refusals=None):
-    """A stale row in words, naming both paths, and how to recover it."""
-    refusals = prune_refusals(entries) if refusals is None else refusals
+    """A stale row in words, naming both paths, and how to recover it.
+
+    With ``REMOVAL_UNCHECKED`` the recovery is left to ``brain list``, which can analyse removals.
+    """
     target = os.path.realpath(entry.value)
     owner = alias_owner(entry, entries)
     if stale_reason(entry) == STALE_NOT_A_BRAIN:
@@ -465,6 +487,11 @@ def stale_explanation(entry, entries, refusals=None):
     else:
         state = (f"Brain ID '{entry.brain_id}' is stored at {entry.value}, which is no longer its canonical path: "
                  f"it resolves to {target}, which is not an installed Brain")
+    if refusals is REMOVAL_UNCHECKED:
+        from _bootstrap.recovery_commands import brain_command
+
+        return f"{state}; {brain_command('list')} names its recovery"
+    refusals = prune_refusals(entries) if refusals is None else refusals
     own = refusals.get(entry.brain_id)
     if own is not None:
         return f"{state}. brain registry remove-stale refuses it: {own.reason}. {own.remedy}"
@@ -752,13 +779,17 @@ def require_live(brain_id):
     return require_live_in(load_registry_entries(), brain_id)
 
 
-def require_live_in(entries, brain_id):
-    """``require_live`` over registry entries the caller already read."""
+def require_live_in(entries, brain_id, *, refusals=None):
+    """``require_live`` over registry entries the caller already read.
+
+    ``refusals`` is passed to ``stale_explanation``: ``REMOVAL_UNCHECKED`` from a
+    caller that cannot analyse removals.
+    """
     entry = entries.get(brain_id)
     if entry is None or entry.kind != TYPE_LOCAL:
         return None
     if stale_reason(entry) is not None:
-        raise StaleRowError(stale_explanation(entry, entries), entry=entry, entries=entries)
+        raise StaleRowError(stale_explanation(entry, entries, refusals), entry=entry, entries=entries)
     return entry.value
 
 

@@ -97,8 +97,11 @@ def test_upgrade_refuses_older_slug_that_disagrees_with_the_folder_registration(
     registry_before = workspace_registry.load_registry_strict(root)
     result = execute_upgrade(ctx, WorkspaceUpgradeRequest())
     assert not result.result.complete
-    assert result.result.folders[0].status == "blocked"
-    assert "disagree" in result.result.folders[0].message
+    row = result.result.folders[0]
+    assert row.status == "blocked"
+    # The classifier's verdict, before acting: the row records another key.
+    assert row.reason == row.before.reason == "registration_mismatch"
+    assert row.command.startswith("brain workspace unregister --brain selected --workspace")
     assert manifest.read_bytes() == before
     assert workspace_registry.load_registry_strict(root) == registry_before
 
@@ -145,12 +148,18 @@ def test_unsupported_or_unverifiable_identity_has_no_metadata_writes(linked, mut
     assert not result.committed_effects
 
 
-def test_unlinked_legacy_normalises_without_inferred_registration(linked):
+def test_unlinked_metadata_is_unbound_and_refused_without_inferred_registration(linked):
+    # A selected folder with no binding fails check 1, which the upgrade refuses (WVR D9).
     root, folder, ctx = linked
-    (folder / ".brain/local/workspace.yaml").write_text("slug: local-only\ndefault_tags: []\nunknown: retained\n")
+    manifest = folder / ".brain/local/workspace.yaml"
+    manifest.write_text("slug: local-only\ndefault_tags: []\nunknown: retained\n")
+    before = manifest.read_bytes()
     result = execute_upgrade(ctx, WorkspaceUpgradeRequest())
-    assert result.result.complete
-    assert read_workspace_manifest(folder) == {"schema_version": 1, "default_tags": [], "unknown": "retained"}
+    row = result.result.folders[0]
+    assert not result.result.complete and row.status == "blocked"
+    assert row.reason == "unbound" and row.command is None
+    assert "workspace register" in row.before.details.manual_fix
+    assert manifest.read_bytes() == before
     assert not (root / ".brain/local/workspaces.json").exists()
 
 
@@ -216,7 +225,10 @@ def test_discovery_is_read_only_and_prunes_symlinks_infrastructure(linked, tmp_p
     assert [row.path for row in result.result.folders] == [str(folder)]
     row = result.result.folders[0]
     assert row.registration == "unregistered"
-    assert "--vault" in row.command and "workspace upgrade" in row.command
+    # Outdated and unregistered: the table's command is the upgrade, pinned to the Brain the manifest names.
+    assert row.verdict.reason == "unregistered"
+    assert row.command == row.verdict.details.next_commands[0]
+    assert row.command.startswith("brain workspace upgrade --brain selected --workspace")
     assert before == (folder / ".brain/local/workspace.yaml").read_bytes()
     assert not (root / ".brain/local/workspaces.json").exists()
 
@@ -323,8 +335,11 @@ def test_discovery_detects_other_brain_same_slug_as_conflict(linked, tmp_path):
     vault_registry.register(other, "other")
     workspace_registry.register_workspace(other, "shared", folder)
     result = execute_discover(ctx, WorkspaceDiscoverRequest((folder,)))
-    assert result.result.folders[0].registration == "conflict"
-    assert result.result.folders[0].command is None
+    row = result.result.folders[0]
+    assert row.registration == "conflict"
+    # The claiming Brain is the one to unregister the folder from.
+    assert row.verdict.reason == "claimed_elsewhere"
+    assert row.command.startswith(f"brain workspace unregister --vault {other}")
 
 
 def test_discovery_overlapping_roots_do_not_repeat_traversal_or_write(linked, tmp_path, monkeypatch):
@@ -352,16 +367,16 @@ def test_discovery_overlapping_roots_do_not_repeat_traversal_or_write(linked, tm
     assert before == {str(path): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
 
 
-@pytest.mark.parametrize('changes,expected,create', [
-    (None, 'identity is missing', True),
-    ({'status': 'completed'}, 'identity is inactive', False),
-    ({'parent': 'project/legacy'}, 'Ownership rule workspace_parent', False),
-    ({'parent': 'project/legacy', 'status': 'completed'}, 'Ownership rule workspace_parent', False),
-    ({'workspace': 'workspace/other'}, 'Workspace identity scope is invalid', False),
-    ({'default_parent': 'project/missing'}, 'default_parent eligibility/membership', False),
-    ({'default_tags': 'private-policy-value'}, 'default_tags', False),
+@pytest.mark.parametrize('changes,reason,field,command', [
+    (None, 'hub_missing', 'links.workspace', 'brain workspace create'),
+    ({'status': 'completed'}, 'hub_inactive', 'status', None),
+    ({'parent': 'project/legacy'}, 'hub_invalid', 'parent', None),
+    ({'parent': 'project/legacy', 'status': 'completed'}, 'hub_invalid', 'parent', None),
+    ({'workspace': 'workspace/other'}, 'hub_invalid', 'workspace', None),
+    ({'default_parent': 'project/missing'}, 'hub_policy_invalid', 'default_parent', 'brain workspace update-policy'),
+    ({'default_tags': 'private-policy-value'}, 'hub_policy_invalid', 'default_tags', 'brain workspace update-policy'),
 ])
-def test_identity_refusals_use_verified_state_without_effects(linked, changes, expected, create):
+def test_hub_refusals_report_the_classifier_reason_without_effects(linked, changes, reason, field, command):
     import compile_router
     from _common import parse_frontmatter, serialize_frontmatter
     from _lifecycle.derived_cache_state import require_fresh_compiled_router
@@ -380,16 +395,13 @@ def test_identity_refusals_use_verified_state_without_effects(linked, changes, e
     result = LauncherInvocation(ctx, LAUNCHER_CATALOGUE, LAUNCHER_OWNERS).invoke(WorkspaceUpgradeRequest())
     assert isinstance(result, Ok), result
     assert not result.result.complete
-    message = result.result.folders[0].message
-    assert expected in message
-    assert ('brain workspace create' in message) is create
-    assert 'Create/reactivate' not in message
-    assert 'private-policy-value' not in message
+    row = result.result.folders[0]
+    assert (row.status, row.reason, row.before.reason, row.before.details.field) == ('blocked', reason, reason, field)
+    assert (row.command or '').startswith(command or '') and (row.command is None) == (command is None)
+    assert row.command == (row.before.details.next_commands or (None,))[0]
+    assert 'private-policy-value' not in row.message
     assert not result.committed_effects
     assert before == {str(p): p.read_bytes() for base in (root, folder) for p in base.rglob('*') if p.is_file()}
-    if changes and 'parent' in changes:
-        assert 'preserve project/content ownership' in message
-        assert 'separate explicit operation' in message
 
 
 def test_child_partial_summary_names_blocked_folder_without_recovery_bodies(linked, tmp_path):

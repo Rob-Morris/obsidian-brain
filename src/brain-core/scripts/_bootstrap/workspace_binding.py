@@ -42,13 +42,16 @@ class WorkspaceBindingError(RuntimeError):
 
     ``rung`` names the resolution-ladder rung that failed (a ``BrainTarget.source``
     value, or ``RUNG_UNRESOLVED``), and is None outside ``resolve_brain_target``.
+    ``details`` is the refusal's details object (``workspace_validity.BindingDetails``)
+    when the ladder failed on a folder's binding; the message is then its message.
     """
 
     def __init__(self, message: str, *, code: str = WORKSPACE_ERROR_INVALID_BINDING,
-                 rung: str | None = None) -> None:
+                 rung: str | None = None, details=None) -> None:
         super().__init__(message)
         self.code = code
         self.rung = rung
+        self.details = details
 
 
 # ---------------------------------------------------------------------------
@@ -126,53 +129,32 @@ def _rung(name: str):
         raise
 
 
-# Binding-state constants used by the classifier helper.
-_STATE_VALID = "valid"
-_STATE_STALE = "stale"
-_STATE_MISSING = "missing"
+# The ladder's error code for each reason it can refuse with; codes are what older callers match.
+_LADDER_CODES = {
+    "manifest_unreadable": WORKSPACE_ERROR_FILESYSTEM_ACCESS,
+    "vault_registry_unreadable": WORKSPACE_ERROR_FILESYSTEM_ACCESS,
+    "brain_unregistered": "stale_binding",
+    "brain_stale": "stale_binding",
+    "brain_mismatch": "stale_binding",
+    "unbound": "no_brain",
+}
 
 
-def _classify_workspace_binding(ws_dir: Path) -> tuple[str, Path | None, str | None]:
-    """Classify a workspace directory's Brain binding state.
+def _named_brain(folder: Path, *, explicit: bool, stale_refusals=None):
+    """The live Brain a folder's manifest names, or the shared classifier's reason none resolves."""
+    from _bootstrap.workspace_validity import resolve_named_brain
 
-    Returns a ``(state, vault, brain_id)`` tuple where ``state`` is one of the
-    ``_STATE_*`` constants and ``brain_id`` is the declared id when present — so
-    callers need not re-read the manifest to build the stale-binding message.
-
-    Classification is based solely on the presence/resolvability of the
-    ``brain`` key — the ``slug`` key is not required here.  This avoids
-    conflating "no brain key" with "missing slug" in resolution paths.
-
-    Args:
-        ws_dir: The workspace directory to classify.
-
-    Returns:
-        - ``(_STATE_VALID, <vault_path>, <brain_id>)`` — brain key present and
-          resolves to a live vault root.
-        - ``(_STATE_STALE, None, <brain_id>)`` — brain key present but cannot be
-          resolved to a live vault root.
-        - ``(_STATE_MISSING, None, None)`` — no manifest or no declared link.
-        A declared link with no usable Brain identity is refused, never defaulted.
-    """
-    manifest = read_workspace_manifest(ws_dir)
-    if not isinstance(manifest, dict):
-        return _STATE_MISSING, None, None
-    brain = manifest.get("brain")
-    if not isinstance(brain, str) or not brain.strip():
-        if states_a_link(manifest):
-            raise WorkspaceBindingError(
-                f"{ws_dir / WORKSPACE_MANIFEST_REL} declares a workspace link but has no valid Brain identity. "
-                "Select the intended Brain explicitly with --brain ID or --vault PATH for workspace registration recovery.",
-                code=WORKSPACE_ERROR_INVALID_BINDING,
-            )
-        return _STATE_MISSING, None, None
-    vault = resolve_local_brain_vault(brain)
-    if vault is None:
-        return _STATE_STALE, None, brain
-    return _STATE_VALID, vault, brain
+    return resolve_named_brain(read_workspace_metadata(folder), explicit=explicit, stale_refusals=stale_refusals)
 
 
-def _stale_binding_detail(brain: str) -> str:
+def _ladder_refusal(verdict, *, code: str | None = None) -> WorkspaceBindingError:
+    """The typed ladder failure: the verdict's details object, with its message, under the ladder's code."""
+    details = verdict.details
+    return WorkspaceBindingError(details.message, details=details,
+                                 code=code or _LADDER_CODES.get(details.reason, WORKSPACE_ERROR_INVALID_BINDING))
+
+
+def _stale_binding_detail(brain: str, stale_refusals=None) -> str:
     """Return a specific diagnostic for an unresolvable Brain id, distinguishing
     "not in the registry" from "registered but its vault is missing/moved" so the
     stale-binding prompt is actionable."""
@@ -184,13 +166,14 @@ def _stale_binding_detail(brain: str) -> str:
         return f"Brain id '{brain}' is not in the registry"
     if not vault_registry.is_canonical_value(registered):
         entries = vault_registry.load_registry_entries()
-        return vault_registry.stale_explanation(entries[brain], entries)
+        return vault_registry.stale_explanation(entries[brain], entries, stale_refusals)
     return f"Brain '{brain}' is registered but its vault at {registered} is missing or moved"
 
 
-def _walk_for_nearest_marker(start_dir: Path) -> BrainTarget | None:
+def _walk_for_nearest_marker(start_dir: Path, stale_refusals=None) -> BrainTarget | None:
     """Walk upward from *start_dir* for the nearest Brain marker and return a
-    ``BrainTarget`` when found, or raise ``WorkspaceBindingError`` when stale.
+    ``BrainTarget`` when found, or raise ``WorkspaceBindingError`` when the
+    nearest workspace states a link that resolves to no Brain.
 
     Marker detection per directory:
 
@@ -199,23 +182,17 @@ def _walk_for_nearest_marker(start_dir: Path) -> BrainTarget | None:
        rather than the broad ``_common.is_vault_root`` so that AGENTS.md-only directories
        (e.g. a repo root) are not misidentified as vault roots.
        This wins over a co-located workspace.yaml in the same directory.
-    2. ``load_workspace_manifest_state(dir).source_path is not None`` —
-       workspace manifest present → classify its binding:
-       - VALID  → return BrainTarget('workspace_binding').
-       - STALE  → raise (wrong-brain hazard).
-       - MISSING (manifest exists but no brain key) → stop walking, return None
-         so the caller falls through to lower rungs.
+    2. A workspace manifest present, readable or not → the shared classifier's
+       metadata and Brain checks (``workspace_validity.resolve_named_brain``):
+       - the Brain it names is live → return BrainTarget('workspace_binding').
+       - it states a link that resolves to no Brain, or cannot be read → raise
+         with the classifier's reason and details (wrong-brain hazard).
+       - it states no link → stop walking, return None so the caller falls
+         through to lower rungs.
 
     The first directory that contains either marker terminates the walk.  A
     vault-root marker takes priority over a co-located workspace marker in the
     same directory.
-
-    Returns:
-        A ``BrainTarget`` on success, or ``None`` when no marker was found or
-        when a marker with a MISSING state was found (fall through to rung 3).
-
-    Raises:
-        ``WorkspaceBindingError`` when a STALE binding is encountered.
     """
     current = start_dir.resolve()
     for candidate in (current, *current.parents):
@@ -230,30 +207,21 @@ def _walk_for_nearest_marker(start_dir: Path) -> BrainTarget | None:
                 source=RUNG_VAULT_SELF,
             )
 
-        # Workspace manifest check.
-        state = load_workspace_manifest_state(candidate)
-        if state.source_path is not None:
-            # A manifest exists — classify by the brain key.
-            binding_state, vault, brain = _classify_workspace_binding(candidate)
-            if binding_state == _STATE_VALID:
-                assert vault is not None
+        metadata = read_workspace_metadata(candidate)
+        if metadata.source_path is not None:
+            from _bootstrap.workspace_validity import resolve_named_brain
+
+            named = resolve_named_brain(metadata, explicit=False, stale_refusals=stale_refusals)
+            if named.root is not None:
                 return BrainTarget(
-                    vault_root=str(vault),
+                    vault_root=str(named.root),
                     workspace_dir=str(candidate),
                     source=RUNG_WORKSPACE_BINDING,
                 )
-            if binding_state == _STATE_STALE:
-                assert brain is not None
-                raise WorkspaceBindingError(
-                    f"workspace at {candidate} cannot be resolved: "
-                    f"{_stale_binding_detail(brain)} — re-bind or repair this "
-                    f"workspace (brain workspace register), or restore the registry "
-                    f"entry, before continuing.",
-                    code="stale_binding",
-                )
-            # MISSING — manifest present but no brain key.  Stop the walk;
-            # fall through to rung 3 rather than crossing into an unrelated
-            # workspace further up the tree (wrong-brain hazard).
+            if named.refusal is not None:
+                raise _ladder_refusal(named.refusal)
+            # No link stated. Stop the walk; fall through to rung 3 rather than
+            # crossing into an unrelated workspace further up the tree (wrong-brain hazard).
             return None
 
     return None
@@ -264,6 +232,7 @@ def resolve_brain_target(
     workspace_env: str | None,
     vault_root_env: str | None,
     start_dir: Path,
+    stale_refusals=None,
 ) -> BrainTarget:
     """Resolve the active Brain target using the unified precedence ladder.
 
@@ -275,16 +244,17 @@ def resolve_brain_target(
     Ladder (exact precedence)
     -------------------------
     1. ``BRAIN_WORKSPACE_DIR`` set → consult ONLY that workspace's binding:
-       - VALID  → use it.
-       - STALE  → raise ``WorkspaceBindingError`` (STOP; do NOT fall through).
-       - MISSING (no brain key) → skip rung 2; try rung 3 (BRAIN_VAULT_ROOT) only.
-         If rung 3 does not resolve, HARD-ERROR — never fall to the rung-4
-         default (Decision #2): an explicit anchor must not cross-resolve a
-         different workspace, nor be silently served the machine default.
+       - the named Brain is live → use it.
+       - a link that resolves to no Brain, or unreadable metadata → raise
+         ``WorkspaceBindingError`` (STOP; do NOT fall through).
+       - no link → skip rung 2; try rung 3 (BRAIN_VAULT_ROOT) only.
+         If rung 3 does not resolve, HARD-ERROR with the folder's reason
+         (``unbound``) — never fall to the rung-4 default (Decision #2): an
+         explicit anchor must not cross-resolve a different workspace, nor be
+         silently served the machine default.
     2. Only when ``BRAIN_WORKSPACE_DIR`` is unset — walk upward from *start_dir*:
        - Nearest vault root → resolve by path ('vault_self').
-       - Nearest workspace manifest → classify:
-         VALID → use ('workspace_binding'); STALE → raise (STOP); MISSING → rung 3.
+       - Nearest workspace manifest → as rung 1, but no link → rung 3.
     3. ``BRAIN_VAULT_ROOT`` set and ``is_brain_vault`` → use ('vault_root_env').
     4. ``vault_registry.get_default()`` set → resolve:
        resolves → use ('registry_default'); dangling → raise (STOP).
@@ -295,18 +265,25 @@ def resolve_brain_target(
         vault_root_env:  Value of the ``BRAIN_VAULT_ROOT`` env var, or None.
         start_dir:       Directory from which to begin the rung-2 upward walk
                          (typically ``Path.cwd()`` in production callers).
+        stale_refusals:  ``vault_registry.REMOVAL_UNCHECKED`` from a caller that
+                         cannot analyse stale-row removals (the machine
+                         resolver): a stale row then names no command.
 
     Returns:
         A ``BrainTarget`` describing the resolved vault.
 
     Raises:
-        ``WorkspaceBindingError`` on stale bindings, dangling defaults, or when
-        no brain can be resolved at all; its ``rung`` names the rung that failed.
+        ``WorkspaceBindingError`` on a folder whose binding resolves to no Brain,
+        a dangling default, or when no brain can be resolved at all; its ``rung``
+        names the rung that failed. A folder's failure carries the shared
+        classifier's details object, built by the same builders composition uses.
     """
+    from _bootstrap.recovery_commands import brain_command
+
     # ------------------------------------------------------------------
     # Rung 1: explicit workspace anchor
     # ------------------------------------------------------------------
-    anchor_missing = False
+    anchor_missing = None
     if workspace_env:
         ws_dir = Path(workspace_env).resolve()
         # Vault-self short-circuit: when BRAIN_WORKSPACE_DIR points at the
@@ -318,37 +295,28 @@ def resolve_brain_target(
                 source=RUNG_VAULT_SELF,
             )
         with _rung(RUNG_WORKSPACE_ENV):
-            state, vault, brain = _classify_workspace_binding(ws_dir)
-        if state == _STATE_VALID:
-            assert vault is not None
-            return BrainTarget(
-                vault_root=str(vault),
-                workspace_dir=str(ws_dir),
-                source=RUNG_WORKSPACE_ENV,
-            )
-        if state == _STATE_STALE:
-            assert brain is not None
-            raise WorkspaceBindingError(
-                f"BRAIN_WORKSPACE_DIR points to a workspace that cannot be "
-                f"resolved: {_stale_binding_detail(brain)} — re-bind or repair "
-                f"this workspace (brain workspace register), or restore the registry "
-                f"entry, before continuing.",
-                code="stale_binding",
-                rung=RUNG_WORKSPACE_ENV,
-            )
-        # MISSING — the explicit anchor's binding is absent.  It may still
+            named = _named_brain(ws_dir, explicit=True, stale_refusals=stale_refusals)
+            if named.root is not None:
+                return BrainTarget(
+                    vault_root=str(named.root),
+                    workspace_dir=str(ws_dir),
+                    source=RUNG_WORKSPACE_ENV,
+                )
+            if not named.unlinked:
+                raise _ladder_refusal(named.refusal)
+        # No link stated — the explicit anchor's binding is absent.  It may still
         # resolve through BRAIN_VAULT_ROOT (rung 3), but it must NOT fall to
         # the machine default (rung 4): a deliberately-bound
         # workspace whose binding is lost has a specific, now-unknowable intent,
         # and the default could serve a different Brain (Decision #2).
-        anchor_missing = True
+        anchor_missing = named.refusal
 
     else:
         # ------------------------------------------------------------------
         # Rung 2: cwd walk (only when workspace_env is unset)
         # ------------------------------------------------------------------
         with _rung(RUNG_WORKSPACE_BINDING):
-            target = _walk_for_nearest_marker(start_dir)
+            target = _walk_for_nearest_marker(start_dir, stale_refusals)
         if target is not None:
             return target
         # target is None → MISSING marker or no marker found; continue to rung 3.
@@ -371,15 +339,10 @@ def resolve_brain_target(
     # machine default, which could route to a different Brain than the one
     # this workspace was bound to.
     # ------------------------------------------------------------------
-    if anchor_missing:
-        raise WorkspaceBindingError(
-            f"BRAIN_WORKSPACE_DIR is set ({workspace_env}) but that workspace "
-            f"has no Brain binding and no BRAIN_VAULT_ROOT is available to "
-            f"resolve it — re-bind this workspace (brain workspace register) before "
-            f"continuing.",
-            code="no_brain",
-            rung=RUNG_WORKSPACE_ENV,
-        )
+    if anchor_missing is not None:
+        exc = _ladder_refusal(anchor_missing, code="no_brain")
+        exc.rung = RUNG_WORKSPACE_ENV
+        raise exc
 
     # ------------------------------------------------------------------
     # Rung 4: machine-wide registry default
@@ -404,8 +367,8 @@ def resolve_brain_target(
             )
         raise WorkspaceBindingError(
             f"the machine default Brain cannot be resolved: "
-            f"{_stale_binding_detail(default_id)} — re-register it or clear the "
-            f"default (brain clear-default).",
+            f"{_stale_binding_detail(default_id, stale_refusals)} — re-register it or clear the "
+            f"default ({brain_command('clear-default')}).",
             code="stale_binding",
             rung=RUNG_REGISTRY_DEFAULT,
         )
@@ -414,9 +377,9 @@ def resolve_brain_target(
     # Rung 5: nothing resolved
     # ------------------------------------------------------------------
     raise WorkspaceBindingError(
-        "no Brain could be resolved — bind this workspace "
-        "(brain workspace register) or set a machine default "
-        "(brain set-default --request-json '{\"brain_id\": \"<id>\"}').",
+        "no Brain could be resolved — select one with --brain or --vault, register this folder "
+        "with a workspace (brain workspace register), or set a machine default "
+        f"({brain_command('set-default', request={'brain_id': '<id>'})}).",
         code="no_brain",
         rung=RUNG_UNRESOLVED,
     )
@@ -616,33 +579,40 @@ class BrainFacts:
     path: str | None = None
     detail: str | None = None
     stale_entry: Any = None
+    # ``vault_registry.REMOVAL_UNCHECKED`` when the caller cannot analyse stale-row removals.
+    stale_refusals: Any = None
 
 
-def observe_brain(vault_root, brain_id: str, *, entries=None, selected_id=True) -> BrainFacts:
+def observe_brain(vault_root, brain_id: str, *, entries=None, selected_id=True, stale_refusals=None) -> BrainFacts:
     """Resolve ``brain_id`` through the live-row rule against one read of this machine's Brain registry.
 
     The selected Brain's own ID is derived from the same entries, and only when
     the row is not live at the selected Brain and ``selected_id`` asks for it.
+    ``vault_root`` is ``None`` on the resolution ladder, before any Brain is
+    selected: a live row is then live elsewhere, and there is no own ID.
     Only registry outcomes are facts; anything else raised while resolving is a
     programming error and propagates. ``entries`` reuses a read the caller made.
+    ``stale_refusals`` is ``vault_registry.REMOVAL_UNCHECKED`` from a caller that
+    cannot analyse stale-row removals, so a stale row's guidance names no command.
     """
-    selected = Path(vault_root).resolve()
+    selected = Path(vault_root).resolve() if vault_root is not None else None
     try:
         entries = vault_registry.load_registry_entries() if entries is None else entries
     except vault_registry.RegistryReadError as exc:
         return BrainFacts(brain_id, BrainObservation(BrainRow.UNREADABLE, None), detail=str(exc))
 
     def facts(row, **kwargs):
-        own = vault_registry.brain_id_for_path_in(entries, str(vault_root)) if selected_id else None
-        return BrainFacts(brain_id, BrainObservation(row, own), entries, **kwargs)
+        own = (vault_registry.brain_id_for_path_in(entries, str(vault_root))
+               if selected_id and selected is not None else None)
+        return BrainFacts(brain_id, BrainObservation(row, own), entries, stale_refusals=stale_refusals, **kwargs)
 
     try:
-        live = vault_registry.require_live_in(entries, brain_id)
+        live = vault_registry.require_live_in(entries, brain_id, refusals=stale_refusals)
     except vault_registry.StaleRowError as exc:
         return facts(BrainRow.STALE, detail=str(exc), stale_entry=exc.entry)
     if live is None:
         return facts(BrainRow.NONE if brain_id not in entries else BrainRow.NOT_LOCAL)
-    if Path(live).resolve() == selected:
+    if selected is not None and Path(live).resolve() == selected:
         return BrainFacts(brain_id, BrainObservation(BrainRow.LIVE_AT_SELECTED, None), entries, live)
     return facts(BrainRow.LIVE_ELSEWHERE, path=live)
 

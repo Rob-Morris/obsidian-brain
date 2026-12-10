@@ -1,4 +1,11 @@
-"""Caller-local workspace compatibility upgrades and bounded discovery."""
+"""Caller-local workspace compatibility upgrades and bounded discovery.
+
+Both commands judge folders with the shared workspace classifier from the CLI's
+bundled Core (WVR D9): ``workspace upgrade`` reports each folder's verdict
+before and after acting, and ``workspace discover`` reports each folder's
+reason and the first command its builder names. Every command either names is
+rendered by the Core command builder.
+"""
 
 from __future__ import annotations
 
@@ -11,13 +18,12 @@ import json
 import hashlib
 import os
 from pathlib import Path
-import shlex
 from typing import ClassVar
 
 from .context import LauncherContext
 from .contracts import (
     CommandError, CommandWarning, CommittedEffect, ErrorCode, Ok, Partial,
-    RequestErrorDetails, WarningCode, no_effect_error,
+    RequestErrorDetails, WarningCode, WorkspaceBindingDetails, no_effect_error,
 )
 
 
@@ -27,16 +33,45 @@ class UpgradeScope(str, Enum):
     MACHINE = "machine"
 
 
-class WorkspaceIdentityRefusal(ValueError):
-    """Reviewed identity guidance safe to include in the outer upgrade summary."""
-
-
 class RegistrationConflict(ValueError):
     """Known inventories make contradictory claims; never select a winner."""
 
 
+class BrainContractRefused(ValueError):
+    """This CLI writes none of a Brain's folder metadata; ``command`` fixes that, or is ``None`` when none does."""
+
+    def __init__(self, message, command=None):
+        super().__init__(message)
+        self.command = command
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceVerdict:
+    """The shared classifier's verdict for one folder: its state, and its reason and details object when invalid."""
+
+    state: str
+    reason: str | None = None
+    details: WorkspaceBindingDetails | None = None
+
+    @classmethod
+    def of(cls, verdict) -> "WorkspaceVerdict":
+        """Project one ``workspace_validity.SelectedBinding``."""
+        details = verdict.details
+        if details is None:
+            return cls(verdict.state.value)
+        return cls(verdict.state.value, details.reason, WorkspaceBindingDetails.of(details))
+
+
 @dataclass(frozen=True, slots=True)
 class WorkspaceOutcome:
+    """One folder's upgrade.
+
+    ``before`` is the folder's verdict as composition would report it, and
+    ``after`` its verdict once the upgrade has run (absent for a dry run or a
+    blocked folder). ``reason`` is the reason code a blocked folder was refused
+    on, and ``command`` the first command that fixes it.
+    """
+
     path: str
     status: str
     brain: str | None = None
@@ -47,6 +82,9 @@ class WorkspaceOutcome:
     message: str = ""
     command: str | None = None
     guidance: str | None = None
+    reason: str | None = None
+    before: WorkspaceVerdict | None = None
+    after: WorkspaceVerdict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +104,12 @@ class WorkspaceUpgradeProgress(RequestErrorDetails):
 
 @dataclass(frozen=True, slots=True)
 class DiscoveredWorkspace:
+    """One discovered folder, judged against the Brain its manifest names.
+
+    ``command`` is the first command the verdict's builder names, and
+    ``verdict`` carries the reason and details object.
+    """
+
     path: str
     registration: str
     brain: str | None
@@ -74,6 +118,7 @@ class DiscoveredWorkspace:
     compatibility: str
     command: str | None
     message: str = ""
+    verdict: WorkspaceVerdict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +132,7 @@ class WorkspaceDiscoverPayload:
 @dataclass(frozen=True, slots=True)
 class WorkspaceUpgradeRequest:
     COMMAND_ID: ClassVar[str] = "workspace.upgrade"
-    COMMAND_VERSION: ClassVar[int] = 1
+    COMMAND_VERSION: ClassVar[int] = 2
     RESULT_TYPE: ClassVar[type] = WorkspaceUpgradePayload
 
     scope: UpgradeScope = UpgradeScope.FOLDER
@@ -100,7 +145,7 @@ class WorkspaceUpgradeRequest:
 @dataclass(frozen=True, slots=True)
 class WorkspaceDiscoverRequest:
     COMMAND_ID: ClassVar[str] = "workspace.discover"
-    COMMAND_VERSION: ClassVar[int] = 1
+    COMMAND_VERSION: ClassVar[int] = 2
     RESULT_TYPE: ClassVar[type] = WorkspaceDiscoverPayload
 
     roots: tuple[Path, ...] = field(metadata={"example": (Path(os.path.abspath(os.sep)) / "workspace-root",)})
@@ -108,17 +153,6 @@ class WorkspaceDiscoverRequest:
     def __post_init__(self):
         if not self.roots or any(not isinstance(root, Path) or not root.is_absolute() for root in self.roots):
             raise ValueError("roots must contain explicit absolute local directories")
-
-
-def _command(verb, *, vault=None, folder=None, request=None):
-    parts = ["brain", "workspace", verb]
-    if vault is not None:
-        parts.extend(("--vault", str(vault)))
-    if folder is not None:
-        parts.extend(("--workspace", str(folder)))
-    if request is not None:
-        parts.extend(("--request-json", json.dumps(request, separators=(",", ":"))))
-    return shlex.join(parts)
 
 
 def _manifest(plan, folder):
@@ -135,20 +169,35 @@ def _manifest(plan, folder):
 
 
 def _contract(plan, vault, override=None):
+    """Require a Brain whose workspace schema this CLI writes: its contract matches, and it is at the floor.
+
+    A Brain below the CLI's full-support floor is recovery-only, so its
+    folders' metadata is not written until it is upgraded (CLC Behaviour 3).
+    """
+    from _bootstrap.recovery_commands import brain_command
     from _bootstrap.workspace_schema import SCHEMA_VERSION
+    from _version_contract import CLI_FULL_SUPPORT_CORE_VERSION, CoreSupport, core_support
 
     core = override or vault / ".brain-core"
     path = core / "scripts/_bootstrap/workspace_schema.py"
     text = plan.read_text(path)
+    upgrade = brain_command("upgrade", vault=vault)
     if text is None:
-        raise ValueError(f"Brain {vault} has no supported workspace schema contract; run brain upgrade --vault {shlex.quote(str(vault))}")
+        raise BrainContractRefused(f"Brain {vault} has no supported workspace schema contract; run {upgrade}",
+                                   upgrade)
     tree = ast.parse(text, filename=str(path))
     versions = [node.value.value for node in tree.body if isinstance(node, ast.Assign)
                 and any(isinstance(target, ast.Name) and target.id == "SCHEMA_VERSION" for target in node.targets)
                 and isinstance(node.value, ast.Constant)]
     functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
     if versions != [SCHEMA_VERSION] or "plan_workspace_migration" not in functions:
-        raise ValueError(f"Brain {vault} requires a compatible CLI/runtime upgrade; workspace schema contract is unsupported")
+        raise BrainContractRefused(f"Brain {vault} requires a compatible CLI/runtime upgrade; "
+                                   "workspace schema contract is unsupported")
+    version = (plan.read_text(core / "VERSION") or "").strip() or None
+    if core_support(version) is not CoreSupport.FULL:
+        raise BrainContractRefused(f"Brain {vault} (Core {version or 'unknown'}) is below this CLI's full-support "
+                                   f"floor (Core {CLI_FULL_SUPPORT_CORE_VERSION}) and is recovery-only until "
+                                   f"upgraded; run {upgrade}", upgrade)
 
 
 def _rows(plan, vault):
@@ -179,50 +228,99 @@ def _inventory(plan, selected=None):
     return rows_by_brain, claims, coverage
 
 
-def _identity(plan, vault, brain, slug):
-    import vault_registry
-    from _common._workspace import OwnershipRuleError, is_terminal, require_workspace, workspace_policy
-    from _lifecycle.derived_cache_state import require_fresh_compiled_router
+# The reasons the upgrade acts on rather than refuses (WVR D9): it writes the row and the current schema
+# together, so it fixes an unregistered folder and outdated metadata; claims it cannot check do not block it,
+# and invalid local defaults are reported, not refused. Every other reason refuses.
+_ACTS_ON = frozenset({"unregistered", "upgrade_required", "claims_incomplete", "local_defaults_invalid"})
 
-    path = Path(vault_registry.registry_path())
-    plan.read_bytes(path)
-    resolved = vault_registry.require_live(brain)
-    if resolved is None or Path(resolved).resolve() != vault.resolve():
-        raise ValueError(f"Manifest Brain {brain!r} does not resolve to selected Brain {vault}; resolve the binding explicitly")
-    router_path = vault / ".brain/local/compiled-router.json"
-    plan.read_bytes(router_path)
-    router = require_fresh_compiled_router(vault)
-    reference = "workspace/" + slug
-    candidate = (router.get("artefact_index") or {}).get(reference)
-    stage = "identity"
+
+class FolderRefused(ValueError):
+    """The upgrade refuses one folder: on a reason's details, or on a valid binding it may not mutate."""
+
+    def __init__(self, before, refusing=None, *, message=None, command=None):
+        self.before = before
+        self.details = refusing.details if refusing is not None else None
+        self._command = command
+        super().__init__(self.details.message if self.details is not None else message)
+
+    @property
+    def reason(self):
+        return self.details.reason if self.details is not None else None
+
+    @property
+    def guidance(self):
+        """Bounded guidance for the outer upgrade summary: the reason and its fix, never parser excerpts."""
+        return f"{self.reason}: {self.details.fix}" if self.details is not None else str(self)
+
+    @property
+    def command(self):
+        return (self.details.remediation_command or None) if self.details is not None else self._command
+
+
+def _declared_slug(verdict):
+    """The workspace key a linked folder's manifest declares, or ``None``."""
+    classification = verdict.metadata.classification if verdict.metadata is not None else None
+    return classification.slug if classification is not None and classification.linked else None
+
+
+def _verdict(vault, folder, router=None, *, metadata=None):
+    """The shared classifier's verdict for ``folder`` against the selected Brain at ``vault``."""
+    from _bootstrap.workspace_validity import classify_selected_folder
+    from _common._router import load_compiled_router
+
+    router = load_compiled_router(vault) if router is None else router
+    return classify_selected_folder(vault, folder, router, metadata=metadata)
+
+
+def _judge(plan, vault, folder):
+    """Classify ``folder``, recording the Brain registry, router and hub this plan's writes depend on."""
+    import vault_registry
+    from _common._router import COMPILED_ROUTER_REL, load_compiled_router
+
+    plan.read_bytes(Path(vault_registry.registry_path()))
+    plan.read_bytes(vault / COMPILED_ROUTER_REL)
+    router = load_compiled_router(vault)
+    verdict = _verdict(vault, folder, router)
+    entry = (router.get("artefact_index") or {}).get(verdict.reference) if verdict.reference else None
+    if entry is not None:
+        plan.read_bytes(vault / entry["path"])
+    return verdict, router
+
+
+def _without_local_defaults(metadata):
+    """The same metadata read with its local defaults set aside; its schema verdict does not depend on them."""
+    from dataclasses import replace
+
+    data = {key: value for key, value in metadata.data.items() if key != "defaults"}
+    return replace(metadata, observation=metadata.observation._replace(data=data))
+
+
+def _admit(vault, folder, verdict, router):
+    """Refuse the folder unless the upgrade acts on its verdict.
+
+    Invalid local defaults stop the classifier at check 4, before registration,
+    so the upgrade looks past them to the checks it must still refuse on.
+    """
+    from _common._workspace import InvalidBindingCause
+
+    deciding = verdict
+    if verdict.cause is InvalidBindingCause.LOCAL_DEFAULTS_INVALID:
+        deciding = _verdict(vault, folder, router, metadata=_without_local_defaults(verdict.metadata))
+    if deciding.refuses and deciding.cause.value not in _ACTS_ON:
+        raise FolderRefused(verdict, deciding)
+    _require_fresh_router(vault, verdict)
+
+
+def _require_fresh_router(vault, verdict):
+    """The upgrade is a fix: like every fix, it refuses a stale router and names its refresh (WVR D11)."""
+    from _bootstrap.recovery_commands import brain_command
+    from _lifecycle.derived_cache_state import RouterCacheUnavailable, require_fresh_compiled_router
+
     try:
-        entry = require_workspace(router, reference)
-        stage = "lifecycle"
-        if is_terminal(router, entry):
-            raise ValueError("Workspace identity is inactive")
-        stage = "policy"
-        workspace_policy(router, reference, entry)
-    except ValueError as exc:
-        if isinstance(exc, OwnershipRuleError):
-            guidance = (f"Ownership rule {exc.cause}: review the canonical workspace metadata. "
-                        "The workspace record must be a self-scoped root; preserve project/content ownership "
-                        "and review project membership before setting default_parent. "
-                        "Semantic repair requires a separate explicit operation.")
-        elif candidate is None:
-            guidance = f"Workspace identity is missing. Create explicitly: {_command('create', vault=vault, request={'key': slug})}"
-        elif candidate.get("type") != "living/workspace":
-            guidance = "The configured key is not a workspace identity; review the binding and canonical metadata explicitly."
-        elif stage == "lifecycle":
-            guidance = "Workspace identity is inactive; review and reactivate it explicitly before retrying."
-        elif stage == "policy":
-            guidance = ("Workspace shared policy is invalid; review default_parent eligibility/membership "
-                        "and default_tags explicitly. Semantic repair requires a separate explicit operation.")
-        else:
-            guidance = ("Workspace identity scope is invalid; review its canonical self-scope and root metadata "
-                        "explicitly. Semantic repair requires a separate explicit operation.")
-        raise WorkspaceIdentityRefusal(f"{reference}: {guidance} workspace.upgrade only migrates folder metadata; it does not adopt content.") from exc
-    hub = vault / entry["path"]
-    plan.read_bytes(hub)
+        require_fresh_compiled_router(vault)
+    except RouterCacheUnavailable as exc:
+        raise FolderRefused(verdict, message=str(exc),
+                            command=brain_command("runtime", "refresh-router", vault=vault)) from exc
 
 
 def _cross_brain_claims(plan, selected, folder, *, strict=False):
@@ -237,9 +335,10 @@ def _cross_brain_claims(plan, selected, folder, *, strict=False):
     return inspection
 
 
-def _stage_folder(plan, vault, folder, *, expected_slug=None, contract_override=None):
+def _stage_folder(plan, vault, folder, *, contract_override=None):
     import workspace_registry
     from _bootstrap.workspace_schema import plan_workspace_migration
+    from _common._workspace import BindingState
     from _common._yaml import dump_mapping_text
 
     if folder == vault:
@@ -248,36 +347,34 @@ def _stage_folder(plan, vault, folder, *, expected_slug=None, contract_override=
         raise ValueError(f"Registered workspace folder is unavailable: {folder}; reconnect it and rerun workspace upgrade")
     plan.observe_directory(folder)
     _contract(plan, vault, contract_override)
+    verdict, router = _judge(plan, vault, folder)
+    _admit(vault, folder, verdict, router)
     source, current, legacy, data = _manifest(plan, folder)
     migration = plan_workspace_migration(data)
     state = migration.classification
-    if data is None:
-        raise ValueError(f"Workspace manifest is missing: {folder}; register explicitly with a canonical slug")
-    if expected_slug is not None and (not state.linked or state.slug != expected_slug):
-        raise ValueError(f"Manifest and registered canonical identity disagree at {folder}; resolve explicitly before upgrading")
     if state.linked:
-        _identity(plan, vault, state.brain, state.slug)
         workspace_registry.stage_link_row(plan, vault, state.slug, folder)
-    elif expected_slug is not None:
-        raise ValueError(f"Unlinked manifest cannot substantiate a registration: {folder}")
     if migration.changed or source != current:
         plan.write_text(current, dump_mapping_text(migration.payload))
     if source == legacy or plan.read_bytes(legacy) is not None:
         plan.delete(legacy)
     files = tuple(str(change.path) for change in plan.changes())
+    if files and verdict.state is BindingState.TERMINAL_INACTIVE:
+        # The binding is valid, but changing an inactive workspace's metadata is a scoped mutation (WVR D7).
+        raise FolderRefused(verdict, message=f"{verdict.guidance} Upgrading its folder metadata is a scoped mutation.")
     return WorkspaceOutcome(str(folder), "planned" if files else "noop", state.brain,
-                            state.slug, state.source_version, files=files), migration
+                            state.slug, state.source_version, files=files,
+                            before=WorkspaceVerdict.of(verdict)), migration
 
 
-def _apply_folder(context, vault, folder, *, expected_slug=None, contract_override=None, strict_inventory=False):
+def _apply_folder(context, vault, folder, *, contract_override=None, strict_inventory=False):
     from _bootstrap.file_transaction import FilePlan, FileTransactionError, apply_file_changes
     from _bootstrap.file_lock import vault_mutation_lock
     from _bootstrap.mcp_registration import registration_lock
 
     # Freeze exact files/directory identities before acquiring mutation locks.
     plan = FilePlan()
-    result, _ = _stage_folder(plan, vault, folder, expected_slug=expected_slug,
-                              contract_override=contract_override)
+    result, _ = _stage_folder(plan, vault, folder, contract_override=contract_override)
 
     with ExitStack() as locks:
         locks.enter_context(registration_lock(context.home_dir))
@@ -321,26 +418,20 @@ def _apply_folder(context, vault, folder, *, expected_slug=None, contract_overri
 
 
 def execute_upgrade(context: LauncherContext, request: WorkspaceUpgradeRequest, *, contract_override=None):
+    from dataclasses import replace
     from _bootstrap.file_transaction import FilePlan, FileTransactionError
     from _bootstrap.file_lock import MutationLockError
+    from _bootstrap.recovery_commands import brain_command
 
     vault = context.current_vault
     if request.scope is not UpgradeScope.MACHINE and vault is None:
         return no_effect_error(type(request), ErrorCode.INVALID_REQUEST, "Select an installed Brain for folder or Brain scope.")
     try:
         if request.scope is UpgradeScope.FOLDER:
+            # The classifier reads this folder's registration and the claims on it; exact folder
+            # recovery stays available with incomplete machine coverage, as ``claims_incomplete``.
             folder = (context.workspace_dir or context.caller_dir).resolve()
-            rows = _rows(FilePlan(), vault)
-            # Exact folder recovery remains available with incomplete machine
-            # coverage. Known contradictory claims still forbid this mutation.
-            try:
-                _inventory(FilePlan(), vault)
-            except RegistrationConflict:
-                raise
-            except (OSError, ValueError):
-                pass
-            selected = rows.get(str(folder))
-            candidates = [(vault, folder, selected["slug"] if selected else None)]
+            candidates = [(vault, folder, None)]
             coverage = []
         else:
             inspection = FilePlan()
@@ -364,24 +455,32 @@ def execute_upgrade(context: LauncherContext, request: WorkspaceUpgradeRequest, 
         try:
             if context.dry_run:
                 preview = FilePlan()
+                outcome, _ = _stage_folder(preview, brain, folder, contract_override=contract_override)
                 _cross_brain_claims(preview, brain, folder, strict=request.scope is UpgradeScope.MACHINE)
-                outcome, _ = _stage_folder(preview, brain, folder, expected_slug=slug,
-                                            contract_override=contract_override)
                 preview.validate()
                 committed = ()
             else:
-                outcome, committed = _apply_folder(context, brain, folder, expected_slug=slug,
+                outcome, committed = _apply_folder(context, brain, folder,
                                                     contract_override=contract_override,
                                                     strict_inventory=request.scope is UpgradeScope.MACHINE)
+                if outcome.before is not None:
+                    outcome = replace(outcome, after=WorkspaceVerdict.of(_verdict(brain, folder)))
             outcomes.append(outcome)
             effects.extend(committed)
+        except FolderRefused as exc:
+            outcomes.append(WorkspaceOutcome(str(folder), "blocked", slug=slug or _declared_slug(exc.before),
+                                             message=str(exc), command=exc.command, guidance=exc.guidance,
+                                             reason=exc.reason, before=WorkspaceVerdict.of(exc.before)))
+        except BrainContractRefused as exc:
+            outcomes.append(WorkspaceOutcome(str(folder), "blocked", slug=slug, message=str(exc),
+                                             command=exc.command, guidance=str(exc)))
         except (OSError, ValueError, RuntimeError, MutationLockError, FileTransactionError) as exc:
             surviving = tuple(str(path) for path in getattr(exc, "surviving_paths", ()))
             recovery.extend(surviving)
             effects.extend(CommittedEffect(request.COMMAND_ID, f"file:{path}") for path in surviving)
             outcomes.append(WorkspaceOutcome(str(folder), "blocked", slug=slug, message=str(exc),
-                                             command=_command("upgrade", vault=brain, folder=folder),
-                                             guidance=str(exc) if isinstance(exc, WorkspaceIdentityRefusal) else None))
+                                             command=brain_command("workspace", "upgrade", vault=brain,
+                                                                   workspace=folder)))
     complete = not coverage and all(row.status != "blocked" for row in outcomes)
     payload = WorkspaceUpgradePayload(request.scope, complete, tuple(outcomes), tuple(coverage))
     if not complete:
@@ -399,17 +498,47 @@ def execute_upgrade(context: LauncherContext, request: WorkspaceUpgradeRequest, 
 _PRUNED = frozenset({".git", ".brain", ".brain-core", ".venv", "venvs", "node_modules", "__pycache__"})
 
 
+def _discovered_verdict(metadata, entries, routers):
+    """Judge one folder against the Brain its manifest names, or report why no Brain resolves.
+
+    The folder is classified as if selected, so a manifest that states no link
+    is ``unbound``. Each Brain's router is read once per discovery.
+    """
+    from _bootstrap.workspace_validity import classify_selected_folder, resolve_named_brain
+    from _common._router import load_compiled_router
+
+    named = resolve_named_brain(metadata, explicit=True, entries=entries)
+    if named.root is None:
+        return named.refusal, None
+    if named.root not in routers:
+        routers[named.root] = load_compiled_router(named.root)
+    verdict = classify_selected_folder(named.root, metadata.folder, routers[named.root],
+                                       entries=entries, metadata=metadata)
+    return verdict, named.root
+
+
+def _brain_entries():
+    """One read of this machine's Brain registry, or ``None`` so each folder reports it unreadable."""
+    import vault_registry
+
+    try:
+        return vault_registry.load_registry_entries()
+    except vault_registry.RegistryReadError:
+        return None
+
+
 def execute_discover(context: LauncherContext, request: WorkspaceDiscoverRequest):
     from _bootstrap.file_transaction import FilePlan
-    from _bootstrap.workspace_schema import classify_workspace_manifest
+    from _bootstrap.workspace_binding import read_workspace_metadata
 
-    coverage, claims, by_brain = [], {}, {}
+    coverage, claims = [], {}
     try:
-        by_brain, claims, missing = _inventory(FilePlan(), context.current_vault)
+        _, claims, missing = _inventory(FilePlan(), context.current_vault)
         coverage.extend(missing)
     except (OSError, ValueError) as exc:
         coverage.append(str(exc))
     inventory_complete = not coverage
+    entries, routers = _brain_entries(), {}
     found, visited = [], set()
     roots = tuple(sorted(set(request.roots), key=str))
     for root in roots:
@@ -431,32 +560,26 @@ def execute_discover(context: LauncherContext, request: WorkspaceDiscoverRequest
                 dirs[:] = []
                 continue
             try:
-                source, _, _, manifest = _manifest(FilePlan(), folder)
-                if source is None:
+                metadata = read_workspace_metadata(folder)
+                if metadata.source_path is None:
                     continue
-                state = classify_workspace_manifest(manifest)
+                verdict, brain_root = _discovered_verdict(metadata, entries, routers)
+                classification = metadata.classification
+                linked = classification is not None and classification.linked
                 claim = claims.get(str(folder.resolve()))
                 status = "registered" if claim else "unregistered" if inventory_complete else "unknown"
-                message, command = "", None
-                import vault_registry
-                resolved = vault_registry.require_live(state.brain) if state.linked else None
-                if claim and (resolved is None or claim[0] != Path(resolved).resolve() or claim[1] != state.slug):
-                    status, message = "conflict", "Manifest and registered identity disagree; explicit resolution is required."
-                elif state.linked:
-                    if resolved is not None:
-                        vault = Path(resolved)
-                        try:
-                            _identity(FilePlan(), vault, state.brain, state.slug)
-                        except (ValueError, RuntimeError) as exc:
-                            message = str(exc)
-                        else:
-                            command = (_command("upgrade", vault=vault, folder=folder)
-                                       if state.compatibility.value == "legacy" or claim
-                                       else _command("register", vault=vault, folder=folder, request={"slug": state.slug}))
-                else:
-                    message = "Choose a Brain and canonical slug, then explicitly create/register; no identity is inferred."
-                found.append(DiscoveredWorkspace(str(folder), status, state.brain, state.slug,
-                                                state.source_version, state.compatibility.value, command, message))
+                if claim and (brain_root is None or claim[0] != brain_root.resolve()
+                              or not linked or claim[1] != classification.slug):
+                    status = "conflict"
+                details = verdict.details
+                found.append(DiscoveredWorkspace(
+                    str(folder), status, classification.brain if linked else None,
+                    classification.slug if linked else None,
+                    classification.source_version if classification is not None else None,
+                    classification.compatibility.value if classification is not None else "unsupported",
+                    (details.remediation_command or None) if details is not None else None,
+                    details.message if details is not None else verdict.guidance or "",
+                    WorkspaceVerdict.of(verdict)))
             except (OSError, ValueError, RuntimeError) as exc:
                 coverage.append(f"Could not classify workspace at {folder}: {exc}")
                 found.append(DiscoveredWorkspace(str(folder), "unknown", None, None, None,

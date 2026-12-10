@@ -128,8 +128,36 @@ class RecoveryRequiredDetails:
         _validate_recovery_paths(self.recovery_paths)
 
 
+@dataclass(frozen=True, slots=True)
+class WorkspaceBindingDetails:
+    """A folder's workspace refusal details object, under the keys every surface reports.
+
+    The launcher's projection of the shared classifier's details: the first
+    five fields are the released shape, ``remediation_command`` is the first of
+    ``next_commands`` or the empty string, and ``manual_fix`` is set exactly
+    when there is no command.
+    """
+
+    reason: str
+    folder: str
+    detected_version: int | None
+    supported_version: int
+    remediation_command: str
+    field: str | None = None
+    fields: tuple[str, ...] = ()
+    next_commands: tuple[str, ...] = ()
+    manual_fix: str | None = None
+    compatibility: str | None = None
+
+    @classmethod
+    def of(cls, details) -> "WorkspaceBindingDetails":
+        """Project the shared builders' details object (anything with ``wire()``)."""
+        return cls(**details.wire())
+
+
 ErrorDetails = (
     RequestErrorDetails
+    | WorkspaceBindingDetails
     | AuthorityDeniedDetails
     | CapabilityUnavailableDetails
     | InternalErrorDetails
@@ -274,6 +302,19 @@ def no_effect_error(
         request_type.COMMAND_VERSION,
         CommandError(code, message, RequestErrorDetails(field, message)),
         retryable=retryable,
+    )
+
+
+def binding_refusal(command_id: str, command_version: int, details) -> Error:
+    """The no-effect refusal for a folder whose workspace binding is invalid, with its details object.
+
+    The same shape composition's refusal takes: a ``conflict`` whose message is
+    the details' message.
+    """
+    return Error(
+        command_id,
+        command_version,
+        CommandError(ErrorCode.CONFLICT, details.message, WorkspaceBindingDetails.of(details)),
     )
 
 

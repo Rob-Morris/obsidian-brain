@@ -18,6 +18,7 @@ import sys
 from typing import Any
 
 from _bootstrap.workspace_binding import WorkspaceBindingError, resolve_brain_target
+import vault_registry
 
 
 RESOLUTION_RUNTIME_VERSION = "0.1.1"
@@ -80,22 +81,32 @@ def _recovery_for_error(code: str, context: dict[str, Any]) -> dict[str, str]:
 def resolve_payload(*, start_dir: Path) -> dict[str, Any]:
     context = _context(start_dir)
     try:
+        # The deployed closure cannot read MCP or approval state, so stale-row removals are not analysed.
         target = resolve_brain_target(
             workspace_env=context["workspace_env"],
             vault_root_env=context["vault_root_env"],
             start_dir=start_dir,
+            stale_refusals=vault_registry.REMOVAL_UNCHECKED,
         )
     except WorkspaceBindingError as exc:
+        resolution = {"code": exc.code, "context": context}
+        recovery = _recovery_for_error(exc.code, context)
+        if exc.details is not None:
+            # A folder's binding refusal names its own fix, from the shared builders.
+            details = exc.details
+            resolution["details"] = details.wire()
+            # With no command, ``command`` is the empty string, as ``remediation_command`` is.
+            recovery = {
+                "action": details.manual_fix or "Run the named command, then rerun brain session.",
+                "command": details.remediation_command,
+            }
         return {
             "status": "degraded",
             "recovery_class": "session_resolution",
             "vault_root": None,
             "message": str(exc),
-            "session_resolution": {
-                "code": exc.code,
-                "context": context,
-            },
-            "recovery": _recovery_for_error(exc.code, context),
+            "session_resolution": resolution,
+            "recovery": recovery,
             "resolution_runtime_version": RESOLUTION_RUNTIME_VERSION,
         }
 

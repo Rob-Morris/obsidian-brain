@@ -108,9 +108,24 @@ from ._proxy_session import (
 
 @dataclass(frozen=True)
 class StartupFailure:
+    """Why startup or a recheck cannot serve the selected Brain.
+
+    ``details`` is the workspace refusal's details object, on the wire, when the
+    resolution ladder refused a folder's binding: the same object composition
+    returns, built by the same builders.
+    """
+
     phase: str
     code: str
     detail: str
+    details: dict | None = None
+
+    def error_response(self, msg_id) -> dict:
+        """The JSON-RPC error every call gets while startup is unavailable, with the details as its data."""
+        response = _make_error_response(msg_id, -32001, self.detail)
+        if self.details is not None:
+            response["error"]["data"] = {"details": self.details}
+        return response
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -161,6 +176,8 @@ _READER_SELECT_TIMEOUT = 30  # seconds; override with BRAIN_PROXY_READ_TIMEOUT
 _MAX_REPLAY_DEPTH = 1  # cap replay to prevent infinite drift loops
 _VERSION_CHECK_INTERVAL = 5  # seconds; override with BRAIN_PROXY_VERSION_CHECK_INTERVAL
 _GUIDANCE_BINDING = "Fix the binding or machine default, then restart MCP."
+# A folder's binding refusal names its own fix; only the restart is the proxy's to add.
+_GUIDANCE_AFTER_FIX = "Then restart MCP."
 _GUIDANCE_FILESYSTEM = "Fix the filesystem permissions or mount state, then restart MCP."
 _GUIDANCE_VAULT_FILESYSTEM = "Fix the vault filesystem permissions or mount state, then restart MCP."
 _GUIDANCE_BY_BINDING_CODE = {
@@ -629,7 +646,14 @@ def _is_jsonrpc_request_id(value: object) -> bool:
 
 
 def _restart_guidance_for_binding_error(exc: WorkspaceBindingError) -> str:
+    if exc.details is not None:
+        return _GUIDANCE_AFTER_FIX
     return _GUIDANCE_BY_BINDING_CODE.get(exc.code, _GUIDANCE_BINDING)
+
+
+def _binding_details(exc: WorkspaceBindingError) -> dict | None:
+    """A ladder refusal's details object on the wire, or ``None`` for a failure that is not a folder's."""
+    return exc.details.wire() if exc.details is not None else None
 
 
 def _human_text_index(content: list[object]) -> int | None:
@@ -1305,7 +1329,11 @@ class Proxy:
                 self._startup_failure = StartupFailure("target", "target_changed", "Selected Brain/workspace changed; reconnect MCP after explicit configuration.")
                 return self._startup_failure.code
             _probe_local_state(self.vault_root)
-        except (WorkspaceBindingError, OSError) as exc:
+        except WorkspaceBindingError as exc:
+            self._startup_failure = StartupFailure("assessment", "startup_unavailable", str(exc)[:240],
+                                                   _binding_details(exc))
+            return self._startup_failure.code
+        except OSError as exc:
             self._startup_failure = StartupFailure("assessment", "startup_unavailable", str(exc)[:240])
             return self._startup_failure.code
         self._startup_failure = None
@@ -1954,6 +1982,8 @@ class Proxy:
         }
         if self._startup_failure:
             status["diagnostic"] = self._startup_failure.detail
+            if self._startup_failure.details is not None:
+                status["workspace_binding"] = self._startup_failure.details
             status["next_action"] = "restart_mcp" if self.vault_root is None or self._startup_failure.code == "target_changed" else RESTART_TOOL
         if state == "current" and status["next_action"] is None and tool_discovery["state"] == "required":
             status["next_action"] = "rediscover_tools"
@@ -2997,7 +3027,7 @@ class Proxy:
 
             if method == "tools/call":
                 if self._startup_failure is not None and self._get_child() is None:
-                    self._send_to_client(_make_error_response(msg_id, -32001, self._startup_failure.detail))
+                    self._send_to_client(self._startup_failure.error_response(msg_id))
                     continue
                 runtime_error = self._runtime_error()
                 if runtime_error is not None:
@@ -3037,7 +3067,7 @@ class Proxy:
                     tools = tool_definitions()
                     self._send_to_client({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}})
                 elif is_request:
-                    self._send_to_client(_make_error_response(msg_id, -32001, self._startup_failure.detail)
+                    self._send_to_client(self._startup_failure.error_response(msg_id)
                                          if self._startup_failure else self._error_response_for_dead_child(msg_id))
                 elif is_notification:
                     _log().debug("dropping notification (child dead): method=%s", method)
@@ -3171,6 +3201,7 @@ def _run_degraded_server(
     vault_root: str | None = None,
     python_path: str | None = None,
     resolution_inputs: dict | None = None,
+    details: dict | None = None,
 ) -> None:
     """Serve a minimal MCP session that reports a startup-degraded Brain error.
 
@@ -3181,10 +3212,13 @@ def _run_degraded_server(
     generic "-32000 failed to reconnect" and bury the actionable cause on
     stderr. So we complete the MCP handshake and surface the startup error to
     the agent via ``brain_unavailable`` and every ``tools/call`` response.
+    ``details`` is a folder binding refusal's details object, carried as each
+    error's data and in ``brain_proxy_status``.
     """
     detail = f"{lead} {reason} {guidance}"
     _log().error("entering degraded mode: %s", reason)
-    failure = StartupFailure("startup", "startup_unavailable" if vault_root else "target_unavailable", detail)
+    failure = StartupFailure("startup", "startup_unavailable" if vault_root else "target_unavailable", detail,
+                             details)
     if stdin is not None or stdout is not None:
         relay = Proxy(python_path or sys.executable, "brain_mcp.server", vault_root,
                       startup_failure=failure, resolution_inputs=resolution_inputs)
@@ -3313,7 +3347,8 @@ def main() -> None:
         # — run a degraded server that completes the handshake and delivers the
         # actionable resolution error to the agent.
         print(f"brain-proxy: {exc}", file=sys.stderr)
-        _run_degraded_server(str(exc), guidance=_restart_guidance_for_binding_error(exc))
+        _run_degraded_server(str(exc), guidance=_restart_guidance_for_binding_error(exc),
+                             details=_binding_details(exc))
         return
     except OSError as exc:
         # Raw filesystem errors can still escape target resolution before the

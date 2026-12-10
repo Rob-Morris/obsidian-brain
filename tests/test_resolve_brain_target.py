@@ -249,7 +249,8 @@ class TestRung1WorkspaceEnv:
                 start_dir=tmp_path,
             )
         assert exc_info.value.code == "stale_binding"
-        assert "registered but its vault" in str(exc_info.value)
+        assert exc_info.value.details.reason == "brain_stale"
+        assert "which is not an installed Brain; run brain registry remove-stale." in str(exc_info.value)
 
     def test_rung1_stale_unknown_id_message(self, tmp_path, isolated_home):
         """The stale message distinguishes an id that is simply not in the
@@ -262,7 +263,11 @@ class TestRung1WorkspaceEnv:
                 start_dir=tmp_path,
             )
         assert exc_info.value.code == "stale_binding"
-        assert "not in the registry" in str(exc_info.value)
+        details = exc_info.value.details
+        assert details.reason == "brain_unregistered" and details.field == "brain"
+        assert "names Brain ID 'ghost-brain', which has no row on this machine" in str(exc_info.value)
+        # No Brain is selected on the ladder, so no command can name the vault to register.
+        assert details.next_commands == () and '"brain_id":"ghost-brain"' in details.manual_fix
 
     def test_rung1_missing_skips_walk_goes_to_rung3(self, tmp_path, isolated_home):
         """Rung 1 MISSING (no brain key) skips rung 2 entirely.
@@ -680,7 +685,7 @@ class TestRung5Nothing:
         assert "brain" in msg
         assert "setup" in msg or "bind" in msg or "default" in msg
         assert (
-            "(brain set-default --request-json '{\"brain_id\": \"<id>\"}')"
+            "(brain set-default --request-json '{\"brain_id\":\"<id>\"}')"
             in str(exc_info.value)
         )
         assert "vault_registry --" not in str(exc_info.value)
@@ -723,7 +728,12 @@ def test_a_resolution_failure_names_its_rung(tmp_path, isolated_home, monkeypatc
         start = _make_workspace(start, "ws", brain="gone-brain")
     elif case == "unreadable_registry_for_cwd_binding":
         start = _make_workspace(start, "ws", brain="any-brain")
-        _unreadable_registry(monkeypatch)
+
+        # The ladder reads the registry once, through the classifier's Brain observation.
+        def unreadable_entries():
+            raise vault_registry.RegistryReadError("denied")
+
+        monkeypatch.setattr(vault_registry, "load_registry_entries", unreadable_entries)
     elif case == "dangling_default":
         _write_default(isolated_home, "ghost-brain")
     elif case == "unreadable_default_pointer":
@@ -739,6 +749,10 @@ def test_a_resolution_failure_names_its_rung(tmp_path, isolated_home, monkeypatc
         resolve_brain_target(workspace_env=workspace_env, vault_root_env=None, start_dir=start)
 
     assert exc_info.value.rung == rung
+    if case == "unreadable_registry_for_cwd_binding":
+        assert exc_info.value.code == WORKSPACE_ERROR_FILESYSTEM_ACCESS
+        assert exc_info.value.details.reason == "vault_registry_unreadable"
+        assert "denied" in str(exc_info.value)
 
 
 def test_only_the_default_and_nothing_are_machine_fallbacks():

@@ -21,6 +21,8 @@ _DEPLOY_FILES: tuple[tuple[str, str], ...] = (
     ("_common/_text_encoding.py", "_common/_text_encoding.py"),
     ("_bootstrap/workspace_binding.py", "_bootstrap/workspace_binding.py"),
     ("_bootstrap/workspace_schema.py", "_bootstrap/workspace_schema.py"),
+    ("_bootstrap/workspace_validity.py", "_bootstrap/workspace_validity.py"),
+    ("_bootstrap/recovery_commands.py", "_bootstrap/recovery_commands.py"),
     ("_common/_workspace.py", "_common/_workspace.py"),
     ("_workspace_contract.py", "_workspace_contract.py"),
     ("_bootstrap/__init__.py", "_bootstrap/__init__.py"),

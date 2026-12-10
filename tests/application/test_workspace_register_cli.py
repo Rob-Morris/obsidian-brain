@@ -71,14 +71,17 @@ def test_folder_selection_keeps_stale_binding_and_ordinary_resolution_strict(com
     monkeypatch.delenv("BRAIN_VAULT_ROOT", raising=False)
     vault_registry.register(root, "default-brain")
     vault_registry.set_default("default-brain")
-    with pytest.raises(WorkspaceBindingError, match="has no Brain binding"):
+    with pytest.raises(WorkspaceBindingError) as unbound:
         resolve_selected_brain(vault=None, brain_id=None, workspace=str(workspace))
+    assert unbound.value.details.reason == "unbound"
     selected = resolve_folder_brain(vault=None, brain_id=None, workspace=str(workspace))
     assert selected.vault_root == root
     assert selected.workspace == workspace
     save_workspace_manifest_data(workspace, {"schema_version": 1, "brain": "missing-brain", "slug": "repo"})
-    with pytest.raises(WorkspaceBindingError, match="not in the registry"):
+    with pytest.raises(WorkspaceBindingError) as missing:
         resolve_folder_brain(vault=None, brain_id=None, workspace=str(workspace))
+    assert missing.value.details.reason == "brain_unregistered"
+    assert "names Brain ID 'missing-brain', which has no row on this machine" in str(missing.value)
     explicit = resolve_folder_brain(vault=str(root), brain_id=None, workspace=str(workspace))
     assert explicit.vault_root == root
 
@@ -97,8 +100,11 @@ def test_folder_selection_refuses_malformed_link_before_defaulting(command_vault
     manifest.parent.mkdir(parents=True)
     manifest.write_text(yaml.safe_dump(fields))
     for target in (workspace, child):
-        with pytest.raises(WorkspaceBindingError, match="no valid Brain identity"):
+        with pytest.raises(WorkspaceBindingError) as malformed:
             resolve_folder_brain(vault=None, brain_id=None, workspace=str(target))
+        # The link names no Brain: the classifier's metadata check, naming the manifest it read.
+        assert malformed.value.details.reason == "malformed_binding"
+        assert malformed.value.details.folder == str(workspace)
     assert resolve_folder_brain(vault=str(root), brain_id=None, workspace=str(workspace)).vault_root == root
 
 

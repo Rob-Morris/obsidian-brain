@@ -590,7 +590,13 @@ receipt. `runtime.status` remains the application warm-up observation.
 
 Reachable startup failures use this same transport, not a second degraded server.
 Status includes lifecycle phase (`blocked`, `recovering`, `ready`, `stopping`) and
-the current startup diagnostic. An unresolved target cannot recover by silently
+the current startup diagnostic. When startup or its recheck cannot resolve a
+folder's binding (its manifest cannot be read or is malformed, it states a link
+with no Brain, or the Brain it names has no row, a stale row or no local row),
+the diagnostic is that refusal's message, every call's JSON-RPC error carries the
+workspace refusal's details object as `data.details`, and status reports it as
+`workspace_binding`: the same `reason`, `next_commands` and `manual_fix` a
+composed command returns (see [workspace registration and policy](cli.md#workspace-registration-and-policy)). An unresolved target cannot recover by silently
 selecting a new Brain; changed trusted bindings require configuration and host
 reconnect. A known target is rechecked before activation/handoff. Repair runtime
 or filesystem prerequisites externally, then explicitly request recovery.

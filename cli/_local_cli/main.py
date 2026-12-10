@@ -65,6 +65,23 @@ class CliError(RuntimeError):
     pass
 
 
+class BindingRefusal(CliError):
+    """Brain selection refused a folder whose binding resolves to no Brain; ``details`` is its details object."""
+
+    def __init__(self, details):
+        super().__init__(details.message)
+        self.details = details
+
+
+def _selection_failure(exc: Exception) -> CliError:
+    """A Brain-selection failure: the ladder's typed refusal for a folder's binding, otherwise its message."""
+    from _bootstrap.workspace_binding import WorkspaceBindingError
+
+    if isinstance(exc, WorkspaceBindingError) and exc.details is not None:
+        return BindingRefusal(exc.details)
+    return CliError(str(exc))
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise LocalCliUsageError(message)
@@ -109,6 +126,8 @@ def _run(argv, attachment) -> int:
     acquired = None
     acquired_success = False
     argv = list(sys.argv[1:] if argv is None else argv)
+    # The command a Brain-selection refusal is reported for, once known.
+    command_id, entry = None, None
     try:
         common, command_argv = _parse_common(argv)
         common.owner_attachment = attachment
@@ -119,8 +138,10 @@ def _run(argv, attachment) -> int:
         if common.operation is not None and (not common.operation.strip() or len(common.operation.encode("utf-8")) > 128):
             raise LocalCliUsageError("--operation requires an ID of 1–128 UTF-8 bytes")
         if command_argv[:2] == ["session", "run"]:
+            command_id = "session.run"
             return _run_session(command_argv, common)
         if command_argv[:1] == ["command"]:
+            command_id = "command.describe" if command_argv[1:2] == ["describe"] else "command.list"
             if common.operation is not None:
                 raise LocalCliUsageError("CLI discovery does not accept a prepared operation selector")
             selected = _resolve_for_command(common, None, {}, command_id="command.list")
@@ -236,6 +257,8 @@ def _run(argv, attachment) -> int:
     except LocalCliUsageError as exc:
         print(f"brain: invalid request — {exc}", file=sys.stderr)
         return parser_exit_code()
+    except BindingRefusal as exc:
+        return _write_projection(_binding_refusal(command_id or "command.list", entry, exc.details), common)
     except (CliError, OSError, ValueError) as exc:
         print(f"brain: infrastructure — {exc}", file=sys.stderr)
         return 4
@@ -370,7 +393,7 @@ def _resolve_optional(common, *, required: bool) -> SelectedBrain | None:
         return _resolve(common)
     except Exception as exc:
         if required or _explicit(common):
-            raise CliError(str(exc)) from exc
+            raise _selection_failure(exc) from exc
         return None
 
 
@@ -409,7 +432,7 @@ def _resolve_doctor_selection(common) -> SelectedBrain | None:
     except WorkspaceBindingError as exc:
         if exc.rung in MACHINE_FALLBACK_RUNGS:
             return None
-        raise CliError(str(exc)) from exc
+        raise _selection_failure(exc) from exc
     except Exception as exc:
         raise CliError(str(exc)) from exc
     return None if selected.source in MACHINE_FALLBACK_RUNGS else selected
@@ -436,7 +459,7 @@ def _resolve_for_command(common, entry, payload, *, command_id) -> SelectedBrain
         try:
             return resolve_folder_brain(**_selection_arguments(common))
         except Exception as exc:
-            raise CliError(str(exc)) from exc
+            raise _selection_failure(exc) from exc
     if entry is not None and entry.command_id == "brain.doctor":
         return _resolve_doctor_selection(common)
     return _resolve_optional(common, required=False)
@@ -801,6 +824,32 @@ def _upgrade_required(command_id: str, selected: SelectedBrain) -> LocalExecutio
         f"{command_id}: upgrade_required — {envelope['error']['message']}",
         True,
         4,
+    )
+
+
+def _binding_refusal(command_id: str, entry, details) -> LocalExecutionProjection:
+    """Brain selection's refusal of a folder's binding, in the shape composition's refusal takes.
+
+    The resolution ladder found no Brain to compose in, so the CLI reports the
+    folder's reason and details object itself, from the same builders. A
+    launcher command reports its catalogue version; an application command's
+    version belongs to the Brain that was not selected, so it reports 1, as
+    ``upgrade_required`` does.
+    """
+    from _launcher.adapter import project_launcher_result
+    from _launcher.contracts import binding_refusal
+
+    version = entry.command_version if entry is not None else 1
+    projection = project_launcher_result(binding_refusal(command_id, version, details))
+    return LocalExecutionProjection(
+        "launcher" if entry is not None else "application",
+        command_id,
+        version,
+        projection.structured_content,
+        projection.json_text,
+        projection.concise_text,
+        projection.is_error,
+        projection.exit_code,
     )
 
 

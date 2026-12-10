@@ -8,7 +8,15 @@ from pathlib import Path
 from typing import ClassVar
 
 from .context import LauncherContext
-from .contracts import CommittedEffect, ErrorCode, Ok, no_effect_error
+from .contracts import CommittedEffect, ErrorCode, Ok, binding_refusal, no_effect_error
+
+
+class _BindingRefused(ValueError):
+    """The project workspace's binding was refused on the resolution ladder, with its details object."""
+
+    def __init__(self, details):
+        super().__init__(details.message)
+        self.details = details
 
 
 class AgentSkillClient(str, Enum):
@@ -303,6 +311,8 @@ def _exposure_root(context: LauncherContext, scope: SkillExposureScope) -> Path:
             start_dir=workspace,
         )
     except WorkspaceBindingError as exc:
+        if exc.details is not None:
+            raise _BindingRefused(exc.details) from exc
         raise ValueError(str(exc)) from exc
     if Path(target.vault_root).resolve() != context.current_vault.resolve():
         raise ValueError(
@@ -370,6 +380,8 @@ def execute_expose(context: LauncherContext, request: SkillExposeRequest):
             run(client, dry_run=True)
             for client in _clients(request.client)
         )
+    except _BindingRefused as exc:
+        return binding_refusal(request.COMMAND_ID, request.COMMAND_VERSION, exc.details)
     except (agent_skills.AgentSkillConfigError, OSError, ValueError) as exc:
         return no_effect_error(type(request), ErrorCode.CONFLICT, str(exc))
     if context.dry_run:
@@ -426,6 +438,8 @@ def execute_unexpose(context: LauncherContext, request: SkillUnexposeRequest):
             run(client, dry_run=True)
             for client in _clients(request.client)
         )
+    except _BindingRefused as exc:
+        return binding_refusal(request.COMMAND_ID, request.COMMAND_VERSION, exc.details)
     except (agent_skills.AgentSkillConfigError, OSError, ValueError) as exc:
         return no_effect_error(type(request), ErrorCode.CONFLICT, str(exc))
     if context.dry_run:

@@ -257,7 +257,22 @@ Selection options are global and mutually constrained:
 - With no explicit selector, the CLI uses the canonical local resolution ladder.
 - `--operator-key KEY` authenticates the application command against the selected Brain's profiles.
 
-`brain doctor` (version 3) checks the vault of the Brain this selection names: `--vault`, `--brain`, `--workspace` or `BRAIN_WORKSPACE_DIR`, running inside a vault or a bound workspace folder, or `BRAIN_VAULT_ROOT`. Inside a `brain session run` job, that is the job's Brain. When the ladder reaches only its machine fallbacks (the default Brain, even one that no longer resolves, or nothing at all), Doctor stays machine-wide and reports no vault in scope. A selection that fails before then, such as an unknown `--brain`, a stale workspace binding or a `BRAIN_WORKSPACE_DIR` with no binding, fails Doctor with that selection's own message, as it fails any application command. The ladder passes over a `BRAIN_VAULT_ROOT` that names no installed Brain, for Doctor as for every command; inside a job it is the job's own selection, so it fails there. Its request carries only `actionable` and `severity`; it has no vault field.
+When the ladder cannot resolve a Brain for a folder (from `--workspace`,
+`BRAIN_WORKSPACE_DIR` or the nearest bound folder), the command refuses before
+any Brain runs, with the same no-effect `conflict` and `details` a composed
+command returns for an invalid folder (see below): `manifest_unreadable` or
+`malformed_manifest` for a manifest it cannot read, `malformed_binding` for a
+link with no valid Brain, `brain_unregistered`, `brain_stale` or
+`brain_mismatch` for a Brain ID with no row, a stale row or a row that is not a
+local Brain, `vault_registry_unreadable`, and `unbound` for an explicitly
+selected folder with no binding when nothing else selects a Brain. No Brain is
+selected yet, so `brain_unregistered` names no command; its manual fix gives the
+`brain register` request for that Brain's folder. A folder whose named Brain
+resolves is left to that Brain, which reports any other fault in check order.
+The MCP proxy's startup and recheck, `brain mcp serve` (on stderr, with the
+details as JSON) and project skill exposure report these reasons the same way.
+
+`brain doctor` (version 3) checks the vault of the Brain this selection names: `--vault`, `--brain`, `--workspace` or `BRAIN_WORKSPACE_DIR`, running inside a vault or a bound workspace folder, or `BRAIN_VAULT_ROOT`. Inside a `brain session run` job, that is the job's Brain. When the ladder reaches only its machine fallbacks (the default Brain, even one that no longer resolves, or nothing at all), Doctor stays machine-wide and reports no vault in scope. A selection that fails before then, such as an unknown `--brain`, a stale workspace binding or a `BRAIN_WORKSPACE_DIR` with no binding, fails Doctor as it fails any application command: a folder's binding with the typed refusal above, anything else with that selection's own message. The ladder passes over a `BRAIN_VAULT_ROOT` that names no installed Brain, for Doctor as for every command; inside a job it is the job's own selection, so it fails there. Its request carries only `actionable` and `severity`; it has no vault field.
 
 Doctor recovers every retained page and nested finding detail from the selected Brain's `vault.check` result before interpreting it. Recovery reuses that invocation's private result session and does not repeat the check or increase public response limits. The check and its recovery share a 120-second deadline. Unavailable, incomplete or unsupported result delivery makes the vault diagnosis unavailable with recovery guidance; it cannot produce an empty healthy diagnosis.
 
@@ -362,7 +377,8 @@ read, and `vault.check` reports the reason as a finding. Commands that write
 Brain content, such as hub status changes, unarchiving and `vault.repair-text`,
 are not recovery routes: run them from the vault or a session with no
 workspace. The launcher's `workspace upgrade` and `workspace discover` do not
-pass through this check. Reads never upgrade a manifest.
+pass through this check; they run the same classifier from the CLI's bundled
+Core and report its verdict (below). Reads never upgrade a manifest.
 
 Observed plans, admission and receipts cover the registry and folder boundaries.
 Registration locks the Brain before the folder; cross-Brain rebind locks Brains
@@ -378,18 +394,37 @@ rewritten: remove only the explicitly selected stale row and report
 An actual write failure after a committed boundary reports partial completion.
 Other folders, the shared hub and implicit embedded location remain intact.
 
-`workspace.upgrade` is a caller-local CLI operation with explicit folder,
-selected-Brain or machine scope. Preview is read-only; apply requires operator
-permission and exceptional consent. It preserves verified legacy canonical
-identity, can recover a missing derived row for an explicitly selected folder,
-and never creates a missing hub or downgrades a future schema. Ordinary bound
-use of outdated metadata returns an exact local upgrade command instead of
+`workspace.upgrade` (version 2) is a caller-local CLI operation with explicit
+folder, selected-Brain or machine scope. Preview is read-only; apply requires
+operator permission and exceptional consent. It preserves verified legacy
+canonical identity, writes a missing derived row together with the current
+schema, and never creates a missing hub or downgrades a future schema. Ordinary
+bound use of outdated metadata returns an exact local upgrade command instead of
 rewriting it. Machine scope covers registered locations in compatible Brains;
 unreachable or unverifiable coverage is reported as follow-up, not success.
+Each folder is judged by the workspace classifier against the Brain it is
+upgraded in, and its outcome reports that verdict: `before` (its `state`,
+`reason` and `details`, as a composed command would report them) and, once it
+has run, `after`. The upgrade refuses a folder (`blocked`, with `reason` and the
+first fixing `command`, or none and a manual fix) on any metadata, Brain or hub
+reason (`unbound` included), `hub_policy_invalid`, `registration_mismatch`,
+`claimed_elsewhere`, `workspace_registry_invalid` and
+`workspace_registry_unreadable`. It acts on `unregistered`, `upgrade_required`
+and `claims_incomplete`, and on `local_defaults_invalid` without refusing, so a
+`brain upgrade` workspace phase is not blocked by them: it still refuses a
+reason after the defaults, and its `after` verdict names
+`workspace update-metadata`. A registered, current folder of an inactive
+workspace is valid and left alone; an upgrade that would write its metadata
+refuses until the workspace is reactivated. A Brain below this CLI's full-support
+floor is not written: its folders are blocked, naming `brain upgrade`.
 
-`workspace.discover` is a read-only local CLI scan of explicitly selected roots.
-It does not follow directory symlinks, register folders or infer workspace keys
-from repo names. Use its evidence-supported registration/upgrade guidance.
+`workspace.discover` (version 2) is a read-only local CLI scan of explicitly
+selected roots. It does not follow directory symlinks, register folders or infer
+workspace keys from repo names. Each folder is judged as if selected, against
+the Brain its manifest names: its `verdict` carries the reason and details, and
+`command` is the first command that reason's fix names, or none. When that Brain
+is not live, the verdict is the Brain reason, as on the resolution ladder; a
+manifest that states no link is `unbound`.
 Use `brain command describe workspace.upgrade` or `workspace.discover` for the
 exact scope fields and preview/apply contract.
 
@@ -928,7 +963,7 @@ embeddings, so `semantic` is almost always advised on semantic vaults until
 
 ## Launcher recovery and old Brains
 
-A selected Brain has one support status. At or above the CLI's support floor (`full_support_core_version`, Core 0.76.0) it is fully supported. Below the floor it is recovery-only: launcher-owned version, doctor, install and upgrade/recovery commands remain available, and application commands, including application `command.list` and `command.describe`, return structural `upgrade_required` with `details.required_version` set to the floor. Brains older than 0.55.0 have no command interface; that boundary only decides how recovery reaches them, and the CLI does not translate old grammars. Doctor and the machine commands keep working beside a Brain whose own runtime contract cannot be read; see `runtime_contract_unavailable` above. Core Doctor runs the current Brain's `check.py` with the interpreter that Brain's own contract names, the same judgement as the machine section, so an older Brain on its own working runtime needs no fallback; for a Brain whose contract cannot be evaluated it falls back to that Brain's legacy `.venv` or the launcher and notes the cause and the upgrade command, and when neither exists it reports that cause rather than a runtime repair. Doctor reaches a recovery-only Brain through its own `command.py`, and a Brain without a command interface through its legacy `check.py`. A below-floor Brain's own scripts remain directly invocable until the Brain is upgraded.
+A selected Brain has one support status. At or above the CLI's support floor (`full_support_core_version`, Core 0.76.0) it is fully supported. Below the floor it is recovery-only: launcher-owned version, doctor, install and upgrade/recovery commands remain available, the launcher's `workspace upgrade` writes none of its folders' metadata, and application commands, including application `command.list` and `command.describe`, return structural `upgrade_required` with `details.required_version` set to the floor. Brains older than 0.55.0 have no command interface; that boundary only decides how recovery reaches them, and the CLI does not translate old grammars. Doctor and the machine commands keep working beside a Brain whose own runtime contract cannot be read; see `runtime_contract_unavailable` above. Core Doctor runs the current Brain's `check.py` with the interpreter that Brain's own contract names, the same judgement as the machine section, so an older Brain on its own working runtime needs no fallback; for a Brain whose contract cannot be evaluated it falls back to that Brain's legacy `.venv` or the launcher and notes the cause and the upgrade command, and when neither exists it reports that cause rather than a runtime repair. Doctor reaches a recovery-only Brain through its own `command.py`, and a Brain without a command interface through its legacy `check.py`. A below-floor Brain's own scripts remain directly invocable until the Brain is upgraded.
 
 `brain.upgrade` v3 performs a complete-registry preflight and coordinates Brain Core 0.55+, the installed CLI, catalogue, manifest and proxy contracts. Known other pre-cutover Brains require `acknowledge_global_cli_cutover: true`. Stale vault registry IDs, including a row that is no longer its own canonical path (version 3; v2 refused it as an unsafe path), require an exact sorted `excluded_stale_brain_ids` list; unknown registry scope cannot be waived.
 

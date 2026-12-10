@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -52,7 +53,13 @@ def serve() -> int:
             return command.run().returncode
         command.exec()
     except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as exc:
-        print(f"brain: MCP startup failed: {exc}", file=sys.stderr)
+        details = getattr(exc, "details", None)
+        if details is not None:
+            # A folder's binding refused on the resolution ladder: its reason, message and details object.
+            print(f"brain: MCP startup failed — {details.reason}: {exc}", file=sys.stderr)
+            print("brain: details " + json.dumps(details.wire(), sort_keys=True), file=sys.stderr)
+        else:
+            print(f"brain: MCP startup failed: {exc}", file=sys.stderr)
         return 4
     return 0
 

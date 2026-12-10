@@ -580,10 +580,10 @@ def test_doctor_with_only_a_machine_fallback_stays_machine_wide(tmp_path, monkey
 @pytest.mark.parametrize(
     "selection, message",
     [
-        ("stale_bound_folder", "cannot be resolved: Brain id 'gone-brain' is not in the registry"),
-        ("malformed_bound_folder", "failed to load"),
-        ("stale_workspace_env", "BRAIN_WORKSPACE_DIR points to a workspace that cannot be resolved"),
-        ("unbound_workspace_env", "that workspace has no Brain binding"),
+        ("stale_bound_folder", "brain_unregistered"),
+        ("malformed_bound_folder", "malformed_manifest"),
+        ("stale_workspace_env", "brain_unregistered"),
+        ("unbound_workspace_env", "unbound"),
         ("vault_not_a_brain", "not an installed local Brain"),
         ("unknown_brain", "registered local Brain not found: unknown"),
     ],
@@ -591,7 +591,11 @@ def test_doctor_with_only_a_machine_fallback_stays_machine_wide(tmp_path, monkey
 def test_doctor_reports_a_selection_that_fails_before_the_machine_fallbacks(
     tmp_path, monkeypatch, capsys, selection, message,
 ):
-    """A broken selection fails Doctor with its own message, even with a usable machine default."""
+    """A broken selection fails Doctor, even with a usable machine default.
+
+    A folder's binding fails with the ladder's typed refusal and its reason;
+    any other selection fails with its own message.
+    """
     _vault, elsewhere, run, machine_calls, checked = _doctor_entry_point(tmp_path, monkeypatch, default="same")
     argv = []
     if selection == "stale_bound_folder":
@@ -612,10 +616,18 @@ def test_doctor_reports_a_selection_that_fails_before_the_machine_fallbacks(
     code = run([*argv, "doctor", "--json"])
 
     captured = capsys.readouterr()
+    assert checked == [] and machine_calls == []
+    if selection.endswith(("_folder", "_workspace_env")):
+        import json
+
+        envelope = json.loads(captured.out)
+        assert (code, captured.err) == (2, ""), captured
+        assert (envelope["command"], envelope["error"]["code"]) == ("brain.doctor", "conflict")
+        assert envelope["error"]["details"]["reason"] == message
+        return
     assert code == 4, captured
     assert captured.out == ""
     assert message in captured.err
-    assert checked == [] and machine_calls == []
 
 
 def test_doctor_request_no_longer_names_a_vault(tmp_path, monkeypatch, capsys):

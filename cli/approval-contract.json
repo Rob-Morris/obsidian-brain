@@ -374,7 +374,7 @@
     },
     {
       "command_id": "workspace.discover",
-      "version": 1,
+      "version": 2,
       "owner": "launcher",
       "classification": "none",
       "mcp": null,
@@ -386,7 +386,7 @@
     },
     {
       "command_id": "workspace.upgrade",
-      "version": 1,
+      "version": 2,
       "owner": "launcher",
       "classification": "machine_mutation",
       "mcp": null,
@@ -397,5 +397,5 @@
       "authority": "operator"
     }
   ],
-  "fingerprint": "sha256:a64f04f9777347b07a4faa903cfd4a07fae8b6bc96aed77c6a74271b0a9b1c42"
+  "fingerprint": "sha256:5e05544169d3fe21e13bc637098a356b36f1c57da0cff3e3593686eb1ec0d8c3"
 }

@@ -237,7 +237,7 @@ def test_a_valid_folder_and_an_unconfigured_one(scoped, tmp_path):
 def test_a_programming_error_while_resolving_the_brain_propagates(scoped, monkeypatch):
     root, local, _app, _parents = scoped
 
-    def broken(_entries, _brain_id):
+    def broken(_entries, _brain_id, **_options):
         raise RuntimeError("programming error")
 
     monkeypatch.setattr(vault_registry, "require_live_in", broken)
