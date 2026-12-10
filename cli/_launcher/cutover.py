@@ -102,7 +102,7 @@ def preflight(
     The floor rises when the new CLI's full-support floor is above the one the
     installed CLI enforced. Only a rising floor makes other Brains below it need
     acknowledgement and makes stale rows and unreadable Brains need exclusion;
-    otherwise those rows are warnings naming their fix (CLC D9, D10).
+    otherwise those rows are warnings naming their fix.
     ``selected_vault`` is None when the run acts on no registered Brain (an install).
     """
     if scope is PreflightScope.SELECTED and selected_vault is None:

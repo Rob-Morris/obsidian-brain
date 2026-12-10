@@ -1,4 +1,4 @@
-"""Resolution-ladder surfaces report a folder's binding refusal with the shared details object (WVR D12).
+"""Resolution-ladder surfaces report a folder's binding refusal with the shared details object.
 
 The ladder runs before any Brain is composed: the MCP proxy's degraded server
 and its recheck, the CLI's Brain selection, the stdio bootstrap and project

@@ -1,7 +1,7 @@
 """Caller-local workspace compatibility upgrades and bounded discovery.
 
 Both commands judge folders with the shared workspace classifier from the CLI's
-bundled Core (WVR D9): ``workspace upgrade`` reports each folder's verdict
+bundled Core: ``workspace upgrade`` reports each folder's verdict
 before and after acting, and ``workspace discover`` reports each folder's
 reason and the first command its builder names. Every command either names is
 rendered by the Core command builder.
@@ -172,7 +172,7 @@ def _contract(plan, vault, override=None):
     """Require a Brain whose workspace schema this CLI writes: its contract matches, and it is at the floor.
 
     A Brain below the CLI's full-support floor is recovery-only, so its
-    folders' metadata is not written until it is upgraded (CLC Behaviour 3).
+    folders' metadata is not written until it is upgraded.
     """
     from _bootstrap.recovery_commands import brain_command
     from _bootstrap.workspace_schema import SCHEMA_VERSION
@@ -228,7 +228,7 @@ def _inventory(plan, selected=None):
     return rows_by_brain, claims, coverage
 
 
-# The reasons the upgrade acts on rather than refuses (WVR D9): it writes the row and the current schema
+# The reasons the upgrade acts on rather than refuses: it writes the row and the current schema
 # together, so it fixes an unregistered folder and outdated metadata; claims it cannot check do not block it,
 # and invalid local defaults are reported, not refused. Every other reason refuses.
 _ACTS_ON = frozenset({"unregistered", "upgrade_required", "claims_incomplete", "local_defaults_invalid"})
@@ -312,7 +312,7 @@ def _admit(vault, folder, verdict, router):
 
 
 def _require_fresh_router(vault, verdict):
-    """The upgrade is a fix: like every fix, it refuses a stale router and names its refresh (WVR D11)."""
+    """The upgrade is a fix: like every fix, it refuses a stale router and names its refresh."""
     from _bootstrap.recovery_commands import brain_command
     from _lifecycle.derived_cache_state import RouterCacheUnavailable, require_fresh_compiled_router
 
@@ -360,7 +360,7 @@ def _stage_folder(plan, vault, folder, *, contract_override=None):
         plan.delete(legacy)
     files = tuple(str(change.path) for change in plan.changes())
     if files and verdict.state is BindingState.TERMINAL_INACTIVE:
-        # The binding is valid, but changing an inactive workspace's metadata is a scoped mutation (WVR D7).
+        # The binding is valid, but changing an inactive workspace's metadata is a scoped mutation.
         raise FolderRefused(verdict, message=f"{verdict.guidance} Upgrading its folder metadata is a scoped mutation.")
     return WorkspaceOutcome(str(folder), "planned" if files else "noop", state.brain,
                             state.slug, state.source_version, files=files,

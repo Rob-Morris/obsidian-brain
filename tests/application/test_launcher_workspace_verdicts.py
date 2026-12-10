@@ -1,4 +1,4 @@
-"""The launcher's workspace upgrade and discovery report the shared classifier's verdict (WVR D9).
+"""The launcher's workspace upgrade and discovery report the shared classifier's verdict.
 
 ``workspace upgrade`` reports each folder's reason before and after acting,
 refuses on the reasons it cannot fix and acts on the rest; ``workspace
@@ -166,7 +166,7 @@ def test_an_inactive_hub_on_a_registered_current_folder_is_left_alone(scoped, tm
     root, folder, _app, _parents = scoped
     _hub(root, status="completed")
     row = _only(_upgrade(root, folder, tmp_path))
-    # The binding is valid (WVR D7) and the upgrade has nothing to write, so nothing is mutated.
+    # The binding is valid and the upgrade has nothing to write, so nothing is mutated.
     assert (row.status, row.before.state, row.after.state) == ("noop", "terminal_inactive", "terminal_inactive")
 
 

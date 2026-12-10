@@ -1207,7 +1207,7 @@ def test_skip_and_replace_are_conflicting_intents(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# brain.install refreshes the shared CLI through the one refresh decision (CLC D12, D14)
+# brain.install refreshes the shared CLI through the one refresh decision
 # ---------------------------------------------------------------------------
 
 def _registry_rows(monkeypatch, tmp_path, *rows):

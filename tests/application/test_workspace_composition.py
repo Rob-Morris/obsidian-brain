@@ -199,7 +199,7 @@ def test_every_offered_fix_is_a_recovery_route_or_a_launcher_command():
 
 
 # ---------------------------------------------------------------------------
-# Every next command a recovery route names is itself a recovery route (D6)
+# Every next command a recovery route names is itself a recovery route
 # ---------------------------------------------------------------------------
 #
 # The emitters are read from the source a recovery route runs: each route's

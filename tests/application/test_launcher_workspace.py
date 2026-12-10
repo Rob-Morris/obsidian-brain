@@ -149,7 +149,7 @@ def test_unsupported_or_unverifiable_identity_has_no_metadata_writes(linked, mut
 
 
 def test_unlinked_metadata_is_unbound_and_refused_without_inferred_registration(linked):
-    # A selected folder with no binding fails check 1, which the upgrade refuses (WVR D9).
+    # A selected folder with no binding fails check 1, which the upgrade refuses.
     root, folder, ctx = linked
     manifest = folder / ".brain/local/workspace.yaml"
     manifest.write_text("slug: local-only\ndefault_tags: []\nunknown: retained\n")

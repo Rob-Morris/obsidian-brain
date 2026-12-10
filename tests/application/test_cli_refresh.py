@@ -1,4 +1,4 @@
-"""The one shared-CLI refresh decision: probe, decide, preflight, install (CLC D2, D9, D10, D12, D14)."""
+"""The one shared-CLI refresh decision: probe, decide, preflight, install."""
 
 from __future__ import annotations
 
