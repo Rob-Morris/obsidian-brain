@@ -83,10 +83,10 @@ IGNORE_FILES = {".DS_Store", "upgrade.py"}
 REQ_FILE_REL = os.path.join("brain_mcp", "requirements.txt")
 AGENT_SKILL_ADAPTER_REL = os.path.join("client-adapters", "shaping", "SKILL.md")
 VENV_HELPER_REL = os.path.join(".brain-core", "scripts", "_common", "_venv.py")
-CLI_TARGET_LOCATIONS = (
-    Path.home() / ".local" / "bin" / "brain",
-    Path("/usr/local/bin/brain"),
-)
+# The cutover record of a run that keeps the CLI. It mirrors
+# ``_distribution.distribution_cutover_commit(None)``, which a source without
+# its CLI distribution cannot import.
+_KEPT_CLI_COMMIT = {"status": "preserved", "message": "The shared Brain CLI was preserved."}
 DEPENDENCY_SYNC_TIMEOUT = 300
 MCP_REGISTRATION_REPAIR_TIMEOUT = 300
 RETRIEVAL_ASSET_REPAIR_TIMEOUT = 1800
@@ -2045,39 +2045,116 @@ def _runtime_orphan_guidance(summary: dict) -> dict:
     }
 
 
-def _prepare_cli_cutover(
-    vault_root: Path,
-    source: Path,
-    *,
-    acknowledge_global_cli_cutover: bool,
-    excluded_stale_brain_ids: tuple[str, ...],
-):
-    """Plan the requested replacement of an installed global CLI through the source's one refresh decision."""
+def _source_checkout(source: Path) -> Optional[Path]:
+    """The checkout whose CLI distribution this source carries, or None when it carries none."""
 
-    targets = [path for path in CLI_TARGET_LOCATIONS if path.is_file()]
-    if not targets:
-        return None
-    if len(targets) != 1:
-        raise ValueError(
-            "multiple global Brain CLI installations exist; retain exactly one "
-            "before the coordinated cutover"
-        )
     repo_root = source.resolve().parent.parent
-    cli_root = repo_root / "cli"
-    if not (cli_root / "_distribution.py").is_file():
-        raise ValueError("breaking Brain upgrade requires the complete Brain CLI distribution")
-    if str(cli_root) not in sys.path:
-        sys.path.insert(0, str(cli_root))
-    from _distribution import CliPolicy, prepare_cli_refresh
+    return repo_root if (repo_root / "cli" / "_distribution.py").is_file() else None
 
-    return prepare_cli_refresh(
-        repo_root,
-        targets[0],
-        policy=CliPolicy.REPLACE,
+
+def _cli_refresh_request(vault_root: Path, checkout: Path, args, *, acknowledge: bool):
+    """What this upgrade asks of the CLI this machine runs, through the checkout's one refresh decision.
+
+    An upgrade refreshes the CLI it finds and installs one, at the default
+    location, only when replacement is requested.
+    """
+
+    if str(checkout / "cli") not in sys.path:
+        sys.path.insert(0, str(checkout / "cli"))
+    from _bootstrap import machine_cli
+    from _distribution import CliPolicy, CliRefreshRequest
+
+    return CliRefreshRequest(
+        checkout,
+        machine_cli.installed_cli_binary() or machine_cli.default_cli_location(),
+        CliPolicy.from_flags(skip=args.skip_cli, replace=args.replace_cli),
         selected_vault=vault_root,
-        acknowledge_global_cli_cutover=acknowledge_global_cli_cutover,
-        excluded_stale_brain_ids=excluded_stale_brain_ids,
+        acknowledge_global_cli_cutover=acknowledge,
+        excluded_stale_brain_ids=tuple(sorted(set(args.exclude_stale_brain))),
+        install_missing=False,
     )
+
+
+def _prepared_cli_plan(vault_root: Path, checkout: Path, args):
+    """Prepare the CLI plan, then ask for the floor acknowledgement when this run can.
+
+    The plan is prepared as acknowledged, so its preflight lists the Brains a
+    floor-raising refresh leaves recovery-only instead of refusing; a refresh
+    beside another installed CLI is refused before anyone is asked. Returns the
+    plan and the answer from ``_floor_acknowledgement``.
+    """
+
+    request = _cli_refresh_request(vault_root, checkout, args, acknowledge=True)
+    from _distribution import refuse_ambiguous_refresh  # importable once the request put the checkout's cli/ on the path
+
+    plan = request.prepare()
+    refuse_ambiguous_refresh(plan)
+    return plan, _floor_acknowledgement(plan, args)
+
+
+def _floor_acknowledgement(plan, args) -> Optional[bool]:
+    """The run's answer for a floor-raising refresh: None when nothing was asked, else whether the user agreed.
+
+    Nothing is asked when no Brain is affected or ``--acknowledge-global-cli-cutover``
+    already says so; a dry, unattended or non-interactive run never prompts and
+    so does not agree.
+    """
+    report = plan.report()
+    affected = report.affected_brain_ids
+    if not affected or args.acknowledge_global_cli_cutover:
+        return None
+    print(
+        "This CLI refresh raises the full-support floor to Brain Core "
+        f"{report.full_support_core_version}; these registered Brains "
+        "become recovery-only until each is upgraded:",
+        file=sys.stderr,
+    )
+    for brain_id in affected:
+        print(f"  - {brain_id}", file=sys.stderr)
+    if args.unattended or args.dry_run or not sys.stdin.isatty():
+        return False
+    return input("Proceed with this CLI refresh? [y/N]: ").casefold() == "y"
+
+
+def _kept_cli_record(vault_root: Path, source: str, checkout: Optional[Path], args) -> dict:
+    """For a run that installs no CLI because its Core is already current: what it leaves, without a preflight."""
+
+    if checkout is None:
+        return _unchecked_cli_record()
+    request = _cli_refresh_request(vault_root, checkout, args, acknowledge=False)
+    from _distribution import kept_cli  # importable once the request put the checkout's cli/ on the path
+
+    left, unreadable = kept_cli(request)
+    if left is None:
+        return {"decision": None, "cli_binary": None,
+                "warnings": [f"The shared Brain CLI could not be checked: {unreadable}"]}
+    warnings = list(left.warnings)
+    if left.changes_cli:
+        warnings.append(
+            f"The shared Brain CLI at {left.cli_binary} needs a refresh ({left.decision.value}), but Brain Core is "
+            "already current, so no upgrade transaction installs it. Re-apply Core and refresh the CLI "
+            f"together with: {_force_fix(vault_root, source, checkout)}"
+        )
+    return {"decision": left.decision.value, "cli_binary": str(left.cli_binary), "warnings": warnings}
+
+
+def _force_fix(vault_root: Path, source: str, checkout: Path) -> str:
+    """The run that re-applies Core with the CLI from the same source; an acquired release by its version."""
+    from _acquisition import acquired_version
+    from _bootstrap.recovery_commands import brain_command
+
+    version = acquired_version(checkout)
+    if version is not None:
+        # An acquired checkout is temporary, so its release is what selects it again.
+        return brain_command("upgrade", vault=vault_root, request={"force": True, "version": version})
+    return _join_argv([sys.executable, os.path.join(source, "scripts", "upgrade.py"), "--source", source,
+                       "--vault", str(vault_root), "--force"])
+
+
+def _unchecked_cli_record() -> dict:
+    return {"decision": None, "cli_binary": None, "warnings": [
+        "This source carries no Brain CLI distribution, so the shared Brain CLI was not checked; "
+        "upgrade from a complete source checkout to check and refresh it."]}
 
 
 def _commit_cli_cutover(plan) -> dict:
@@ -2444,9 +2521,21 @@ def upgrade(
                               _read_version(source) or "unknown",
                               reason=exc.reason, message=str(exc))
             result["branch_guard"] = dict(exc.facts)
+            cutover = getattr(exc, "cutover_commit", None)
+            if isinstance(cutover, dict):
+                result["cutover_commit"] = cutover
+                paths.extend(_committed_cli_paths(cutover))
             if paths:
                 result.update(rollback_verified=False, recovery_paths=paths)
             return result
+
+
+def _committed_cli_paths(cutover: dict) -> list[str]:
+    """The paths a committed CLI refresh changed, for recovery when the Core it rode with did not commit."""
+    if cutover.get("status") != "committed":
+        return []
+    values = [cutover.get("cli_binary"), cutover.get("distribution_root"), *cutover.get("cleanup_recovery_paths", ())]
+    return [value for value in values if isinstance(value, str)]
 
 
 def _upgrade_in_operation(
@@ -3117,7 +3206,12 @@ def _apply_upgrade(
                 )
             raise
 
-    return _commit(vault_root, target, version_file, result, backup_dir, journal, progress)
+    try:
+        return _commit(vault_root, target, version_file, result, backup_dir, journal, progress)
+    except branch_guard.BranchGuardError as exc:
+        # The CLI is already installed; the refusal must keep its record and paths.
+        exc.cutover_commit = result.get("cutover_commit")
+        raise
 
 
 def _commit(
@@ -3431,9 +3525,17 @@ def main() -> None:
         "--no-sync-deps", action="store_const", const=False, dest="sync_deps",
         help="Skip central managed runtime sync after upgrade",
     )
-    parser.add_argument(
+    cli_group = parser.add_mutually_exclusive_group()
+    cli_group.add_argument(
         "--replace-cli", action="store_true",
-        help="Explicitly replace the shared machine CLI from the selected source.",
+        help="Replace the shared machine CLI from the selected source, even at the same version.",
+    )
+    cli_group.add_argument(
+        "--skip-cli", action="store_true",
+        help=(
+            "Leave the shared machine CLI unchanged. By default it is refreshed when it "
+            "bundles an older Brain Core than the source; a skipped refresh is reported."
+        ),
     )
     parser.add_argument(
         "--acknowledge-global-cli-cutover",
@@ -3460,17 +3562,32 @@ def main() -> None:
         fatal(str(e))
 
     source = str(Path(args.source).resolve())
+    checkout = _source_checkout(Path(source))
     from _bootstrap import machine_cli
     if machine_cli.approvals_present():
+        # The source's own launcher makes the refresh decision. Its output is
+        # captured, so the floor acknowledgement is asked for here first.
+        if checkout is None or not (checkout / "cli" / "_launcher" / "approval_lifecycle.py").is_file():
+            fatal("This source carries no Brain CLI distribution, so it cannot hand the upgrade to the managed "
+                  "CLI route; upgrade from a complete source checkout.")
+        answer = None
+        if not (args.acknowledge_global_cli_cutover or args.unattended or args.dry_run) and sys.stdin.isatty():
+            try:
+                _plan, answer = _prepared_cli_plan(Path(vault_root), checkout, args)
+            except (OSError, ValueError):
+                pass  # The launcher reports whatever refuses.
+        # Only the user's flag or their yes is consent; nothing needed is not consent.
+        acknowledged = args.acknowledge_global_cli_cutover or answer is True
         try:
             receipt = machine_cli.invoke("brain.upgrade", {
                 "replace_cli": args.replace_cli,
+                "skip_cli": args.skip_cli,
                 "force": args.force,
                 "definition_sync": "auto" if args.sync is None else "enable" if args.sync else "disable",
                 "dependency_sync": "auto" if args.sync_deps is None else "enable" if args.sync_deps else "disable",
-                "acknowledge_global_cli_cutover": args.acknowledge_global_cli_cutover,
+                "acknowledge_global_cli_cutover": acknowledged,
                 "excluded_stale_brain_ids": sorted(set(args.exclude_stale_brain)),
-            }, source_root=Path(source).parent.parent, vault=Path(vault_root), dry_run=args.dry_run)
+            }, source_root=checkout, vault=Path(vault_root), dry_run=args.dry_run)
         except (OSError, ValueError, RuntimeError) as exc:
             fatal(str(exc))
         print(json.dumps(receipt, indent=2))
@@ -3478,41 +3595,17 @@ def main() -> None:
     cutover = None
 
     def prepare_cutover():
-        """Plan the global CLI cutover for a run that will apply; a skipped run never gets here."""
+        """Plan the shared CLI's part for a run that will apply; a skipped run never gets here."""
         nonlocal cutover
-        if not args.replace_cli:
-            return None if args.dry_run else lambda _result: {"status": "preserved", "message": "The shared Brain CLI was preserved."}
+        if checkout is None:
+            return None if args.dry_run else lambda _result: dict(_KEPT_CLI_COMMIT)
         try:
-            cutover = _prepare_cli_cutover(
-                Path(vault_root),
-                Path(source),
-                acknowledge_global_cli_cutover=True,
-                excluded_stale_brain_ids=tuple(sorted(set(args.exclude_stale_brain))),
-            )
+            cutover, answer = _prepared_cli_plan(Path(vault_root), checkout, args)
         except (OSError, ValueError) as exc:
             raise ValueError(f"CLI cutover preflight failed: {exc}") from exc
-        if cutover is None:
-            return None
-        for warning in cutover.warnings:
-            print(f"Warning: {warning}", file=sys.stderr)
-        affected = cutover.preflight.affected_brain_ids
-        if affected and not args.acknowledge_global_cli_cutover:
-            print(
-                "This CLI refresh raises the full-support floor to Brain Core "
-                f"{cutover.preflight.full_support_core_version}; these registered Brains "
-                "become recovery-only until each is upgraded:",
-                file=sys.stderr,
-            )
-            for brain_id in affected:
-                print(f"  - {brain_id}", file=sys.stderr)
-            if args.unattended or not sys.stdin.isatty():
-                raise ValueError(
-                    "rerun with --acknowledge-global-cli-cutover after reviewing "
-                    "the affected Brain IDs"
-                )
-            response = input("Proceed with this CLI refresh? [y/N]: ")
-            if response.casefold() != "y":
-                raise ValueError("the CLI refresh was not acknowledged")
+        if answer is False:
+            raise ValueError("CLI cutover preflight failed: rerun with --acknowledge-global-cli-cutover "
+                             "after reviewing the affected Brain IDs")
         return None if args.dry_run else lambda _result: _commit_cli_cutover(cutover)
 
     result = upgrade(
@@ -3525,7 +3618,18 @@ def main() -> None:
         prepare_cutover=prepare_cutover,
     )
     if cutover is not None:
-        result["cutover_preflight"] = asdict(cutover.preflight)
+        result["cutover_preflight"] = asdict(cutover.report())
+        result["cli_refresh"] = {
+            "decision": cutover.decision.value,
+            "cli_binary": str(cutover.cli_binary),
+            "warnings": list(cutover.warnings),
+        }
+    elif result["status"] == "skipped" or result.get("core_skipped"):
+        result["cli_refresh"] = _kept_cli_record(Path(vault_root), source, checkout, args)
+    elif checkout is None and result["status"] != "error":
+        result["cli_refresh"] = _unchecked_cli_record()
+    for message in result.get("cli_refresh", {}).get("warnings", []):
+        result.setdefault("warnings", []).append({"stage": "cli_refresh", "code": "cli_refresh", "message": message})
     if result["status"] == "ok" and not args.dry_run:
         _write_upgrade_log(str(vault_root), result)
 
@@ -3537,6 +3641,8 @@ def main() -> None:
 
     # Human-readable output
     if result["status"] == "error":
+        for warning in result.get("warnings", []):
+            info(f"Warning: {warning['message']}")
         recovery_paths = result.get("recovery_paths", ())
         if recovery_paths:
             info("Recovery paths:")
@@ -3612,6 +3718,9 @@ def main() -> None:
             for item in sync_preview.get("errors", []):
                 info(f"  {_format_sync_error(item)}")
 
+        for warning in result.get("warnings", []):
+            info(f"Warning: {warning['message']}")
+
     if not args.dry_run:
         print(file=sys.stderr)
 
@@ -3658,14 +3767,8 @@ def main() -> None:
             print(file=sys.stderr)
 
         cli_refresh = result.get("cli_refresh")
-        if cli_refresh is not None:
-            outcome = cli_refresh["outcome"]
-            if outcome == "refreshed":
-                for target in cli_refresh.get("refreshed", []):
-                    info(f"Refreshed brain CLI: {target}")
-            elif outcome == "error":
-                for err in cli_refresh.get("errors", []):
-                    info(f"Could not refresh brain CLI at {err['target']}: {err['message']}")
+        if cli_refresh is not None and isinstance(cutover_commit, dict) and cutover_commit.get("status") == "committed":
+            info(f"Refreshed the shared Brain CLI at {cli_refresh['cli_binary']} ({cli_refresh['decision']}).")
             print(file=sys.stderr)
 
         mcp_registration_repair = result.get("mcp_registration_repair")

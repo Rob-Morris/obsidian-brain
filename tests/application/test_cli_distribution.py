@@ -636,3 +636,22 @@ def test_fresh_preserve_mode_honours_explicit_bootstrap_python(tmp_path, monkeyp
     installed = Path(result['distribution_root'])
     assert (installed / '.bootstrap-python').read_text().strip() == str(base_python)
     assert verify_distribution(installed)['cli_version'] == CLI_VERSION
+
+
+@pytest.mark.parametrize("refusal", ["launcher_capability", "bootstrap_python"])
+def test_a_refusal_before_staging_is_a_known_no_effect_failure(tmp_path, monkeypatch, refusal):
+    from _bootstrap import mcp_registration
+
+    def refuse(*_args, **_kwargs):
+        raise ValueError(f"{refusal} refused")
+
+    if refusal == "launcher_capability":
+        monkeypatch.setattr(mcp_registration, "require_launcher_capability", refuse)
+    else:
+        monkeypatch.setattr(_distribution, "validate_bootstrap_python", refuse)
+
+    with pytest.raises(DistributionInstallError, match=f"refused before any change: {refusal} refused") as failed:
+        _install(tmp_path)
+
+    assert failed.value.rollback_verified is True and failed.value.recovery_paths == ()
+    assert not (tmp_path / "prefix").exists()

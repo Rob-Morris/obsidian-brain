@@ -288,6 +288,10 @@ def distribution_cutover(source, binary, execute):
             if paths:
                 raise DistributionInstallError(f"CLI/approval transition incomplete: {exc}", rollback_verified=False,
                                                recovery_paths=(*paths, transition_path(home))) from exc
-            raise
+            if isinstance(exc, DistributionInstallError):
+                raise
+            # Nothing was committed, so the refusal is a known no-effect outcome.
+            raise DistributionInstallError(f"CLI replacement refused before any change: {exc}",
+                                           rollback_verified=True) from exc
     lock.unlink(missing_ok=True)
     return installed

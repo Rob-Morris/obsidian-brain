@@ -17,6 +17,7 @@ import sys
 
 import pytest
 
+from brain_test_support import isolate_machine_cli
 import upgrade
 from test_upgrade_migrations import _REAL_SCRIPTS, _counter_migration, _make_source, _make_vault
 
@@ -27,11 +28,7 @@ def _close_machine_state(tmp_path, monkeypatch, fake_home):
     from _bootstrap import mcp_transport
 
     monkeypatch.setattr(mcp_transport, "delegate_machine_command", lambda *args, **kwargs: {"status": "ok", "committed_effects": []})
-    monkeypatch.setattr(
-        upgrade,
-        "CLI_TARGET_LOCATIONS",
-        (tmp_path / "machine" / "user" / "bin" / "brain", tmp_path / "machine" / "system" / "bin" / "brain"),
-    )
+    isolate_machine_cli(monkeypatch, tmp_path)
     monkeypatch.setattr(
         upgrade,
         "_ensure_central_runtime",
@@ -559,7 +556,8 @@ def test_a_cutover_preflight_failure_is_a_json_error_from_main(tmp_path, monkeyp
     def fail_preflight(*_args, **_kwargs):
         raise ValueError("stale registry entries require explicit exclusion before cutover")
 
-    monkeypatch.setattr(upgrade, "_prepare_cli_cutover", fail_preflight)
+    monkeypatch.setattr(upgrade, "_source_checkout", lambda _source: tmp_path)
+    monkeypatch.setattr(upgrade, "_prepared_cli_plan", fail_preflight)
     monkeypatch.setattr(sys, "argv", ["upgrade.py", "--source", str(source), "--vault", str(vault), "--replace-cli", "--dry-run", "--json"])
 
     with pytest.raises(SystemExit) as exc:

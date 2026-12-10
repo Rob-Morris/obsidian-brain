@@ -27,7 +27,7 @@ from _command_interface.profile_migration import (
 )
 from _command_interface.profiles import builtin_profile_allow_lists
 from _common._yaml import dump_yaml_text, load_mapping_file
-from brain_test_support import write_executable as _write_executable
+from brain_test_support import isolate_machine_cli, write_executable as _write_executable
 
 
 # ---------------------------------------------------------------------------
@@ -137,14 +137,7 @@ def _isolate_global_cli_targets(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mcp_transport, "delegate_machine_command", lambda *args, **kwargs: {"status": "ok", "committed_effects": []})
 
-    monkeypatch.setattr(
-        upgrade,
-        "CLI_TARGET_LOCATIONS",
-        (
-            tmp_path / "machine" / "user" / "bin" / "brain",
-            tmp_path / "machine" / "system" / "bin" / "brain",
-        ),
-    )
+    isolate_machine_cli(monkeypatch, tmp_path)
     monkeypatch.setattr(
         upgrade,
         "_complete_runtime_readiness",
@@ -2349,7 +2342,6 @@ def test_direct_upgrade_reports_committed_mcp_failure(source_and_vault, monkeypa
     source, vault = source_and_vault
     monkeypatch.setattr(upgrade, "_repair_mcp_registration_after_upgrade", lambda _vault: {
         "outcome": outcome, "message": "approval ownership conflict", "committed_effects": []})
-    monkeypatch.setattr(upgrade, "_prepare_cli_cutover", lambda *args, **kwargs: None)
     monkeypatch.setattr(sys, "argv", ["upgrade.py", "--source", str(source), "--vault", str(vault), *(["--json"] if json_output else [])])
     with pytest.raises(SystemExit) as error:
         upgrade.main()
@@ -2956,3 +2948,570 @@ class TestCentralRuntimeEnsure:
 
         assert runtime["outcome"] == upgrade.RUNTIME_REUSED
         assert json.loads(record.read_text())["full_conformance"] is full_conformance
+
+
+# ---------------------------------------------------------------------------
+# upgrade.py refreshes the shared CLI when needed, inside the Core transaction
+# ---------------------------------------------------------------------------
+
+def _real_core_vault(root, version):
+    """A minimal vault whose installed Core is this repository's, labelled ``version``."""
+    root.mkdir(parents=True, exist_ok=True)
+    vault = _make_minimal_upgrade_vault(root, version=version).resolve()
+    shutil.rmtree(vault / ".brain-core")
+    shutil.copytree(REPO_ROOT / "src" / "brain-core", vault / ".brain-core",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+    (vault / ".brain-core" / "VERSION").write_text(version + "\n")
+    return vault
+
+
+def _below_floor_brain(root):
+    old = (root / "old").resolve()
+    (old / ".brain-core").mkdir(parents=True)
+    (old / ".brain-core/VERSION").write_text("0.75.0\n")
+    return old
+
+
+class TestStandaloneSharedCliRefresh:
+    """Both upgrade.py routes put the shared CLI through the source's one refresh decision."""
+
+    @pytest.fixture
+    def machine(self, tmp_path, monkeypatch):
+        """A vault at the floor upgraded from this repository's source, beside one installed CLI."""
+        from types import SimpleNamespace
+
+        import _distribution
+        from _bootstrap import machine_cli
+
+        vault = _real_core_vault(tmp_path, "0.76.0")
+        cli = machine_cli.default_cli_location()
+        cli.parent.mkdir(parents=True)
+        cli.write_text("installed CLI\n")
+        installs = []
+        state = {"installed": _distribution.InstalledCli(_distribution.CliState.HEALTHY, "6.3.0", "0.76.0", "0.76.0")}
+
+        def install(source_root, binary, *, bootstrap_python=None):
+            installs.append((source_root, binary))
+            if state.get("install_error"):
+                raise state["install_error"]
+            return _distribution.InstalledDistribution(
+                binary, (tmp_path / "lib/brain-cli/new").resolve(), CLI_VERSION, CORE_VERSION, "sha256:abc")
+
+        def register(*rows):
+            registry = Path(os.environ["XDG_CONFIG_HOME"]) / "brain" / "vaults"
+            registry.parent.mkdir(parents=True, exist_ok=True)
+            registry.write_text("# brain registry v2\n" + "".join(
+                f"{brain_id}\tlocal\t{path}\n" for brain_id, path in rows))
+
+        def probe(binary):
+            if not binary.exists():
+                return _distribution.InstalledCli(_distribution.CliState.ABSENT)
+            if state.get("unreadable"):
+                raise ValueError(state["unreadable"])
+            return state["installed"]
+
+        register(("selected", vault))
+        monkeypatch.setattr(_distribution, "probe_cli", probe)
+        monkeypatch.setattr(_distribution, "install_from_source", install)
+        monkeypatch.setattr(machine_cli, "approvals_present", lambda home=None: False)
+        return SimpleNamespace(vault=vault, cli=cli, installs=installs, state=state, register=register)
+
+    @staticmethod
+    def _installed(core, floor="0.76.0"):
+        import _distribution
+
+        return _distribution.InstalledCli(_distribution.CliState.HEALTHY, "6.3.0", core, floor)
+
+    @staticmethod
+    def _main(monkeypatch, capsys, vault, *flags, json_output=True):
+        monkeypatch.setattr(sys, "argv", ["upgrade.py", "--source", str(REPO_ROOT / "src" / "brain-core"),
+                                          "--vault", str(vault), "--no-sync", "--no-sync-deps",
+                                          *(["--json"] if json_output else []), *flags])
+        try:
+            upgrade.main()
+            code = 0
+        except SystemExit as exc:
+            code = exc.code
+        return code, capsys.readouterr()
+
+    # --- the standalone route ----------------------------------------------
+
+    def test_an_older_cli_is_refreshed_inside_the_core_transaction(self, machine, monkeypatch, capsys):
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert machine.installs == [(REPO_ROOT.resolve(), machine.cli)]
+        assert result["cutover_commit"]["status"] == "committed"
+        assert result["cli_refresh"] == {"decision": "refresh", "cli_binary": str(machine.cli), "warnings": []}
+        assert result["cutover_preflight"]["registry_complete"] is True
+        assert (machine.vault / ".brain-core/VERSION").read_text().strip() == CORE_VERSION
+
+    def test_the_human_report_names_the_refreshed_cli(self, machine, monkeypatch, capsys):
+        code, captured = self._main(monkeypatch, capsys, machine.vault, json_output=False)
+
+        assert code == 0, captured.err
+        assert f"Refreshed the shared Brain CLI at {machine.cli} (refresh)." in captured.err
+
+    def test_a_current_cli_is_kept_after_the_selected_preflight(self, machine, monkeypatch, capsys):
+        machine.state["installed"] = self._installed(CORE_VERSION)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert machine.installs == []
+        assert result["cutover_commit"]["status"] == "preserved"
+        assert result["cli_refresh"]["decision"] == "current"
+        assert result["cutover_preflight"]["registry_complete"] is False
+        assert result["cutover_preflight"]["selected_brain_ids"] == ["selected"]
+
+    def test_skip_cli_only_probes_keeps_an_older_cli_and_reports_it(self, machine, monkeypatch, capsys):
+        machine.register()  # an unregistered vault: a skipped CLI runs no preflight to refuse it
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--skip-cli")
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert machine.installs == []
+        assert result["cli_refresh"]["decision"] == "skipped"
+        (warning,) = result["cli_refresh"]["warnings"]
+        assert "was not refreshed; it bundles Brain Core 0.76.0" in warning
+        assert "Rerun without skip_cli (--skip-cli) to refresh it." in warning
+        assert {"stage": "cli_refresh", "code": "cli_refresh", "message": warning} in result["warnings"]
+        assert result["cutover_preflight"]["selected_brain_ids"] == []
+        assert (machine.vault / ".brain-core/VERSION").read_text().strip() == CORE_VERSION
+
+    def test_skip_and_replace_conflict(self, machine, monkeypatch, capsys):
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--skip-cli", "--replace-cli")
+
+        assert code == 2 and "not allowed with argument" in captured.err
+        assert (machine.vault / ".brain-core/VERSION").read_text() == "0.76.0\n"
+
+    def test_the_selected_preflight_refuses_an_unregistered_vault_and_names_its_registration(
+        self, machine, monkeypatch, capsys,
+    ):
+        machine.register()
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 1 and result["reason"] == "cutover_preflight"
+        assert "the selected Brain is not present in the complete local registry" in result["message"]
+        assert "brain register --request-json" in result["message"] and str(machine.vault) in result["message"]
+        assert machine.installs == []
+        assert (machine.vault / ".brain-core/VERSION").read_text() == "0.76.0\n"
+
+    def test_an_unreadable_cli_refuses_the_upgrade_and_names_both_ways_on(self, machine, monkeypatch, capsys):
+        machine.state["unreadable"] = "version --json exited 1"
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--unattended")
+
+        result = json.loads(captured.out)
+        assert code == 1 and result["reason"] == "cutover_preflight"
+        assert "--replace-cli" in result["message"] and "--skip-cli" in result["message"]
+        assert machine.installs == []
+        assert (machine.vault / ".brain-core/VERSION").read_text() == "0.76.0\n"
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--unattended", "--skip-cli")
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert machine.installs == []
+        assert any("could not be checked: version --json exited 1" in warning["message"]
+                   for warning in result["warnings"])
+        assert (machine.vault / ".brain-core/VERSION").read_text().strip() == CORE_VERSION
+
+    def test_a_failed_cli_install_rolls_the_core_back(self, machine, monkeypatch, capsys):
+        import _distribution
+
+        machine.state["install_error"] = _distribution.DistributionInstallError(
+            "CLI distribution install failed: disk full", rollback_verified=True)
+        core = machine.vault / ".brain-core"
+        before = {path.relative_to(core).as_posix(): path.read_bytes() for path in sorted(core.rglob("*")) if path.is_file()}
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 1
+        assert result["status"] == "error"
+        assert "coordinated cutover commit failed" in result["message"] and "disk full" in result["message"]
+        assert result["cutover_commit"]["external_rollback_verified"] is True
+        assert len(machine.installs) == 1
+        after = {path.relative_to(core).as_posix(): path.read_bytes() for path in sorted(core.rglob("*")) if path.is_file()}
+        assert after == before
+
+    def test_a_floor_raising_refresh_is_refused_before_any_change_until_acknowledged(
+        self, machine, monkeypatch, capsys, tmp_path,
+    ):
+        old = _below_floor_brain(tmp_path)
+        machine.register(("selected", machine.vault), ("old", old))
+        machine.state["installed"] = self._installed("0.76.0", floor=None)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+        def no_prompt(_question):
+            raise AssertionError("a dry run or an unattended run never prompts")
+
+        monkeypatch.setattr("builtins.input", no_prompt)
+
+        for flags in (("--unattended",), ("--dry-run",)):
+            code, captured = self._main(monkeypatch, capsys, machine.vault, *flags)
+            result = json.loads(captured.out)
+            assert code == 1 and result["reason"] == "cutover_preflight", flags
+            assert "rerun with --acknowledge-global-cli-cutover" in result["message"]
+            assert "  - old" in captured.err
+        assert machine.installs == []
+        assert (machine.vault / ".brain-core/VERSION").read_text() == "0.76.0\n"
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--unattended", "--acknowledge-global-cli-cutover")
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert len(machine.installs) == 1
+        assert result["cutover_preflight"]["affected_brain_ids"] == ["old"]
+        assert (old / ".brain-core/VERSION").read_text() == "0.75.0\n"
+
+    def test_a_current_core_reports_the_cli_it_leaves_and_its_force_fix_refreshes_it(
+        self, machine, monkeypatch, capsys, tmp_path,
+    ):
+        """A run that installs nothing never refuses over the refresh: it probes, decides and reports."""
+        vault = _real_core_vault(tmp_path / "current", CORE_VERSION)
+        machine.register(("selected", vault), ("old", _below_floor_brain(tmp_path)))
+        machine.state["installed"] = self._installed("0.76.0", floor=None)  # a floor-raising refresh
+
+        code, captured = self._main(monkeypatch, capsys, vault, "--unattended")
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert result["status"] == "skipped" and machine.installs == []
+        assert result["cli_refresh"]["decision"] == "refresh"
+        fix = result["cli_refresh"]["warnings"][-1]
+        assert fix in [warning["message"] for warning in result["warnings"]]
+        argv = shlex.split(fix.rsplit("together with: ", 1)[1])
+        assert argv[1:] == [str(REPO_ROOT / "src/brain-core/scripts/upgrade.py"), "--source",
+                            str(REPO_ROOT / "src/brain-core"), "--vault", str(vault), "--force"]
+
+        code, captured = self._main(monkeypatch, capsys, vault, "--unattended", "--acknowledge-global-cli-cutover",
+                                    *argv[argv.index("--force"):])
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert machine.installs == [(REPO_ROOT.resolve(), machine.cli)]
+        assert result["cutover_commit"]["status"] == "committed"
+
+    def test_replace_with_no_cli_installed_installs_one_at_the_default_location(self, machine, monkeypatch, capsys):
+        machine.cli.unlink()
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert machine.installs == [] and result["cli_refresh"]["decision"] == "not_installed"
+
+        vault = _real_core_vault(machine.vault.parent / "again", "0.76.0")
+        machine.register(("selected", vault))
+        code, captured = self._main(monkeypatch, capsys, vault, "--replace-cli")
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert machine.installs == [(REPO_ROOT.resolve(), machine.cli)]
+        assert result["cli_refresh"]["decision"] == "replace"
+
+    def test_the_cli_this_machine_runs_from_path_is_the_one_refreshed(self, machine, monkeypatch, capsys, tmp_path):
+        from _bootstrap import machine_cli
+
+        on_path = tmp_path / "elsewhere" / "bin" / "brain"
+        on_path.parent.mkdir(parents=True)
+        on_path.write_text("installed CLI\n")
+        machine.cli.unlink()
+        monkeypatch.setattr(machine_cli, "_cli_on_path", lambda: on_path)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        assert code == 0, captured.err
+        assert machine.installs == [(REPO_ROOT.resolve(), on_path)]
+
+    def test_several_installed_clis_refuse_only_a_refresh(self, machine, monkeypatch, capsys):
+        from _bootstrap import machine_cli
+
+        machine_cli.SYSTEM_CLI_LOCATION.parent.mkdir(parents=True)
+        machine_cli.SYSTEM_CLI_LOCATION.write_text("another CLI\n")
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--skip-cli")
+        assert code == 0, captured.err
+
+        vault = _real_core_vault(machine.vault.parent / "again", "0.76.0")
+        machine.register(("selected", vault))
+        code, captured = self._main(monkeypatch, capsys, vault)
+
+        result = json.loads(captured.out)
+        assert code == 1 and "multiple global Brain CLI installations exist" in result["message"]
+        assert str(machine_cli.SYSTEM_CLI_LOCATION) in result["message"]
+        assert machine.installs == []
+
+    def test_with_no_cli_installed_an_unregistered_vault_is_upgraded_without_a_preflight(
+        self, machine, monkeypatch, capsys,
+    ):
+        machine.cli.unlink()
+        machine.register()
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 0, captured.err
+        assert result["cli_refresh"]["decision"] == "not_installed"
+        assert result["cutover_preflight"]["selected_brain_ids"] == []
+        assert (machine.vault / ".brain-core/VERSION").read_text().strip() == CORE_VERSION
+
+    def test_a_symlinked_cli_needing_a_refresh_is_refused_before_any_change(self, machine, monkeypatch, capsys, tmp_path):
+        from _bootstrap import machine_cli
+
+        real = tmp_path / "opt/brain-cli/brain"
+        real.parent.mkdir(parents=True)
+        real.write_text("installed CLI\n")
+        link = tmp_path / "elsewhere/bin/brain"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(real)
+        machine.cli.unlink()
+        monkeypatch.setattr(machine_cli, "_cli_on_path", lambda: link)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 1 and result["reason"] == "cutover_preflight"
+        assert f"is a symlink to {os.path.realpath(real)}" in result["message"] and "--skip-cli" in result["message"]
+        assert machine.installs == []
+        assert (machine.vault / ".brain-core/VERSION").read_text() == "0.76.0\n"
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--skip-cli")
+
+        assert code == 0, captured.err
+        assert machine.installs == []
+
+    def test_a_cli_on_path_linked_to_its_install_location_is_refreshed_there(self, machine, monkeypatch, capsys, tmp_path):
+        from _bootstrap import machine_cli
+
+        link = tmp_path / "elsewhere/bin/brain"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(machine.cli)
+        monkeypatch.setattr(machine_cli, "_cli_on_path", lambda: link)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        assert code == 0, captured.err
+        assert machine.installs == [(REPO_ROOT.resolve(), machine.cli)]
+
+    def test_several_installed_clis_are_refused_before_the_acknowledgement_is_asked(
+        self, machine, monkeypatch, capsys, tmp_path,
+    ):
+        from _bootstrap import machine_cli
+
+        machine_cli.SYSTEM_CLI_LOCATION.parent.mkdir(parents=True)
+        machine_cli.SYSTEM_CLI_LOCATION.write_text("another CLI\n")
+        machine.register(("selected", machine.vault), ("old", _below_floor_brain(tmp_path)))
+        machine.state["installed"] = self._installed("0.76.0", floor=None)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+        def never_asked(_question):
+            raise AssertionError("a refresh that is refused anyway must not ask for consent first")
+
+        monkeypatch.setattr("builtins.input", never_asked)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        result = json.loads(captured.out)
+        assert code == 1 and "multiple global Brain CLI installations exist" in result["message"]
+        assert "  - old" not in captured.err
+
+    @pytest.mark.parametrize("receipt", [True, False])
+    def test_the_force_fix_selects_the_same_source_again(self, tmp_path, receipt):
+        checkout = tmp_path / "checkout"
+        checkout.mkdir()
+        if receipt:
+            (checkout / ".brain-source-receipt.json").write_text(json.dumps({"version": "0.77.0"}))
+        vault = tmp_path / "vault"
+        source = str(checkout / "src" / "brain-core")
+
+        argv = shlex.split(upgrade._force_fix(vault, source, checkout))
+
+        if receipt:
+            # An acquired checkout is deleted after the install; its release selects it again.
+            assert argv[:4] == ["brain", "upgrade", "--vault", str(vault)]
+            assert json.loads(argv[argv.index("--request-json") + 1]) == {"force": True, "version": "0.77.0"}
+        else:
+            assert argv[1:] == [os.path.join(source, "scripts", "upgrade.py"), "--source", source,
+                                "--vault", str(vault), "--force"]
+
+    def test_a_source_without_its_cli_distribution_reports_the_cli_unchecked(self, source_and_vault, monkeypatch, capsys):
+        from _bootstrap import machine_cli
+
+        source, vault = source_and_vault
+        monkeypatch.setattr(machine_cli, "approvals_present", lambda home=None: False)
+        monkeypatch.setattr(sys, "argv", ["upgrade.py", "--source", str(source), "--vault", str(vault),
+                                          "--no-sync", "--no-sync-deps", "--json"])
+        upgrade.main()
+
+        result = json.loads(capsys.readouterr().out)
+        assert result["status"] == "ok"
+        assert result["cli_refresh"]["decision"] is None
+        assert "carries no Brain CLI distribution" in result["cli_refresh"]["warnings"][0]
+
+    def test_a_refused_commit_checkpoint_keeps_the_installed_clis_record(self, tmp_path, monkeypatch):
+        from _bootstrap import branch_guard
+
+        source = _make_real_compile_source(tmp_path, version=CORE_VERSION)
+        vault = _make_minimal_upgrade_vault(tmp_path, version="0.54.59")
+        committed = {"status": "committed", "cli_binary": str(tmp_path / "bin/brain"),
+                     "distribution_root": str(tmp_path / "lib/brain-cli/new"), "manifest_fingerprint": "sha256:abc",
+                     "cleanup_recovery_paths": []}
+        state = {"installed": False}
+        checkpoint = branch_guard.checkpoint
+
+        def guard(vault_root):
+            if state["installed"]:
+                raise branch_guard.BranchGuardError("branch_changed")
+            return checkpoint(vault_root)
+
+        def install(_result):
+            state["installed"] = True
+            return committed
+
+        monkeypatch.setattr(branch_guard, "checkpoint", guard)
+
+        result = upgrade.upgrade(str(vault), str(source), sync=False, sync_deps=False, commit_callback=install)
+
+        assert result["status"] == "error" and result["reason"] == "branch_changed"
+        assert result["cutover_commit"] == committed
+        assert result["rollback_verified"] is False
+        assert {committed["cli_binary"], committed["distribution_root"]} <= set(result["recovery_paths"])
+
+    # --- the managed hand-off ----------------------------------------------
+
+    @staticmethod
+    def _hand_off(monkeypatch, machine):
+        from _bootstrap import machine_cli
+
+        calls = []
+        monkeypatch.setattr(machine_cli, "approvals_present", lambda home=None: True)
+        monkeypatch.setattr(machine_cli, "invoke", lambda command, request, **kwargs: calls.append(
+            (command, request, kwargs)) or {"schema": "brain.command-result/1", "status": "ok"})
+        return calls
+
+    @pytest.mark.parametrize(("flags", "replace_cli", "skip_cli"), [
+        ((), False, False),
+        (("--replace-cli",), True, False),
+        (("--skip-cli",), False, True),
+    ])
+    def test_the_hand_off_passes_the_users_own_cli_flags_through(
+        self, machine, monkeypatch, capsys, flags, replace_cli, skip_cli,
+    ):
+        calls = self._hand_off(monkeypatch, machine)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--unattended", *flags)
+
+        assert code == 0, captured.err
+        ((command, request, kwargs),) = calls
+        assert command == "brain.upgrade"
+        assert (request["replace_cli"], request["skip_cli"]) == (replace_cli, skip_cli)
+        assert request["acknowledge_global_cli_cutover"] is False
+        assert kwargs["source_root"] == REPO_ROOT
+        assert machine.installs == [] and captured.err == ""
+        assert (machine.vault / ".brain-core/VERSION").read_text() == "0.76.0\n"
+
+    def test_the_hand_off_asks_for_the_floor_acknowledgement_before_handing_off(
+        self, machine, monkeypatch, capsys, tmp_path,
+    ):
+        events = []
+        machine.register(("selected", machine.vault), ("old", _below_floor_brain(tmp_path)))
+        machine.state["installed"] = self._installed("0.76.0", floor=None)
+        calls = self._hand_off(monkeypatch, machine)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        monkeypatch.setattr("builtins.input", lambda question: events.append(("asked", len(calls))) or "y")
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        assert code == 0, captured.err
+        assert events == [("asked", 0)]
+        assert "  - old" in captured.err
+        assert calls[0][1]["acknowledge_global_cli_cutover"] is True
+        assert calls[0][1]["replace_cli"] is False
+
+    def test_an_interactive_hand_off_with_nothing_to_acknowledge_sends_no_consent(self, machine, monkeypatch, capsys):
+        calls = self._hand_off(monkeypatch, machine)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+        def never_asked(_question):
+            raise AssertionError("nothing needs acknowledging")
+
+        monkeypatch.setattr("builtins.input", never_asked)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault)
+
+        assert code == 0, captured.err
+        assert calls[0][1]["acknowledge_global_cli_cutover"] is False
+
+    def test_an_unattended_hand_off_leaves_the_floor_refusal_to_the_launcher(
+        self, machine, monkeypatch, capsys, tmp_path,
+    ):
+        machine.register(("selected", machine.vault), ("old", _below_floor_brain(tmp_path)))
+        machine.state["installed"] = self._installed("0.76.0", floor=None)
+        calls = self._hand_off(monkeypatch, machine)
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--unattended")
+
+        assert code == 0, captured.err
+        assert calls[0][1]["acknowledge_global_cli_cutover"] is False
+
+    def test_the_hand_off_routes_to_the_sources_own_launcher(self, machine, monkeypatch, capsys):
+        from types import SimpleNamespace
+
+        from _bootstrap import machine_cli
+
+        runs = []
+        receipt = {"schema": "brain.command-result/1", "command": "brain.upgrade", "status": "ok"}
+        monkeypatch.setattr(machine_cli, "approvals_present", lambda home=None: True)
+        monkeypatch.setattr(machine_cli, "run_source_cli", lambda source_root, binary, argv, **options: runs.append(
+            (source_root, binary, argv)) or SimpleNamespace(returncode=0, stdout=json.dumps(receipt), stderr=""))
+
+        code, captured = self._main(monkeypatch, capsys, machine.vault, "--unattended", "--skip-cli")
+
+        assert code == 0, captured.err
+        assert [run[0] for run in runs] == [REPO_ROOT, REPO_ROOT]
+        assert all(run[1] == machine.cli for run in runs)
+        argv = runs[-1][2]
+        assert argv[:2] == ["upgrade", "--request-json"]
+        assert json.loads(argv[2])["skip_cli"] is True and json.loads(argv[2])["replace_cli"] is False
+        assert argv[argv.index("--vault") + 1] == str(machine.vault)
+
+    def test_the_hand_off_fails_early_for_a_source_without_its_cli_distribution(
+        self, source_and_vault, monkeypatch, capsys,
+    ):
+        from _bootstrap import machine_cli
+
+        source, vault = source_and_vault
+        monkeypatch.setattr(machine_cli, "approvals_present", lambda home=None: True)
+
+        def no_invoke(*_args, **_kwargs):
+            raise AssertionError("the hand-off must stop before invoking")
+
+        monkeypatch.setattr(machine_cli, "invoke", no_invoke)
+        monkeypatch.setattr(sys, "argv", ["upgrade.py", "--source", str(source), "--vault", str(vault)])
+        with pytest.raises(SystemExit) as exited:
+            upgrade.main()
+
+        assert exited.value.code == 1
+        assert "carries no Brain CLI distribution" in capsys.readouterr().err
+
+    def test_the_workspace_phase_runs_the_full_checkouts_own_launcher(self, tmp_path, monkeypatch):
+        from _bootstrap import machine_cli
+
+        vault = _make_minimal_upgrade_vault(tmp_path, version=CORE_VERSION)
+        calls = []
+        monkeypatch.setattr(upgrade, "_workspace_phase_has_work", lambda _vault: True)
+        monkeypatch.setattr(machine_cli, "invoke", lambda command, request, **kwargs: calls.append(
+            (command, kwargs)) or {"status": "ok", "result": {"complete": True}})
+
+        phase = upgrade._workspace_upgrade_phase(vault, str(REPO_ROOT / "src" / "brain-core"))
+
+        assert phase["outcome"] == "ok"
+        assert calls == [("workspace.upgrade", {"source_root": REPO_ROOT, "vault": vault, "dry_run": False})]

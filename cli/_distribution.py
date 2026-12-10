@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import hashlib
 import json
@@ -59,9 +59,11 @@ class InstalledDistribution:
     cleanup_recovery_paths: tuple[Path, ...] = ()
 
 
-def distribution_cutover_commit(installed: InstalledDistribution) -> dict[str, object]:
-    """Project one installed distribution into the shared cutover contract."""
+def distribution_cutover_commit(installed: InstalledDistribution | None) -> dict[str, object]:
+    """Project one applied refresh into the shared cutover contract; None is a kept CLI."""
 
+    if installed is None:
+        return {"status": "preserved", "message": "The shared Brain CLI was preserved."}
     return {
         "status": "committed",
         "cli_binary": str(installed.cli_binary),
@@ -144,8 +146,14 @@ def _install_distribution(
     _validate_source(source, cli_version, expected_brain_core_version)
     from _bootstrap.mcp_registration import require_launcher_capability
 
-    require_launcher_capability(binary, supports_stdio=(source / "cli/_mcp_stdio.py").is_file())
-    base_python = validate_bootstrap_python(bootstrap_python)
+    try:
+        require_launcher_capability(binary, supports_stdio=(source / "cli/_mcp_stdio.py").is_file())
+        base_python = validate_bootstrap_python(bootstrap_python)
+    except (OSError, ValueError, RuntimeError) as exc:
+        # Refused before anything was staged: a known no-effect outcome.
+        raise DistributionInstallError(
+            f"CLI distribution install refused before any change: {exc}", rollback_verified=True
+        ) from exc
     if binary.is_symlink():
         raise DistributionInstallError(
             "CLI binary cannot be a symlink", rollback_verified=True
@@ -339,6 +347,13 @@ class CliPolicy(Enum):
     REPLACE = "replace"    # refresh even at the same version
     SKIP = "skip"          # never change the CLI; report what it leaves
 
+    @classmethod
+    def from_flags(cls, *, skip: bool, replace: bool) -> CliPolicy:
+        """The policy a route's skip and replace requests name; they conflict."""
+        if skip and replace:
+            raise ValueError("skip_cli cannot be combined with replace_cli")
+        return cls.SKIP if skip else cls.REPLACE if replace else cls.PRESERVE
+
 
 class RefreshDecision(Enum):
     INSTALL = "install"
@@ -347,6 +362,7 @@ class RefreshDecision(Enum):
     REPLACE = "replace"
     CURRENT = "current"
     SKIPPED = "skipped"
+    NOT_INSTALLED = "not_installed"  # no CLI is installed and this route installs none unasked
 
 
 _CHANGES_CLI = frozenset({
@@ -374,8 +390,9 @@ class CliRefreshPlan:
     """A checked decision about the shared CLI, made before any change.
 
     ``preflight`` is the whole-registry preflight when the plan changes the CLI,
-    the selected-Brain preflight when it does not and a Brain is selected, and
-    None for an install that keeps the CLI.
+    the selected-Brain preflight when it keeps the CLI for a selected Brain
+    without a skip request, and None otherwise, including a plan that was only
+    decided.
     """
 
     source_root: Path
@@ -389,6 +406,127 @@ class CliRefreshPlan:
     @property
     def changes_cli(self) -> bool:
         return self.decision in _CHANGES_CLI
+
+    def report(self) -> CutoverPreflight:
+        """The preflight, or for a plan that ran none, a report that classifies no registered Brain."""
+        if self.preflight is not None:
+            return self.preflight
+        return unchecked_report(self.source_root, self.installed)
+
+
+@dataclass(frozen=True, slots=True)
+class CliRefreshRequest:
+    """What a route asks of the shared CLI. Deciding and preparing it change nothing.
+
+    An absent CLI is installed only when ``install_missing``: an upgrade
+    refreshes the CLI it finds and installs one only on an explicit replace.
+    """
+
+    source_root: Path
+    cli_binary: Path
+    policy: CliPolicy
+    selected_vault: Path | None = None
+    acknowledge_global_cli_cutover: bool = False
+    excluded_stale_brain_ids: tuple[str, ...] = ()
+    bootstrap_python: Path | None = None
+    install_missing: bool = True
+
+    def decide(self) -> CliRefreshPlan:
+        """Probe the installed CLI and decide, without a preflight: for a run that installs nothing.
+
+        ``CliRefreshRefused`` for an unreadable CLI or a backward replacement,
+        ``ValueError`` for an unreadable source contract.
+        """
+        source = self.source_root.resolve()
+        binary = self.cli_binary.expanduser().absolute()
+        core_version = source_interface_contract(source).brain_core_version
+        installed = _observe(binary)
+        decision = _decide(installed, core_version, self.policy, install_missing=self.install_missing)
+        warnings = _installed_warnings(installed, decision, core_version, binary)
+        return CliRefreshPlan(source, binary, decision, installed, None, warnings, self.bootstrap_python)
+
+    def prepare(self) -> CliRefreshPlan:
+        """Decide, then preflight: the plan a run that may install the refresh carries.
+
+        A refresh runs the whole-registry preflight. A kept CLI runs the
+        selected Brain's preflight, unless the CLI was skipped: a skipped CLI
+        is only probed, for the warning about what it leaves. Refusals raise
+        before any change: ``CutoverPreflightError`` from the preflight,
+        ``CliRefreshRefused`` from the decision, ``ValueError`` otherwise.
+        """
+        from _launcher.cutover import PreflightScope, preflight
+
+        decided = self.decide()
+        changes = decided.changes_cli
+        if changes and decided.cli_binary.is_symlink():
+            # The install replaces the binary in place and refuses a symlink, so refuse before any change.
+            raise CliRefreshRefused(
+                f"the shared Brain CLI at {decided.cli_binary} is a symlink to "
+                f"{os.path.realpath(decided.cli_binary)}; refresh the CLI at its real path, or leave it "
+                "unchanged with skip_cli (--skip-cli)")
+        # A skipped or missing CLI is only probed: nothing changes, so nothing needs a preflight.
+        if not changes and (self.selected_vault is None or self.policy is CliPolicy.SKIP
+                            or decided.decision is RefreshDecision.NOT_INSTALLED):
+            return decided
+        contract = source_interface_contract(decided.source_root)
+        installed = decided.installed
+        report = preflight(
+            scope=PreflightScope.REGISTRY if changes else PreflightScope.SELECTED,
+            selected_vault=self.selected_vault,
+            source_brain_core_version=contract.brain_core_version,
+            old_cli_version=installed_cli_identity(installed),
+            new_cli_version=contract.cli_version if changes else installed_cli_identity(installed),
+            interface_epoch=contract.interface_epoch,
+            proxy_protocol=contract.proxy_protocol,
+            acknowledge_global_cli_cutover=self.acknowledge_global_cli_cutover,
+            excluded_stale_brain_ids=self.excluded_stale_brain_ids,
+            previous_full_support_core_version=installed_floor(installed),
+            full_support_core_version=contract.full_support_core_version,
+        )
+        return replace(decided, preflight=report, warnings=decided.warnings + report.registry_warnings)
+
+
+def kept_cli(request: CliRefreshRequest) -> tuple[CliRefreshPlan | None, str | None]:
+    """For a run that installs nothing because its Core is already current: the refresh it leaves, unpreflighted.
+
+    A skipped CLI is judged as if refreshed when needed, so a CLI left behind
+    is reported once, with the one run that refreshes it. Returns the plan, or
+    None and why the CLI could not be checked.
+    """
+    judged = replace(request, policy=CliPolicy.PRESERVE) if request.policy is CliPolicy.SKIP else request
+    try:
+        return judged.decide(), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
+def refuse_ambiguous_refresh(plan: CliRefreshPlan) -> None:
+    """Refuse a refresh of one installed CLI while another is installed: it would stay behind, stale."""
+    if not plan.changes_cli:
+        return
+    from _bootstrap.machine_cli import other_cli_installations
+
+    others = other_cli_installations(plan.cli_binary)
+    if others:
+        raise CliRefreshRefused(
+            f"multiple global Brain CLI installations exist ({plan.cli_binary}, "
+            + ", ".join(str(path) for path in others)
+            + "); retain exactly one before refreshing it, or leave it unchanged with skip_cli (--skip-cli)")
+
+
+def unchecked_report(source_root: Path, installed: InstalledCli) -> CutoverPreflight:
+    """The report for a run that changes no CLI and checks no registry, from the source's contract."""
+    from _launcher.cutover import unchecked
+
+    contract = source_interface_contract(source_root)
+    return unchecked(
+        source_brain_core_version=contract.brain_core_version,
+        cli_version=installed_cli_identity(installed),
+        interface_epoch=contract.interface_epoch,
+        proxy_protocol=contract.proxy_protocol,
+        previous_full_support_core_version=installed_floor(installed),
+        full_support_core_version=contract.full_support_core_version,
+    )
 
 
 def source_interface_contract(source_root: Path) -> SourceInterfaceContract:
@@ -504,44 +642,20 @@ def prepare_cli_refresh(
     acknowledge_global_cli_cutover: bool = False,
     excluded_stale_brain_ids: tuple[str, ...] = (),
     bootstrap_python: Path | None = None,
+    install_missing: bool = True,
 ) -> CliRefreshPlan:
     """Probe the installed CLI, decide whether to refresh it, and preflight the result.
 
     This is the one refresh decision every install and upgrade route makes; it
     changes nothing. A refresh moves only forward: the CLI is refreshed when its
-    bundled Core is older than the source's, on request, or when it is absent or
-    structurally damaged. A refresh runs the whole-registry preflight; with a
-    selected Brain, keeping the CLI runs that Brain's preflight. Refusals raise
-    before any change: ``CutoverPreflightError`` from the preflight,
-    ``CliRefreshRefused`` for a backward replacement, ``ValueError`` otherwise.
+    bundled Core is older than the source's, on request, when it is
+    structurally damaged, or when it is absent and ``install_missing``. See
+    ``CliRefreshRequest.prepare`` for the preflight and the refusals.
     """
-    from _launcher.cutover import PreflightScope, preflight
-
-    source = source_root.resolve()
-    binary = cli_binary.expanduser().absolute()
-    contract = source_interface_contract(source)
-    installed = _observe(binary)
-    decision = _decide(installed, contract.brain_core_version, policy)
-    changes = decision in _CHANGES_CLI
-    report = None
-    if changes or selected_vault is not None:
-        report = preflight(
-            scope=PreflightScope.REGISTRY if changes else PreflightScope.SELECTED,
-            selected_vault=selected_vault,
-            source_brain_core_version=contract.brain_core_version,
-            old_cli_version=installed_cli_identity(installed),
-            new_cli_version=contract.cli_version if changes else installed_cli_identity(installed),
-            interface_epoch=contract.interface_epoch,
-            proxy_protocol=contract.proxy_protocol,
-            acknowledge_global_cli_cutover=acknowledge_global_cli_cutover,
-            excluded_stale_brain_ids=excluded_stale_brain_ids,
-            previous_full_support_core_version=installed_floor(installed),
-            full_support_core_version=contract.full_support_core_version,
-        )
-    warnings = _installed_warnings(installed, decision, contract.brain_core_version, binary)
-    if report is not None:
-        warnings += report.registry_warnings
-    return CliRefreshPlan(source, binary, decision, installed, report, warnings, bootstrap_python)
+    return CliRefreshRequest(
+        source_root, cli_binary, policy, selected_vault, acknowledge_global_cli_cutover,
+        excluded_stale_brain_ids, bootstrap_python, install_missing,
+    ).prepare()
 
 
 def apply_cli_refresh(plan: CliRefreshPlan) -> InstalledDistribution | None:
@@ -551,7 +665,8 @@ def apply_cli_refresh(plan: CliRefreshPlan) -> InstalledDistribution | None:
     return install_from_source(plan.source_root, plan.cli_binary, bootstrap_python=plan.bootstrap_python)
 
 
-def _decide(installed: InstalledCli, core_version: str, policy: CliPolicy) -> RefreshDecision:
+def _decide(installed: InstalledCli, core_version: str, policy: CliPolicy, *,
+            install_missing: bool = True) -> RefreshDecision:
     if policy is CliPolicy.SKIP:
         return RefreshDecision.SKIPPED
     if policy is CliPolicy.REPLACE:
@@ -563,12 +678,14 @@ def _decide(installed: InstalledCli, core_version: str, policy: CliPolicy) -> Re
             )
         return RefreshDecision.REPLACE
     if installed.state is CliState.ABSENT:
-        return RefreshDecision.INSTALL
+        return RefreshDecision.INSTALL if install_missing else RefreshDecision.NOT_INSTALLED
     if installed.state is CliState.DAMAGED:
         return RefreshDecision.REPAIR
     if installed.state is CliState.UNREADABLE:
         # An unreadable CLI never authorises replacement; only an explicit request does.
-        raise CliRefreshRefused(f"Existing CLI was preserved; inspect or explicitly replace it: {installed.reason}")
+        raise CliRefreshRefused(
+            "Existing CLI was preserved; inspect or explicitly replace it (replace_cli, --replace-cli), "
+            f"or leave it unchanged (skip_cli, --skip-cli): {installed.reason}")
     return RefreshDecision.REFRESH if _behind(installed, core_version) else RefreshDecision.CURRENT
 
 
@@ -590,7 +707,7 @@ def _installed_warnings(installed: InstalledCli, decision: RefreshDecision, core
     if decision is not RefreshDecision.SKIPPED:
         return ()
     left = f"The shared Brain CLI at {binary} was not refreshed"
-    remedy = "Refresh it by rerunning with replace_cli (--replace-cli)."
+    remedy = "Rerun without skip_cli (--skip-cli) to refresh it."
     if installed.state is CliState.UNREADABLE:
         return (f"{left} and could not be checked: {installed.reason}",)
     if installed.state is CliState.DAMAGED:

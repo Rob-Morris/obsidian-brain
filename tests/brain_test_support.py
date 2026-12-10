@@ -436,3 +436,18 @@ def launcher_context(tmp_path, root=None, folder=None, **kwargs):
         caller_dir=tmp_path.resolve(), home_dir=(tmp_path / "home").resolve(),
         cli_version="5.0.1", cli_binary=(tmp_path / "bin/brain").resolve(),
         current_vault=root, workspace_dir=folder, **kwargs)
+
+
+def isolate_machine_cli(monkeypatch, root):
+    """Point the machine CLI locator at ``root`` so no test inspects or replaces the developer's CLI.
+
+    Returns the user and system install locations, neither created.
+    """
+    from _bootstrap import machine_cli
+
+    user = Path(root) / "machine" / "user" / "bin" / "brain"
+    system = Path(root) / "machine" / "system" / "bin" / "brain"
+    monkeypatch.setattr(machine_cli, "_cli_on_path", lambda: None)
+    monkeypatch.setattr(machine_cli, "default_cli_location", lambda: user)
+    monkeypatch.setattr(machine_cli, "SYSTEM_CLI_LOCATION", system)
+    return user, system

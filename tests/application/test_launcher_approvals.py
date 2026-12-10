@@ -643,15 +643,16 @@ def test_distribution_replacement_with_managed_approvals(managed_distribution, n
 
 
 def test_distribution_replacement_preserves_pending_journal(managed_distribution):
-    from _distribution import install_from_source
+    from _distribution import DistributionInstallError, install_from_source
     from _launcher.approval_lifecycle import transition_path
 
     _, home, previous = managed_distribution
     journal = manager.journal_path(home)
     journal.write_text("pending recovery evidence\n")
     before = previous.cli_binary.read_bytes()
-    with pytest.raises(ValueError, match="Recover pending approval writes"):
+    with pytest.raises(DistributionInstallError, match="Recover pending approval writes") as refused:
         install_from_source(ROOT, previous.cli_binary)
+    assert refused.value.rollback_verified is True and refused.value.recovery_paths == ()
     assert journal.read_text() == "pending recovery evidence\n"
     assert previous.cli_binary.read_bytes() == before
     assert not transition_path(home).exists()

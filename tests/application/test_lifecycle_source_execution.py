@@ -65,6 +65,7 @@ def test_source_upgrade_uses_selected_helper_and_honest_cli_identity(
     (selected_source / "src/brain-core/scripts/upgrade.py").write_text(
         "from pathlib import Path\nfrom release_helper import MESSAGE\n"
         "def upgrade(vault, core, **kwargs):\n"
+        "    kwargs['prepare_cutover']()\n"
         "    return {'status':'ok', 'old_version':'0.55.0', "
         "'new_version':Path(core, 'VERSION').read_text().strip(), 'files_modified':[MESSAGE]}\n"
     )
@@ -97,9 +98,80 @@ def test_source_upgrade_uses_selected_helper_and_honest_cli_identity(
     assert result["files_modified"] == 1
     assert result["new_version"] == version
     assert result["preflight"]["old_cli_version"] == identity
-    assert result["preflight"]["new_cli_version"] == (read_cli_version_facts(selected_source).cli_version if replace_cli else identity)
+    # Replacement is explicit; a CLI bundling an older Core is refreshed when needed; a missing one is not installed.
+    refreshed = identity != "uninstalled"
+    assert result["preflight"]["new_cli_version"] == (read_cli_version_facts(selected_source).cli_version if refreshed else identity)
     assert binary.exists() is (identity != "uninstalled")
     assert (vault / ".brain-core/VERSION").read_text() == "0.55.0\n"
+
+
+@pytest.mark.parametrize(("request_fields", "bundled", "cli_step", "warning"), [
+    ({}, "0.76.0", "Would refresh the shared Brain CLI, which bundles an older Brain Core.", None),
+    ({"skip_cli": True}, "0.76.0", "Shared Brain CLI refresh skipped (skip_cli).", "was not refreshed"),
+    ({}, "source", "The shared Brain CLI is current and was preserved.", None),
+])
+def test_an_installed_cli_upgrade_runs_its_workspace_phase_with_the_selected_sources_rules(
+    selected_source, tmp_path, monkeypatch, capsys, request_fields, bundled, cli_step, warning,
+):
+    """The phase applies the target Core's rules, never the running installed CLI's bundle.
+
+    The installed CLI (this repository, A) hands the upgrade to the selected
+    source (B) in a child process whose imports are B's, so the workspace phase
+    runs B's launcher and Core modules whether A's CLI is refreshed, skipped or
+    already current.
+    """
+    version = (selected_source / "src/brain-core/VERSION").read_text().strip()
+    workspace = selected_source / "cli/_launcher/workspace.py"
+    workspace.write_text(workspace.read_text() + (
+        "\n\ndef invoke_upgrade_phase(context, *, dry_run=False, source_core=None):\n"
+        "    import _bootstrap.workspace_schema as schema\n"
+        "    return {'outcome': 'planned', 'message': 'phase ' + __file__ + ' rules ' + schema.__file__}\n"
+    ))
+    (selected_source / "src/brain-core/scripts/upgrade.py").write_text(
+        "from pathlib import Path\n"
+        "def upgrade(vault, core, **kwargs):\n"
+        "    kwargs['prepare_cutover']()\n"
+        "    phase = kwargs['workspace_callback'](dry_run=kwargs['dry_run'], source_core=Path(core))\n"
+        "    return {'status': 'ok', 'old_version': '0.76.0', "
+        "'new_version': Path(core, 'VERSION').read_text().strip(), 'workspace_upgrade': phase}\n"
+    )
+    report = json.dumps({
+        "schema": "brain.command-result/1", "command": "brain.version", "command_version": 2,
+        "status": "ok", "warnings": [], "committed_effects": [],
+        "result": {"cli_version": "6.3.0", "distributed_with_core_version": version if bundled == "source" else bundled,
+                   "full_support_core_version": "0.76.0", "launcher_catalogue_schema": "brain.launcher-catalogue/1",
+                   "launcher_catalogue_fingerprint": "sha256:0", "launcher_command_count": 1},
+    })
+    binary = tmp_path / "brain"
+    binary.write_text(f"#!/bin/sh\nprintf '%s\\n' '{report}'\n")
+    binary.chmod(0o755)
+    vault = tmp_path / "vault"
+    (vault / ".brain-core").mkdir(parents=True)
+    (vault / ".brain-core/VERSION").write_text("0.76.0\n")
+    registry = tmp_path / "config/brain/vaults"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(f"# brain registry v2\ntest\tlocal\t{vault}\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("BRAIN_CLI_BINARY", str(binary))
+    monkeypatch.setenv("BRAIN_CLI_DISTRIBUTION_ROOT", str(REPO))
+    monkeypatch.delenv(machine_cli.LIFECYCLE_SOURCE_ENV, raising=False)
+
+    code = main.run(["upgrade", "--vault", str(vault), "--dry-run", "--json", "--request-json",
+                     json.dumps({"source_root": str(selected_source), **request_fields})])
+
+    captured = capsys.readouterr()
+    assert code == 0, captured
+    envelope = json.loads(captured.out)
+    steps = {step["name"]: step["message"] for step in envelope["result"]["post_commit_reconciliation"]}
+    assert steps["workspace_upgrade"] == (
+        f"phase {selected_source.resolve() / 'cli/_launcher/workspace.py'} "
+        f"rules {selected_source.resolve() / 'src/brain-core/scripts/_bootstrap/workspace_schema.py'}")
+    assert steps["shared_cli"] == cli_step
+    warnings = [item["message"] for item in envelope["warnings"]]
+    if warning is None:
+        assert warnings == []
+    else:
+        assert len(warnings) == 1 and warning in warnings[0]
 
 
 def test_source_child_refuses_a_lost_pin_without_acquiring(selected_source, tmp_path):

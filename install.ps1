@@ -138,6 +138,7 @@ if (Test-Path -LiteralPath (Join-Path $VaultPath ".brain-core")) {
     $upgradeArgs = @((Join-Path $repoRoot "src/brain-core/scripts/upgrade.py"), "--source", (Join-Path $repoRoot "src/brain-core"), "--vault", $VaultPath)
     if ($NonInteractive) { $upgradeArgs += "--unattended" }
     if ($ReplaceCli) { $upgradeArgs += "--replace-cli" }
+    if ($SkipCli) { $upgradeArgs += "--skip-cli" }
     $upgradeArgs += $cutoverConsent
     & $python @upgradeArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

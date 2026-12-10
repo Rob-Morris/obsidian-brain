@@ -977,6 +977,30 @@ def test_install_reads_the_equal_version_preview_in_every_envelope(tmp_path, pre
         assert not re_applied, "nothing else may fall through to the re-apply"
 
 
+def test_an_already_current_install_shows_the_cli_refresh_it_left(tmp_path):
+    """No Core upgrade runs, so no CLI refresh does either; the installer passes on what was left and its fix."""
+    fix = ("The shared Brain CLI at /home/bin/brain needs a refresh (refresh), but Brain Core is already current, "
+           "so no upgrade transaction installs it. Re-apply Core and refresh the CLI together with: "
+           "brain upgrade --vault /vault --request-json '{\"force\":true,\"version\":\"1.0.1\"}'")
+    preview = json.dumps({"status": "skipped", "message": "Already at 1.0.1.",
+                          "cli_refresh": {"decision": "refresh", "cli_binary": "/home/bin/brain", "warnings": [fix]}})
+    source = tmp_path / "source"
+    source.mkdir()
+    _copy_source_checkout(source)
+    (source / "src" / "brain-core" / "VERSION").write_text("1.0.1\n")
+    _recording_upgrade_script(source, preview=preview)
+    target = _installed_vault(tmp_path, "1.0.1")
+
+    result = subprocess.run(
+        ["bash", "install.sh", "--non-interactive", "--skip-mcp", str(target)],
+        cwd=source, capture_output=True, text=True, timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "already at v1.0.1. No core upgrade needed" in result.stderr
+    assert f"Warning: {fix}" in result.stderr
+
+
 def test_install_shows_the_preview_stderr_when_it_is_refused(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
@@ -1087,7 +1111,9 @@ def test_install_preserves_cli_at_an_equal_version(tmp_path):
     assert result.returncode == 0
     assert "--skip-cli cannot be used" not in result.stderr
     assert (target / "upgrade-args.txt").exists()
-    assert "--replace-cli" not in (target / "upgrade-args.txt").read_text()
+    upgrade_args = (target / "upgrade-args.txt").read_text()
+    assert "--replace-cli" not in upgrade_args
+    assert "--skip-cli" in upgrade_args, "upgrade.py refreshes when needed unless the installer's skip reaches it"
 
 
 def test_install_does_not_prompt_for_an_equal_version_re_apply(tmp_path):
@@ -1272,3 +1298,5 @@ def test_windows_upgrade_routes_before_unused_fresh_mcp_choices():
     upgrade = script.index('if (Test-Path -LiteralPath (Join-Path $VaultPath ".brain-core"))')
     assert upgrade < script.index('if ($SkipMcp)')
     assert 'if ($SkipCli) { $argsList += "--skip-cli" }' in script
+    upgrade_route = script[upgrade:script.index('if ($SkipMcp)')]
+    assert 'if ($SkipCli) { $upgradeArgs += "--skip-cli" }' in upgrade_route

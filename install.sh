@@ -232,6 +232,9 @@ build_upgrade_cmd() {
     if [ "$REPLACE_CLI" = true ]; then
         upgrade_cmd+=(--replace-cli)
     fi
+    if [ "$SKIP_CLI" = true ]; then
+        upgrade_cmd+=(--skip-cli)
+    fi
     if [ "$NON_INTERACTIVE" = true ]; then
         upgrade_cmd+=(--unattended)
     fi
@@ -758,8 +761,11 @@ result = data.get("result")
 status = result.get("status") if isinstance(result, dict) and "status" in result else data.get("status")
 print({"noop": "skipped", "planned": "ok"}.get(status, status))
 print(data.get("message") or (result.get("message") if isinstance(result, dict) else "") or (data.get("error") or {}).get("message", ""))
+for warning in (data.get("cli_refresh") or {}).get("warnings", []):
+    print(" ".join(str(warning).split()))
 ' 2>/dev/null || true)
             preview_message=$(printf '%s' "$preview_status" | sed -n '2p')
+            preview_cli_warnings=$(printf '%s' "$preview_status" | sed -n '3,$p')
             preview_status=$(printf '%s' "$preview_status" | sed -n '1p')
             if [ "$preview_rc" -ne 0 ]; then
                 cat "$preview_stderr" >&2
@@ -770,6 +776,10 @@ print(data.get("message") or (result.get("message") if isinstance(result, dict) 
             [ -n "$preview_status" ] || err "upgrade.py preview produced no result"
             if [ "$preview_status" = "skipped" ]; then
                 info "Brain is already at v$SOURCE_VERSION. No core upgrade needed."
+                # The shared CLI is not refreshed without a Core upgrade; say what it leaves and its fix.
+                while IFS= read -r cli_warning; do
+                    [ -n "$cli_warning" ] && warn "$cli_warning"
+                done <<< "$preview_cli_warnings"
                 configure_existing_approvals
                 exit 0
             fi

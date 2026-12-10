@@ -218,7 +218,8 @@ def preflight(
                          if os.path.realpath(entries[brain_id].value) == str(selected))
         raise CutoverPreflightError(
             "the selected Brain is not present in the complete local registry"
-            + (f"; it is the stale row {explanations[drifted[0]]}" if drifted else "")
+            + (f"; it is the stale row {explanations[drifted[0]]}" if drifted
+               else f"; register it first: {vault_registry.register_guidance(selected)}")
         )
     below_floor = tuple(
         item for item in classified if floor_raised and not item.selected and item.requires_recovery_cli
@@ -237,24 +238,64 @@ def preflight(
             + ". Upgrade them first, or acknowledge these IDs (acknowledge_global_cli_cutover) to proceed."
         )
     return CutoverPreflight(
-        str(registry),
-        scope is PreflightScope.REGISTRY,
-        selected_ids,
-        tuple(classified),
-        affected,
-        exclusions,
-        tuple(remote),
-        source_brain_core_version,
-        old_cli_version,
-        new_cli_version,
-        interface_epoch,
-        proxy_protocol,
-        _CLI2_REMOVED_SURFACES if cli2_cutover else (),
-        _RESTART_ACTIONS + (_CLI2_RESTART_ACTIONS if cli2_cutover else ()),
-        previous_full_support_core_version,
-        full_support_core_version,
-        floor_raised,
-        registry_warnings,
+        registry_path=str(registry),
+        registry_complete=scope is PreflightScope.REGISTRY,
+        selected_brain_ids=selected_ids,
+        classified_brains=tuple(classified),
+        affected_brain_ids=affected,
+        excluded_stale_brain_ids=exclusions,
+        remote_brain_ids=tuple(remote),
+        source_brain_core_version=source_brain_core_version,
+        old_cli_version=old_cli_version,
+        new_cli_version=new_cli_version,
+        interface_epoch=interface_epoch,
+        proxy_protocol=proxy_protocol,
+        removed_surfaces=_CLI2_REMOVED_SURFACES if cli2_cutover else (),
+        restart_actions=_RESTART_ACTIONS + (_CLI2_RESTART_ACTIONS if cli2_cutover else ()),
+        previous_full_support_core_version=previous_full_support_core_version,
+        full_support_core_version=full_support_core_version,
+        floor_raised=floor_raised,
+        registry_warnings=registry_warnings,
+    )
+
+
+def unchecked(
+    *,
+    source_brain_core_version: str,
+    cli_version: str,
+    interface_epoch: int,
+    proxy_protocol: int,
+    previous_full_support_core_version: str,
+    full_support_core_version: str,
+) -> CutoverPreflight:
+    """The report of a run that changes no CLI and reads no registry: it classifies no Brain.
+
+    A run that skips the CLI, or whose Core is already current, has nothing a
+    preflight could protect, yet its result still reports the contract it
+    would move to.
+    """
+    import vault_registry
+
+    floor = _version(full_support_core_version, "new CLI full-support floor")
+    return CutoverPreflight(
+        registry_path=str(vault_registry.registry_path()),
+        registry_complete=False,
+        selected_brain_ids=(),
+        classified_brains=(),
+        affected_brain_ids=(),
+        excluded_stale_brain_ids=(),
+        remote_brain_ids=(),
+        source_brain_core_version=source_brain_core_version,
+        old_cli_version=cli_version,
+        new_cli_version=cli_version,
+        interface_epoch=interface_epoch,
+        proxy_protocol=proxy_protocol,
+        removed_surfaces=(),
+        restart_actions=_RESTART_ACTIONS,
+        previous_full_support_core_version=previous_full_support_core_version,
+        full_support_core_version=full_support_core_version,
+        floor_raised=floor > _version(previous_full_support_core_version, "installed CLI full-support floor"),
+        registry_warnings=(),
     )
 
 

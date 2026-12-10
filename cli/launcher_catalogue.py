@@ -283,7 +283,7 @@ LAUNCHER_CATALOGUE = LauncherCatalogue(
                 ),
                 LauncherEntry(
                     "brain.upgrade",
-                    5,
+                    6,
                     "_launcher.lifecycle:upgrade",
                     ("brain", "upgrade"),
                     "operator",

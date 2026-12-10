@@ -24,6 +24,7 @@ import pytest
 
 from _bootstrap import upgrade_journal
 from _bootstrap.upgrade_journal import RecoveryStore, UpgradeJournal
+from brain_test_support import isolate_machine_cli
 import upgrade
 from test_upgrade_migrations import _REAL_SCRIPTS, _counter_migration, _make_source, _make_vault
 
@@ -37,7 +38,7 @@ def _close_machine_state(tmp_path, monkeypatch, fake_home):
     from _bootstrap import mcp_transport
 
     monkeypatch.setattr(mcp_transport, "delegate_machine_command", lambda *args, **kwargs: {"status": "ok", "committed_effects": []})
-    monkeypatch.setattr(upgrade, "CLI_TARGET_LOCATIONS", (tmp_path / "machine" / "bin" / "brain",))
+    isolate_machine_cli(monkeypatch, tmp_path)
     monkeypatch.setattr(
         upgrade,
         "_ensure_central_runtime",

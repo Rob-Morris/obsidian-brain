@@ -120,6 +120,43 @@ def _probe_reports(monkeypatch, installed=None):
     monkeypatch.setattr(_distribution, "probe_cli", lambda _binary: installed or _installed_cli())
 
 
+def _emulated(upgrader):
+    """A fake upgrader honouring the real one's preparation hook, which runs only for a run that applies.
+
+    The commit step prepares on first use, as the real upgrader prepares before
+    committing; a fake result that applies without committing (a dry run) is
+    prepared afterwards. A skipped or Core-skipped result never prepares. A
+    refused preparation becomes the real upgrader's no-effect refusal.
+    """
+    fake = upgrader.upgrade
+
+    def refusal(exc):
+        return {"status": "error", "reason": "cutover_preflight", "rollback_verified": True,
+                "message": f"Upgrade refused — {exc}"}
+
+    def upgrade(*args, **kwargs):
+        prepare = kwargs.get("prepare_cutover")
+        if prepare is None:
+            return fake(*args, **kwargs)
+        prepared = []
+
+        def commit(result):
+            if not prepared:
+                prepared.append(prepare())
+            return prepared[0](result)
+
+        try:
+            result = fake(*args, **{**kwargs, "commit_callback": None if kwargs["dry_run"] else commit})
+            applies = result.get("status") in {"ok", "partial"} and not result.get("core_skipped")
+            if applies and not prepared:
+                prepared.append(prepare())
+        except (OSError, ValueError) as exc:
+            return refusal(exc)
+        return result
+
+    return type("Upgrade", (), {"upgrade": staticmethod(upgrade)})
+
+
 def _raw_install(target, *, error=False):
     steps = [
         {"name": "vault_scaffold", "status": "changed", "message": "installed"},
@@ -393,7 +430,7 @@ def test_upgrade_projects_dry_run_and_closed_policies(tmp_path, monkeypatch):
     monkeypatch.setattr(
         lifecycle,
         "_load_upgrade",
-        lambda _core: type("Upgrade", (), {"upgrade": staticmethod(fake_upgrade)}),
+        lambda _core: _emulated(type("Upgrade", (), {"upgrade": staticmethod(fake_upgrade)})),
     )
     result = _invocation(tmp_path, vault=vault, dry_run=True).invoke(
         BrainUpgradeRequest(
@@ -428,7 +465,7 @@ def test_upgrade_success_receipts_core_and_error_is_unknown(tmp_path, monkeypatc
     monkeypatch.setattr(
         lifecycle,
         "_load_upgrade",
-        lambda _core: type(
+        lambda _core: _emulated(type(
             "Upgrade",
             (),
             {
@@ -444,7 +481,7 @@ def test_upgrade_success_receipts_core_and_error_is_unknown(tmp_path, monkeypatc
                     }
                 )
             },
-        ),
+        )),
     )
     success = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(replace_cli=True))
     assert success.status == "ok", success
@@ -457,7 +494,7 @@ def test_upgrade_success_receipts_core_and_error_is_unknown(tmp_path, monkeypatc
     monkeypatch.setattr(
         lifecycle,
         "_load_upgrade",
-        lambda _core: type(
+        lambda _core: _emulated(type(
             "Upgrade",
             (),
             {
@@ -469,7 +506,7 @@ def test_upgrade_success_receipts_core_and_error_is_unknown(tmp_path, monkeypatc
                     }
                 )
             },
-        ),
+        )),
     )
     failed = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest())
     assert failed.error.code is ErrorCode.COMMAND_OUTCOME_UNKNOWN
@@ -486,7 +523,7 @@ def test_upgrade_fails_closed_when_external_rollback_is_not_proven(
     monkeypatch.setattr(
         lifecycle,
         "_load_upgrade",
-        lambda _core: type(
+        lambda _core: _emulated(type(
             "Upgrade",
             (),
             {
@@ -504,7 +541,7 @@ def test_upgrade_fails_closed_when_external_rollback_is_not_proven(
                     }
                 )
             },
-        ),
+        )),
     )
 
     result = _invocation(
@@ -534,7 +571,7 @@ def test_verified_upgrade_rollback_with_residual_staging_is_known_partial(
     monkeypatch.setattr(
         lifecycle,
         "_load_upgrade",
-        lambda _core: type(
+        lambda _core: _emulated(type(
             "Upgrade",
             (),
             {
@@ -552,7 +589,7 @@ def test_verified_upgrade_rollback_with_residual_staging_is_known_partial(
                     }
                 )
             },
-        ),
+        )),
     )
 
     result = _invocation(
@@ -649,7 +686,7 @@ def test_upgrade_partial_carries_typed_cli_cleanup_recovery_paths(
     monkeypatch.setattr(
         lifecycle,
         "_load_upgrade",
-        lambda _core: type("Upgrade", (), {"upgrade": staticmethod(fake_upgrade)}),
+        lambda _core: _emulated(type("Upgrade", (), {"upgrade": staticmethod(fake_upgrade)})),
     )
 
     result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(replace_cli=True))
@@ -706,7 +743,7 @@ def _fake_upgrader(monkeypatch, result_factory):
     monkeypatch.setattr(
         lifecycle,
         "_load_upgrade",
-        lambda _core: type("Upgrade", (), {"upgrade": staticmethod(fake_upgrade)}),
+        lambda _core: _emulated(type("Upgrade", (), {"upgrade": staticmethod(fake_upgrade)})),
     )
     return calls
 
@@ -755,16 +792,16 @@ def test_upgrade_content_ahead_refusal_is_a_no_effect_conflict(tmp_path, monkeyp
     assert receipts.values[-1].state is ReceiptState.NONE
 
 
-def test_upgrade_downgrade_is_refused_by_preflight_before_the_upgrader_loads(tmp_path, monkeypatch):
+def test_upgrade_downgrade_is_refused_by_the_cli_preflight_with_no_effect(tmp_path, monkeypatch):
     vault = _vault(tmp_path, version="9.9.9")
     _register(monkeypatch, tmp_path, vault)
-    calls = _fake_upgrader(monkeypatch, lambda _kwargs: {"status": "ok"})
+    _probe_reports(monkeypatch)
+    _fake_upgrader(monkeypatch, lambda _kwargs: {"status": "ok"})
 
     result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(force=True))
 
-    assert result.error.code is ErrorCode.CONFLICT
+    assert result.error.code is ErrorCode.CONFLICT and result.effects == "none"
     assert "newer than this CLI distribution" in result.error.message
-    assert calls == []
 
 
 def test_upgrade_force_on_a_same_version_vault_projects_no_migrations(tmp_path, monkeypatch):
@@ -1111,7 +1148,7 @@ def test_outer_upgrade_does_not_point_to_stale_upgrade_log(tmp_path, monkeypatch
     assert 'Folder outcomes:' not in result.error.message
 
 
-def test_upgrade_preserves_shared_cli_and_unrelated_newer_brain(tmp_path, monkeypatch):
+def test_upgrade_preserves_a_current_shared_cli_and_unrelated_newer_brain(tmp_path, monkeypatch):
     vault = _vault(tmp_path)
     _register(monkeypatch, tmp_path, vault)
     other = tmp_path / "other"
@@ -1122,6 +1159,8 @@ def test_upgrade_preserves_shared_cli_and_unrelated_newer_brain(tmp_path, monkey
     binary = tmp_path / "bin/brain"
     binary.parent.mkdir()
     binary.write_bytes(b"healthy shared CLI fixture")
+    _probe_reports(monkeypatch)
+    calls = _record_cli_install(monkeypatch, tmp_path)
     _fake_upgrader(monkeypatch, lambda kwargs: _ok_result(kwargs))
 
     result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest())
@@ -1133,7 +1172,9 @@ def test_upgrade_preserves_shared_cli_and_unrelated_newer_brain(tmp_path, monkey
     assert result.result.preflight.affected_brain_ids == ()
     assert result.result.cli_distribution_fingerprint is None
     assert [effect.subject for effect in result.committed_effects] == [f"upgrade:{vault}"]
-    assert any(step.name == "shared_cli" and step.status is LifecycleStatus.NOOP for step in result.result.post_commit_reconciliation)
+    assert calls == [] and result.warnings == ()
+    assert result.result.post_commit_reconciliation[-1] == lifecycle.LifecycleStep(
+        "shared_cli", LifecycleStatus.NOOP, "The shared Brain CLI is current and was preserved.")
 
 
 def test_upgrade_requires_preservation_callback_before_reporting_commit(tmp_path, monkeypatch):
@@ -1315,18 +1356,360 @@ def test_upgrade_replacement_warns_of_a_stale_row_when_the_floor_does_not_rise(t
     assert len(stale) == 1 and "brain registry remove-stale" in stale[0].message
 
 
-def test_upgrade_that_keeps_the_cli_runs_the_selected_preflight_and_reports_a_behind_cli(tmp_path, monkeypatch):
+def test_upgrade_with_skip_cli_only_probes_keeps_an_older_cli_and_reports_it(tmp_path, monkeypatch):
     vault = _vault(tmp_path, CORE_VERSION)
-    _registry_rows(monkeypatch, tmp_path, ("selected", vault), ("gone", (tmp_path / "gone").resolve()))
+    # No row for the selected vault: a skipped CLI runs no preflight that could refuse it.
+    _registry_rows(monkeypatch, tmp_path, ("gone", (tmp_path / "gone").resolve()))
     _probe_reports(monkeypatch, _installed_cli("0.76.0"))
     calls = _record_cli_install(monkeypatch, tmp_path)
     _fake_upgrader(monkeypatch, lambda kwargs: (
         kwargs["commit_callback"]({}) and {"status": "ok", "old_version": CORE_VERSION, "new_version": CORE_VERSION}))
 
-    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest())
+    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(skip_cli=True))
 
     assert result.status == "ok", result
     assert calls == []
+    assert result.result.cli_distribution_fingerprint is None
     assert result.result.preflight.registry_complete is False
-    assert result.result.preflight.registry_warnings == (), "a kept CLI classifies only the selected Brain"
-    assert any("bundles Brain Core 0.76.0" in warning.message for warning in result.warnings)
+    assert result.result.preflight.selected_brain_ids == () and result.result.preflight.registry_warnings == ()
+    behind = [warning for warning in result.warnings if "bundles Brain Core 0.76.0" in warning.message]
+    assert len(behind) == 1 and behind[0].code is WarningCode.FOLLOW_UP_REQUIRED
+    assert result.result.post_commit_reconciliation[-1] == lifecycle.LifecycleStep(
+        "shared_cli", LifecycleStatus.NOOP, "Shared Brain CLI refresh skipped (skip_cli).")
+
+
+def test_upgrade_skip_and_replace_are_conflicting_intents():
+    with pytest.raises(ValueError, match="cannot be combined"):
+        BrainUpgradeRequest(skip_cli=True, replace_cli=True)
+    with pytest.raises(ValueError, match="boolean"):
+        BrainUpgradeRequest(skip_cli="yes")
+
+
+# ---------------------------------------------------------------------------
+# brain.upgrade refreshes the shared CLI when needed, inside the Core transaction
+# ---------------------------------------------------------------------------
+
+def _transaction_recorder(monkeypatch, *, old_version="0.76.0"):
+    """A Core upgrade that runs the coordinated commit callback, recording what it saw."""
+    seen = []
+
+    def upgrade(kwargs):
+        seen.append(kwargs)
+        if kwargs["dry_run"]:
+            return {"status": "ok", "old_version": old_version, "new_version": CORE_VERSION}
+        return {"status": "ok", "old_version": old_version, "new_version": CORE_VERSION,
+                "files_modified": ["VERSION"], "cutover_commit": kwargs["commit_callback"]({})}
+
+    _fake_upgrader(monkeypatch, upgrade)
+    return seen
+
+
+def test_upgrade_refreshes_an_older_cli_through_the_registry_preflight_inside_the_transaction(tmp_path, monkeypatch):
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    seen = _transaction_recorder(monkeypatch)
+    invocation = _invocation(tmp_path, vault=vault)
+
+    result = invocation.invoke(BrainUpgradeRequest())
+
+    assert result.status == "ok", result
+    assert calls == [(REPO_ROOT.resolve(), invocation._context.cli_binary)]
+    assert seen[0]["commit_callback"] is not None, "the refresh is installed by the Core transaction's commit step"
+    assert result.result.preflight.registry_complete is True
+    assert result.result.preflight.new_cli_version != result.result.preflight.old_cli_version
+    assert result.result.cli_distribution_fingerprint == "sha256:abc"
+    assert [effect.subject for effect in result.committed_effects] == [
+        f"upgrade:{vault}", f"file:{invocation._context.cli_binary}", f"directory:{(tmp_path / 'lib/brain-cli/new').resolve()}"]
+    assert result.result.post_commit_reconciliation[-1] == lifecycle.LifecycleStep(
+        "shared_cli", LifecycleStatus.CHANGED, "Did refresh the shared Brain CLI, which bundles an older Brain Core.")
+    assert result.warnings == ()
+
+
+def test_the_refreshed_cli_is_the_source_distribution_and_reports_the_target_core(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    _transaction_recorder(monkeypatch)
+    invocation = _invocation(tmp_path, vault=vault)
+    binary = invocation._context.cli_binary
+
+    result = invocation.invoke(BrainUpgradeRequest())
+
+    assert result.status == "ok", result
+    report = subprocess.run([str(binary), "version", "--json"], capture_output=True, text=True, timeout=60,
+                            env={**os.environ, "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]})
+    assert report.returncode == 0, report.stderr
+    assert json.loads(report.stdout)["result"]["distributed_with_core_version"] == CORE_VERSION
+    assert result.result.cli_distribution_fingerprint.startswith("sha256:")
+
+
+def test_upgrade_dry_run_plans_the_refresh_and_changes_nothing(tmp_path, monkeypatch):
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    _transaction_recorder(monkeypatch)
+
+    result = _invocation(tmp_path, vault=vault, dry_run=True).invoke(BrainUpgradeRequest())
+
+    assert result.status == "ok", result
+    assert calls == [] and result.committed_effects == ()
+    assert result.result.preflight.registry_complete is True
+    assert result.result.post_commit_reconciliation[-1] == lifecycle.LifecycleStep(
+        "shared_cli", LifecycleStatus.PLANNED, "Would refresh the shared Brain CLI, which bundles an older Brain Core.")
+
+
+def test_upgrade_never_installs_a_missing_cli_unless_asked(tmp_path, monkeypatch):
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    _transaction_recorder(monkeypatch)
+    invocation = _invocation(tmp_path, vault=vault)
+    assert not invocation._context.cli_binary.exists()
+
+    result = invocation.invoke(BrainUpgradeRequest())
+
+    assert result.status == "ok", result
+    assert calls == []
+    assert result.result.preflight.new_cli_version == "uninstalled"
+    assert result.result.post_commit_reconciliation[-1].message == (
+        "No shared Brain CLI is installed; an upgrade installs one only with replace_cli.")
+
+
+def test_an_unreadable_cli_refuses_the_upgrade_before_any_change_unless_skipped(tmp_path, monkeypatch):
+    import _distribution
+
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+
+    def unreadable(_binary):
+        raise ValueError("version --json exited 1")
+
+    monkeypatch.setattr(_distribution, "probe_cli", unreadable)
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    _transaction_recorder(monkeypatch)
+
+    refused = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest())
+
+    assert refused.status == "error" and refused.effects == "none", refused
+    assert "replace_cli" in refused.error.message and "skip_cli" in refused.error.message
+    assert calls == [], "a refusal installs nothing"
+
+    skipped = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(skip_cli=True))
+
+    assert skipped.status == "ok", skipped
+    assert calls == []
+    assert any("could not be checked: version --json exited 1" in warning.message for warning in skipped.warnings)
+
+
+def test_upgrade_refuses_a_floor_raising_refresh_before_any_change_until_acknowledged(tmp_path, monkeypatch):
+    vault = _vault(tmp_path, "0.76.0")
+    old = (tmp_path / "old").resolve()
+    (old / ".brain-core").mkdir(parents=True)
+    (old / ".brain-core/VERSION").write_text("0.75.0\n")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault), ("old", old))
+    # A CLI from before enforcement reports its floor as advisory, so it counts as the 0.55.0 boundary.
+    _probe_reports(monkeypatch, _installed_cli("0.76.0", floor=None))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    _transaction_recorder(monkeypatch)
+
+    for dry_run in (True, False):
+        refused = _invocation(tmp_path, vault=vault, dry_run=dry_run).invoke(BrainUpgradeRequest())
+        assert refused.status == "error" and refused.effects == "none", refused
+        assert "raises the full-support floor" in refused.error.message
+        assert "old (Core 0.75.0): brain upgrade --brain old" in refused.error.message
+    assert calls == [], "a refusal installs nothing"
+    assert (vault / ".brain-core/VERSION").read_text() == "0.76.0\n"
+
+    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(acknowledge_global_cli_cutover=True))
+
+    assert result.status == "ok", result
+    assert len(calls) == 1
+    assert result.result.preflight.floor_raised is True
+    assert result.result.preflight.affected_brain_ids == ("old",)
+    assert (old / ".brain-core/VERSION").read_text() == "0.75.0\n", "an acknowledged Brain is left recovery-only"
+
+
+def test_a_failed_cli_install_rolls_the_core_back(tmp_path, monkeypatch, fake_home):
+    """Through the real Core: the CLI install is the transaction's commit step, so its failure restores the Core."""
+    import shutil
+
+    import _distribution
+    from test_upgrade import _make_minimal_upgrade_vault
+
+    vault = _make_minimal_upgrade_vault(tmp_path, version="0.76.0").resolve()
+    shutil.rmtree(vault / ".brain-core")
+    shutil.copytree(REPO_ROOT / "src" / "brain-core", vault / ".brain-core",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+    (vault / ".brain-core" / "VERSION").write_text("0.76.0\n")
+    _register(monkeypatch, tmp_path, vault)
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    before = {path.relative_to(vault).as_posix(): path.read_bytes()
+              for path in sorted((vault / ".brain-core").rglob("*")) if path.is_file()}
+
+    def failed_install(*_args, **_kwargs):
+        raise _distribution.DistributionInstallError("CLI distribution install failed: disk full", rollback_verified=True)
+
+    monkeypatch.setattr(_distribution, "install_from_source", failed_install)
+
+    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(
+        definition_sync=UpgradePolicy.DISABLE, dependency_sync=UpgradePolicy.DISABLE))
+
+    assert result.status == "error", result
+    assert result.effects == "none" and result.error.code is ErrorCode.CONFLICT
+    assert "coordinated cutover commit failed" in result.error.message and "disk full" in result.error.message
+    after = {path.relative_to(vault).as_posix(): path.read_bytes()
+             for path in sorted((vault / ".brain-core").rglob("*")) if path.is_file()}
+    assert after == before
+
+
+def test_a_current_core_never_refuses_over_a_refresh_it_cannot_install_and_its_fix_refreshes(
+    tmp_path, monkeypatch, fake_home,
+):
+    """Through the real Core: an already-current run only decides and reports; its fix re-applies with the CLI."""
+    import shlex
+    import shutil
+
+    from test_upgrade import _make_minimal_upgrade_vault
+
+    vault = _make_minimal_upgrade_vault(tmp_path, version=CORE_VERSION).resolve()
+    shutil.rmtree(vault / ".brain-core")
+    shutil.copytree(REPO_ROOT / "src" / "brain-core", vault / ".brain-core",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+    old = (tmp_path / "old").resolve()
+    (old / ".brain-core").mkdir(parents=True)
+    (old / ".brain-core/VERSION").write_text("0.75.0\n")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault), ("old", old))
+    # A CLI from before enforcement bundling an older Core: its refresh raises the floor over "old".
+    _probe_reports(monkeypatch, _installed_cli("0.76.0", floor=None))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    policies = dict(definition_sync=UpgradePolicy.DISABLE, dependency_sync=UpgradePolicy.DISABLE)
+
+    current = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(source_root=REPO_ROOT, **policies))
+
+    assert current.status == "ok", current
+    assert calls == []
+    assert current.result.post_commit_reconciliation[-1] == lifecycle.LifecycleStep(
+        "shared_cli", LifecycleStatus.NOOP, "Brain Core is already current, so the shared Brain CLI was not refreshed.")
+    assert current.result.preflight.registry_complete is False and current.result.preflight.affected_brain_ids == ()
+    (warning,) = [warning for warning in current.warnings if "needs a refresh (refresh)" in warning.message]
+    argv = shlex.split(warning.message.rsplit("together with: ", 1)[1])
+    assert argv[:4] == ["brain", "upgrade", "--vault", str(vault)]
+    fix = json.loads(argv[argv.index("--request-json") + 1])
+    assert fix == {"force": True, "source_root": str(REPO_ROOT)}, "the fix selects the same source again"
+
+    fixed = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(
+        force=fix["force"], source_root=Path(fix["source_root"]), acknowledge_global_cli_cutover=True, **policies))
+
+    assert fixed.status == "ok", fixed
+    assert len(calls) == 1
+    assert fixed.result.post_commit_reconciliation[-1].status is LifecycleStatus.CHANGED
+    assert fixed.result.preflight.affected_brain_ids == ("old",)
+
+
+def test_an_acquired_release_is_selected_again_by_its_version():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory)
+        (source / ".brain-source-receipt.json").write_text(json.dumps({"version": "0.77.0"}))
+        assert lifecycle._source_reselection(source) == {"version": "0.77.0"}
+        (source / ".brain-source-receipt.json").unlink()
+        assert lifecycle._source_reselection(source) == {"source_root": str(source)}
+
+
+def test_every_shared_cli_decision_has_its_wording():
+    import _distribution
+
+    assert set(lifecycle._shared_cli_actions()) == set(_distribution.RefreshDecision)
+
+
+def test_a_refused_commit_after_the_cli_installed_is_an_unknown_outcome_naming_the_cli(tmp_path, monkeypatch):
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    binary = str(tmp_path / "bin/brain")
+    distribution = str(tmp_path / "lib/brain-cli/new")
+    _fake_upgrader(monkeypatch, lambda kwargs: {
+        "status": "error", "reason": "branch_changed", "rollback_verified": False,
+        "message": "Vault branch guard refused the protected mutation (branch_changed).",
+        "cutover_commit": {"status": "committed", "cli_binary": binary, "distribution_root": distribution},
+        "recovery_paths": [str(tmp_path / "journal"), binary, distribution],
+    })
+
+    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest())
+
+    assert result.error.code is ErrorCode.COMMAND_OUTCOME_UNKNOWN and result.effects == "unknown"
+    assert {binary, distribution} <= set(result.error.details.recovery_paths)
+
+
+
+def test_a_brain_upgraded_after_a_refresh_of_its_own_carries_no_cli_part(tmp_path, monkeypatch):
+    """The per-Brain transaction a multi-Brain upgrade runs once its single CLI refresh has committed."""
+    from _distribution import CliState, InstalledCli, unchecked_report
+
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    commits = []
+    _fake_upgrader(monkeypatch, lambda kwargs: {
+        "status": "ok", "old_version": "0.76.0", "new_version": CORE_VERSION, "files_modified": ["VERSION"],
+        "cutover_commit": commits.append(kwargs["commit_callback"]({})) or commits[-1]})
+    report = unchecked_report(REPO_ROOT, InstalledCli(CliState.HEALTHY, "6.3.2", CORE_VERSION, "0.76.0"))
+    context = _invocation(tmp_path, vault=vault)._context
+
+    result = lifecycle._upgrade_selected_brain(
+        context, BrainUpgradeRequest(), vault=vault, core=REPO_ROOT / "src" / "brain-core", cli=None, preflight=report)
+
+    assert result.status == "ok", result
+    assert commits == [{"status": "preserved", "message": "The shared Brain CLI was preserved."}]
+    assert result.result.preflight is report
+    assert all(step.name != "shared_cli" for step in result.result.post_commit_reconciliation)
+    assert [effect.subject for effect in result.committed_effects] == [f"upgrade:{vault}"]
+
+
+def test_a_refresh_beside_another_installed_cli_is_refused_but_a_skip_is_not(tmp_path, monkeypatch):
+    from _bootstrap import machine_cli
+
+    vault = _vault(tmp_path, "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    calls = _record_cli_install(monkeypatch, tmp_path)
+    _transaction_recorder(monkeypatch)
+    invocation = _invocation(tmp_path, vault=vault)
+    other = tmp_path / "system/bin/brain"
+    monkeypatch.setattr(machine_cli, "cli_installations", lambda: (invocation._context.cli_binary, other))
+
+    refused = invocation.invoke(BrainUpgradeRequest())
+
+    assert refused.status == "error" and refused.effects == "none", refused
+    assert "multiple global Brain CLI installations exist" in refused.error.message
+    assert str(other) in refused.error.message and "skip_cli" in refused.error.message
+    assert calls == []
+
+    skipped = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(skip_cli=True))
+
+    assert skipped.status == "ok", skipped
+    assert calls == []
+
+
+def test_a_skipped_cli_behind_a_current_core_is_reported_with_the_one_fix(tmp_path, monkeypatch):
+    import shlex
+
+    vault = _vault(tmp_path, CORE_VERSION)
+    _registry_rows(monkeypatch, tmp_path, ("selected", vault))
+    _probe_reports(monkeypatch, _installed_cli("0.76.0"))
+    _fake_upgrader(monkeypatch, lambda _kwargs: {"status": "skipped", "old_version": CORE_VERSION,
+                                                 "new_version": CORE_VERSION, "message": "Already current."})
+
+    result = _invocation(tmp_path, vault=vault).invoke(BrainUpgradeRequest(skip_cli=True, source_root=REPO_ROOT))
+
+    assert result.status == "ok", result
+    (warning,) = result.warnings
+    assert "skip_cli" not in warning.message, "rerunning without skip_cli would only reach the same current Core"
+    argv = shlex.split(warning.message.rsplit("together with: ", 1)[1])
+    assert json.loads(argv[argv.index("--request-json") + 1]) == {"force": True, "source_root": str(REPO_ROOT)}

@@ -150,7 +150,7 @@ def test_probe_reports_absence_and_structural_damage(tmp_path):
 def test_an_unreadable_version_report_never_authorises_a_refresh(tmp_path, stdout, exit_code, reason):
     binary = _fake_cli(tmp_path, stdout=stdout, exit_code=exit_code, stderr="permission denied")
     before = binary.read_bytes()
-    with pytest.raises(ValueError, match="preserved; inspect or explicitly replace it") as refused:
+    with pytest.raises(ValueError, match=r"preserved; inspect or explicitly replace it \(replace_cli, --replace-cli\), or leave it unchanged \(skip_cli, --skip-cli\)") as refused:
         prepare_cli_refresh(REPO_ROOT, binary, policy=PRESERVE)
     assert isinstance(refused.value, CliRefreshRefused) and reason in str(refused.value)
     assert _distribution.main([str(REPO_ROOT), str(binary), "--when-needed"]) == EXIT_REFRESH_REFUSED
@@ -192,15 +192,38 @@ def test_a_cli_bundling_the_same_or_a_newer_core_is_preserved(tmp_path, core):
     assert not (tmp_path / "prefix" / "lib").exists()
 
 
-def test_a_selected_brain_gets_its_own_preflight_when_the_cli_is_kept(tmp_path):
+def test_a_selected_brain_gets_its_own_preflight_when_the_cli_is_kept_but_a_skipped_cli_is_only_probed(tmp_path):
     selected = _brain(tmp_path, "selected", CORE_VERSION)
     _registry(("selected", selected), _stale(tmp_path))
-    for policy, binary in ((PRESERVE, _fake_cli(tmp_path / "current", core=CORE_VERSION)),
-                           (SKIP, _fake_cli(tmp_path / "older"))):
-        plan = prepare_cli_refresh(REPO_ROOT, binary, policy=policy, selected_vault=selected)
-        assert not plan.changes_cli
-        assert plan.preflight.registry_complete is False
-        assert plan.preflight.selected_brain_ids == ("selected",)
+    kept = prepare_cli_refresh(REPO_ROOT, _fake_cli(tmp_path / "current", core=CORE_VERSION), policy=PRESERVE,
+                               selected_vault=selected)
+    assert not kept.changes_cli
+    assert kept.preflight.registry_complete is False
+    assert kept.preflight.selected_brain_ids == ("selected",)
+
+    skipped = prepare_cli_refresh(REPO_ROOT, _fake_cli(tmp_path / "older"), policy=SKIP, selected_vault=selected)
+    assert skipped.preflight is None and len(skipped.warnings) == 1
+    report = skipped.report()
+    assert (report.registry_complete, report.selected_brain_ids, report.classified_brains) == (False, (), ())
+    assert report.source_brain_core_version == CORE_VERSION
+
+
+def test_deciding_alone_never_reads_the_registry(tmp_path):
+    from _distribution import CliRefreshRequest
+
+    registry = Path(os.environ["XDG_CONFIG_HOME"]) / "brain" / "vaults"
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text("not a registry\n")
+    decided = CliRefreshRequest(REPO_ROOT, _fake_cli(tmp_path), PRESERVE, selected_vault=tmp_path).decide()
+    assert decided.decision is RefreshDecision.REFRESH and decided.preflight is None
+
+
+def test_the_policy_follows_the_skip_and_replace_flags():
+    assert CliPolicy.from_flags(skip=False, replace=False) is PRESERVE
+    assert CliPolicy.from_flags(skip=True, replace=False) is SKIP
+    assert CliPolicy.from_flags(skip=False, replace=True) is REPLACE
+    with pytest.raises(ValueError, match="cannot be combined"):
+        CliPolicy.from_flags(skip=True, replace=True)
 
 
 def test_absence_damage_and_an_explicit_request_each_refresh(tmp_path):
@@ -226,7 +249,8 @@ def test_an_explicit_replacement_never_moves_the_cli_backwards(tmp_path):
 def test_skip_reports_a_behind_or_damaged_cli_it_leaves_in_place(tmp_path):
     older = prepare_cli_refresh(REPO_ROOT, _fake_cli(tmp_path / "older"), policy=SKIP)
     assert older.decision is RefreshDecision.SKIPPED and not older.changes_cli
-    assert len(older.warnings) == 1 and OLDER_CORE in older.warnings[0] and "--replace-cli" in older.warnings[0]
+    assert len(older.warnings) == 1 and OLDER_CORE in older.warnings[0]
+    assert "Rerun without skip_cli (--skip-cli) to refresh it." in older.warnings[0]
     damaged = _fake_cli(tmp_path / "damaged", stdout="", exit_code=4, stderr="is missing or incomplete")
     assert "damaged" in prepare_cli_refresh(REPO_ROOT, damaged, policy=SKIP).warnings[0]
     unreadable = _fake_cli(tmp_path / "unreadable", stdout="", exit_code=1)

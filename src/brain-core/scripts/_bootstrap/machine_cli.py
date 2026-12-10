@@ -100,19 +100,69 @@ def approval_state_blocks_changes(home: Path | None = None) -> bool:
         return True
 
 
+# Where a system-wide install puts the CLI on POSIX (``install.sh --system``).
+SYSTEM_CLI_LOCATION = Path("/usr/local/bin/brain")
+
+
+def default_cli_location() -> Path:
+    """Where the installers put the machine CLI for this user, installed or not."""
+    install_root = Path.home() / ".local"
+    if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
+        install_root = Path(os.environ["LOCALAPPDATA"]) / "Programs/Brain"
+    return install_root / "bin" / ("brain.cmd" if sys.platform == "win32" else "brain")
+
+
+def _cli_on_path() -> Path | None:
+    found = shutil.which("brain")
+    return Path(found) if found is not None else None
+
+
+def _install_locations() -> list[Path]:
+    locations = [default_cli_location()]
+    if sys.platform != "win32":
+        locations.append(SYSTEM_CLI_LOCATION)
+    return locations
+
+
+def cli_installations() -> tuple[Path, ...]:
+    """Every installed machine CLI, the one this machine runs first: on PATH, then the install locations.
+
+    A PATH entry that links to an install location is named by that location,
+    the file a refresh replaces; any other link keeps its own spelling.
+    """
+    locations = _install_locations()
+    canonical = {os.path.realpath(location): location for location in locations if location.is_file()}
+    found: dict[str, Path] = {}
+    for candidate in (_cli_on_path(), *locations):
+        if candidate is not None and candidate.is_file():
+            real = os.path.realpath(candidate)
+            found.setdefault(real, canonical.get(real, candidate))
+    return tuple(found.values())
+
+
+def other_cli_installations(binary: Path) -> tuple[Path, ...]:
+    """The other installed machine CLIs when ``binary`` is one of them: a refresh of it would leave them stale."""
+    installed = {os.path.realpath(path): path for path in cli_installations()}
+    real = os.path.realpath(binary)
+    if real not in installed:
+        return ()
+    return tuple(path for key, path in installed.items() if key != real)
+
+
+def installed_cli_binary() -> Path | None:
+    """The machine CLI this machine runs, or None when none is installed."""
+    installed = cli_installations()
+    return installed[0] if installed else None
+
+
 def invoke(command: str, request: dict, *, source_root: Path | None = None,
            vault: Path | None = None, target: Path | None = None, dry_run: bool = False) -> dict:
     """Select explicit source code when supplied; otherwise require a compatible CLI."""
-    binary = shutil.which("brain")
-    if binary is None:
-        install_root = Path.home() / ".local"
-        if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
-            install_root = Path(os.environ["LOCALAPPDATA"]) / "Programs/Brain"
-        candidate = install_root / "bin" / ("brain.cmd" if sys.platform == "win32" else "brain")
-        if candidate.is_file() or source_root is not None:
-            binary = str(candidate)
-    if binary is None:
+    # A selected source can run before any CLI exists; it installs at the default location.
+    selected = installed_cli_binary() or (default_cli_location() if source_root is not None else None)
+    if selected is None:
         raise ValueError("Install the managed-approvals-capable Brain CLI before this machine change.")
+    binary = str(selected)
     environment = dict(os.environ)
     for key in ("BRAIN_CLI_BUNDLE", "BRAIN_CLI_DISTRIBUTION_ROOT", "PYTHONPATH", "PYTHONHOME", "BRAIN_VAULT_ROOT", "BRAIN_WORKSPACE_DIR"):
         environment.pop(key, None)

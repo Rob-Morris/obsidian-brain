@@ -19,6 +19,19 @@ class AcquiredSource:
     receipt: dict[str, str]
 
 
+def acquired_version(source_root: Path) -> str | None:
+    """The release an acquired source was resolved to, or None for any other source.
+
+    An acquired checkout is temporary, so a later run selects it again by this
+    version rather than by its path.
+    """
+    try:
+        version = json.loads((source_root / RECEIPT).read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return version if isinstance(version, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) else None
+
+
 def _git(root: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", "-C", str(root), *args], capture_output=True, text=True,
