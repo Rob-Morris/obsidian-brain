@@ -1164,6 +1164,25 @@ scope can cover all compatible registered Brains without upgrading their Core
 installations. Unreachable or incompatible Brains leave explicit incomplete
 coverage. Discovery scans only explicit roots and reports unknown registration
 status when inventory coverage is incomplete; it never silently registers.
+An upgrade's dry run previews this phase with the launcher's workspace
+classifier, the target's workspace schema contract and a router compiled in
+memory by the launcher's own Core, which in an upgrade is the selected
+source's Core; nothing is written. That router is compiled from the Brain's
+current sources, before the upgrade's pending migrations change them, so an
+older Brain's stale router does not refuse a folder by itself, but a folder
+that only a migration would make valid is still reported as refused. A Brain
+whose router cannot be compiled for the preview is reported as a coverage gap
+and its folders are not judged.
+
+When the preview finds folders the real run would leave for follow-up, the
+dry run still returns its plan (status `ok`, `planned`), because the real run
+commits Core and returns `partial` with the same follow-up. A
+`follow_up_required` warning summarises the causes and `followups` carries one
+`workspace_folder:N` entry per refused folder with that folder's own command,
+`workspace_coverage` or `previewed_phase:STEP` for other causes, and
+`rerun_upgrade_preview`, the same upgrade's dry run for that Brain with the
+run's source and choices (reason `previewed_follow_up`). In `brain upgrade --all`
+each entry is prefixed with its Brain's ID.
 
 
 ## Published source selection and offline identity

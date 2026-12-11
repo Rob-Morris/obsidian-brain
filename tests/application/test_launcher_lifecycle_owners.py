@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import shlex
 from pathlib import Path
 import stat
 import sys
@@ -1713,3 +1714,72 @@ def test_a_skipped_cli_behind_a_current_core_is_reported_with_the_one_fix(tmp_pa
     assert "skip_cli" not in warning.message, "rerunning without skip_cli would only reach the same current Core"
     argv = shlex.split(warning.message.rsplit("together with: ", 1)[1])
     assert json.loads(argv[argv.index("--request-json") + 1]) == {"force": True, "source_root": str(REPO_ROOT)}
+
+
+
+def _previewed(phase):
+    def factory(kwargs):
+        return {"status": "ok", "old_version": "0.54.41", "new_version": CORE_VERSION,
+                "files_added": [], "files_modified": ["scripts/upgrade.py"], "files_removed": [],
+                "workspace_upgrade": phase}
+    return factory
+
+
+_REFUSED = {"path": "/blocked-folder", "guidance": "hub_missing: create the workspace hub", "reason": "hub_missing",
+            "command": "brain workspace create --brain selected --request-json '{\"key\":\"shared\"}'"}
+
+
+def _parsed(argv):
+    """A follow-up command as the CLI reads it: the rendered text splits back to it and the real parser accepts it."""
+    from _bootstrap.recovery_commands import join_argv
+    from _local_cli.main import _parse_common
+
+    assert shlex.split(join_argv(list(argv))) == list(argv)
+    assert argv[0] == "brain"
+    common, words = _parse_common(list(argv[1:]))
+    if common.request_json is not None:
+        json.loads(common.request_json)
+    return common, words
+
+
+def test_dry_run_reports_previewed_folder_refusals_as_the_plan_with_each_folders_fix(tmp_path, monkeypatch):
+    """The real run commits Core and returns partial with this follow-up, so the preview returns its plan."""
+    vault = _vault(tmp_path)
+    _register(monkeypatch, tmp_path, vault)
+    phase = {"outcome": "partial", "message": "Workspace metadata needs follow-up.",
+             "refused": [_REFUSED], "refused_count": 1, "coverage": []}
+    _fake_upgrader(monkeypatch, _previewed(phase))
+    receipts = _Receipts()
+
+    result = _invocation(tmp_path, vault=vault, dry_run=True, receipts=receipts).invoke(BrainUpgradeRequest())
+
+    assert result.status == "ok", result
+    assert result.result.status is LifecycleStatus.PLANNED and result.committed_effects == ()
+    assert receipts.values[-1].state is ReceiptState.NONE
+    (warning,) = [item for item in result.warnings if "Upgrade preview" in item.message]
+    assert "/blocked-folder: hub_missing: create the workspace hub" in warning.message
+    assert "Nothing was changed" in warning.message
+    assert "already current" not in warning.message and "reconciliation" not in warning.message
+    followups = {item.id: item for item in result.result.followups}
+    folder, rerun = followups["workspace_folder:1"], followups["rerun_upgrade_preview"]
+    assert folder.message == "/blocked-folder: hub_missing: create the workspace hub"
+    assert _parsed(folder.command)[1] == ["workspace", "create"]
+    common, words = _parsed(rerun.command)
+    assert (words, common.dry_run, common.vault) == (["upgrade"], True, str(vault))
+    assert json.loads(common.request_json) == {"source_root": str(REPO_ROOT)}
+    (step,) = [item for item in result.result.post_commit_reconciliation if item.name == "workspace_upgrade"]
+    assert step.status is LifecycleStatus.PLANNED
+
+
+def test_dry_run_reports_a_previewed_phase_without_folder_rows_by_its_own_message(tmp_path, monkeypatch):
+    vault = _vault(tmp_path)
+    _register(monkeypatch, tmp_path, vault)
+    _fake_upgrader(monkeypatch, _previewed({"outcome": "error", "message": "Child admission failed"}))
+
+    result = _invocation(tmp_path, vault=vault, dry_run=True).invoke(BrainUpgradeRequest())
+
+    assert (result.status, result.committed_effects) == ("ok", ())
+    phase = {item.id: item for item in result.result.followups}["previewed_phase:workspace_upgrade"]
+    assert phase.message == "Child admission failed"
+    assert _parsed(phase.command)[0].dry_run
+    assert any("workspace_upgrade: Child admission failed" in item.message for item in result.warnings)

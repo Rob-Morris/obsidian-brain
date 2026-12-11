@@ -932,7 +932,8 @@ def _upgrade_warnings(result: dict) -> tuple[CommandWarning, ...]:
     return tuple(warnings)
 
 
-def _reconciliation_steps(result: dict) -> tuple[LifecycleStep, ...]:
+def _reconciliation_steps(result: dict, *, planned: bool = False) -> tuple[LifecycleStep, ...]:
+    """The post-commit steps; in a dry run (``planned``) a phase the real run would leave for follow-up is planned."""
     steps = []
     cutover = result.get("cutover_commit")
     if isinstance(cutover, dict) and cutover.get("cleanup_recovery_paths"):
@@ -970,7 +971,7 @@ def _reconciliation_steps(result: dict) -> tuple[LifecycleStep, ...]:
             continue
         outcome = _outcome(result, key)
         if outcome in _FAILED_OUTCOMES:
-            status = LifecycleStatus.CHANGED
+            status = LifecycleStatus.PLANNED if planned else LifecycleStatus.CHANGED
             message = value.get("message") or f"{name} reconciliation requires recovery."
         else:
             status = LifecycleStatus.CHANGED if outcome in {"updated", "changed", "ok"} else LifecycleStatus.NOOP
@@ -1010,6 +1011,70 @@ def _reconciliation_failed(result: dict) -> bool:
         _outcome(result, key) in _FAILED_OUTCOMES
         for _name, key, _next_action in _RECONCILIATION_TABLE
     ) or _outcome(result, "runtime_orphans") in _FAILED_OUTCOMES or _outcome(result, "workspace_upgrade") == "deferred"
+
+
+_PREVIEW_FOLLOWUP_REASON = "previewed_follow_up"
+
+
+def _previewed_phases(result: dict) -> list[tuple[str, str]]:
+    """Each previewed phase the real run would leave for follow-up, by step name, with that phase's own message."""
+    failed = [(name, result.get(key)) for name, key, _next_action in _RECONCILIATION_TABLE
+              if _outcome(result, key) in _FAILED_OUTCOMES]
+    if _outcome(result, "runtime_orphans") in _FAILED_OUTCOMES:
+        failed.append(("runtime_orphans", result.get("runtime_orphans")))
+    if _outcome(result, "workspace_upgrade") == "deferred":
+        failed.append(("workspace_upgrade", result.get("workspace_upgrade")))
+    return [(name, value["message"] if isinstance(value, dict) and isinstance(value.get("message"), str)
+             and value["message"].strip() else f"{name} would not complete; inspect its previewed outcome.")
+            for name, value in failed]
+
+
+def _previewed_follow_ups(result: dict, rerun: tuple[str, ...]) -> tuple[tuple[UpgradeFollowup, ...], str]:
+    """What a dry run's previewed phases would leave: follow-ups with each cause's own fix, and their summary.
+
+    A refused folder names its own command; every other cause, and the
+    preview's own rerun, name ``rerun``, the same upgrade's dry run.
+    """
+    import shlex
+
+    from .workspace import refused_summary
+
+    phase = result.get("workspace_upgrade") if isinstance(result.get("workspace_upgrade"), dict) else {}
+    refused = [row for row in phase.get("refused", ()) if isinstance(row, dict)]
+    followups = []
+    for index, row in enumerate(refused, start=1):
+        command = tuple(shlex.split(row["command"])) if isinstance(row.get("command"), str) else rerun
+        followups.append(UpgradeFollowup(f"workspace_folder:{index}", _PREVIEW_FOLLOWUP_REASON,
+                                         f"{row['path']}: {row['guidance']}", command))
+    if refused or phase.get("coverage"):
+        summary = ("the workspace phase would leave registered folders for follow-up: "
+                   + refused_summary(refused, phase.get("coverage", ()),
+                                     total=phase.get("refused_count", len(refused))))
+        if phase.get("coverage"):
+            followups.append(UpgradeFollowup("workspace_coverage", _PREVIEW_FOLLOWUP_REASON,
+                                             refused_summary((), phase["coverage"]), rerun))
+    else:
+        phases = _previewed_phases(result)
+        summary = "; ".join(f"{name}: {message}" for name, message in phases)
+        followups.extend(UpgradeFollowup(f"previewed_phase:{name}", _PREVIEW_FOLLOWUP_REASON, message, rerun)
+                         for name, message in phases)
+    followups.append(UpgradeFollowup("rerun_upgrade_preview", _PREVIEW_FOLLOWUP_REASON,
+                                     "After resolving the previewed causes, preview the upgrade again.", rerun))
+    return tuple(followups), summary
+
+
+def _previewed_plan(request, payload: "BrainUpgradePayload", result: dict, warnings, rerun) -> Ok:
+    """A dry run whose previewed phases would leave follow-up: the plan, with each cause and its fix.
+
+    The real run commits Core and returns a partial result carrying the same
+    follow-up, so the preview returns its plan rather than an error: nothing
+    was changed and its outcome is known.
+    """
+    followups, summary = _previewed_follow_ups(result, rerun)
+    message = f"Upgrade preview: the upgrade would commit, then leave follow-up — {summary}. Nothing was changed."
+    return Ok(request.COMMAND_ID, request.COMMAND_VERSION,
+              replace(payload, followups=payload.followups + followups), (),
+              tuple(warnings) + (CommandWarning(WarningCode.FOLLOW_UP_REQUIRED, message),))
 
 
 def _reconciliation_next_action(result: dict) -> InstructionNextAction | None:
@@ -1108,7 +1173,8 @@ def execute_upgrade(context: LauncherContext, request: BrainUpgradeRequest):
 
 
 def _upgrade_selected_brain(context: LauncherContext, request: BrainUpgradeRequest, *, vault: Path, core: Path,
-                            cli: CliRefreshRequest | None, preflight: CutoverPreflight | None = None):
+                            cli: CliRefreshRequest | None, preflight: CutoverPreflight | None = None,
+                            selector: dict | None = None):
     """One Brain's checked upgrade transaction, under that Brain's branch guard.
 
     With ``cli``, the shared CLI's refresh rides this transaction: it is
@@ -1127,11 +1193,12 @@ def _upgrade_selected_brain(context: LauncherContext, request: BrainUpgradeReque
                                "current_vault")
     context = replace(context, current_vault=vault)
     with branch_guard.operation(vault):
-        return _upgrade_transaction(context, request, vault, core, cli, preflight)
+        return _upgrade_transaction(context, request, vault, core, cli, preflight, selector)
 
 
 def _upgrade_transaction(context: LauncherContext, request: BrainUpgradeRequest, vault: Path, core: Path,
-                         cli: CliRefreshRequest | None, preflight: CutoverPreflight | None):
+                         cli: CliRefreshRequest | None, preflight: CutoverPreflight | None,
+                         selector: dict | None = None):
     try:
         upgrade_script = _load_upgrade(core)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -1277,7 +1344,7 @@ def _upgrade_transaction(context: LauncherContext, request: BrainUpgradeRequest,
             if installed_distribution is not None
             else None
         ),
-        _reconciliation_steps(result) + ((cli_step,) if cli_step is not None else ()),
+        _reconciliation_steps(result, planned=context.dry_run) + ((cli_step,) if cli_step is not None else ()),
         tuple(
             UpgradeFollowup(item["id"], item["reason"], item["message"], tuple(item["command"]))
             for item in result.get("followups", [])
@@ -1302,6 +1369,9 @@ def _upgrade_transaction(context: LauncherContext, request: BrainUpgradeRequest,
         workspace_effects = workspace_envelope.get("result", {}).get("committed_effects", ())
     if not context.dry_run:
         effects += tuple(CommittedEffect(request.COMMAND_ID, item["subject"]) for item in workspace_effects)
+    if context.dry_run and _reconciliation_failed(result):
+        rerun = _upgrade_argv(selector or {"vault": str(vault)}, request, core.parents[1], dry_run=True)
+        return _previewed_plan(request, payload, result, _upgrade_warnings(result) + cli_warnings, rerun)
     if _reconciliation_failed(result):
         message = "The Brain/CLI cutover committed, but post-commit reconciliation requires recovery."
         if _outcome(result, "workspace_upgrade") in _FAILED_OUTCOMES:
@@ -1488,7 +1558,8 @@ def _upgrade_run_brain(context: LauncherContext, request: BrainUpgradeRequest, b
         result = no_effect_error(type(request), ErrorCode.CONFLICT, f"Upgrade refused — {exc}")
     else:
         try:
-            result = _upgrade_selected_brain(child, request, vault=root, core=core, cli=None, preflight=report)
+            result = _upgrade_selected_brain(child, request, vault=root, core=core, cli=None, preflight=report,
+                                             selector={"brain": brain.brain_id})
         except Exception as exc:  # noqa: BLE001 - one Brain's failure must not stop the others
             report_failure_safely(child, phase="execute", command_id=request.COMMAND_ID, error=exc)
             reference = OutcomeReference(child.invocation_id)
@@ -1613,6 +1684,12 @@ def _retry_argv(brain: CutoverBrain, request: BrainUpgradeRequest, *, source_roo
     The run's acknowledgement and exclusions are not carried: with the CLI the
     run left, a single-Brain upgrade needs neither.
     """
+    return _upgrade_argv({"brain": brain.brain_id}, request, source_root)
+
+
+def _upgrade_argv(selector: dict, request: BrainUpgradeRequest, source_root: Path, *,
+                  dry_run: bool = False) -> tuple[str, ...]:
+    """The upgrade of the Brain ``selector`` names (``brain`` or ``vault``), from the same source with the run's choices."""
     from _bootstrap.recovery_commands import brain_argv
 
     retry: dict[str, object] = dict(_source_reselection(source_root))
@@ -1623,7 +1700,7 @@ def _retry_argv(brain: CutoverBrain, request: BrainUpgradeRequest, *, source_roo
     for name in ("definition_sync", "dependency_sync"):
         if getattr(request, name) is not UpgradePolicy.AUTO:
             retry[name] = getattr(request, name).value
-    return tuple(brain_argv("upgrade", brain=brain.brain_id, request=retry))
+    return tuple(brain_argv("upgrade", *(("--dry-run",) if dry_run else ()), **selector, request=retry))
 
 
 def _rendered(argv: tuple[str, ...]) -> str:

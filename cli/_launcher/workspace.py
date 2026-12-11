@@ -272,14 +272,18 @@ def _verdict(vault, folder, router=None, *, metadata=None):
     return classify_selected_folder(vault, folder, router, metadata=metadata)
 
 
-def _judge(plan, vault, folder):
-    """Classify ``folder``, recording the Brain registry, router and hub this plan's writes depend on."""
+def _judge(plan, vault, folder, router=None):
+    """Classify ``folder``, recording the Brain registry, router and hub this plan's writes depend on.
+
+    ``router`` is a preview's in-memory router; otherwise the Brain's compiled router is read.
+    """
     import vault_registry
     from _common._router import COMPILED_ROUTER_REL, load_compiled_router
 
     plan.read_bytes(Path(vault_registry.registry_path()))
-    plan.read_bytes(vault / COMPILED_ROUTER_REL)
-    router = load_compiled_router(vault)
+    if router is None:
+        plan.read_bytes(vault / COMPILED_ROUTER_REL)
+        router = load_compiled_router(vault)
     verdict = _verdict(vault, folder, router)
     entry = (router.get("artefact_index") or {}).get(verdict.reference) if verdict.reference else None
     if entry is not None:
@@ -295,11 +299,13 @@ def _without_local_defaults(metadata):
     return replace(metadata, observation=metadata.observation._replace(data=data))
 
 
-def _admit(vault, folder, verdict, router):
+def _admit(vault, folder, verdict, router, *, preview_router=False):
     """Refuse the folder unless the upgrade acts on its verdict.
 
     Invalid local defaults stop the classifier at check 4, before registration,
-    so the upgrade looks past them to the checks it must still refuse on.
+    so the upgrade looks past them to the checks it must still refuse on. A
+    preview judged on the router the upgrade will compile does not require the
+    Brain's current router to be fresh: the upgrade replaces it before this phase.
     """
     from _common._workspace import InvalidBindingCause
 
@@ -308,7 +314,8 @@ def _admit(vault, folder, verdict, router):
         deciding = _verdict(vault, folder, router, metadata=_without_local_defaults(verdict.metadata))
     if deciding.refuses and deciding.cause.value not in _ACTS_ON:
         raise FolderRefused(verdict, deciding)
-    _require_fresh_router(vault, verdict)
+    if not preview_router:
+        _require_fresh_router(vault, verdict)
 
 
 def _require_fresh_router(vault, verdict):
@@ -335,7 +342,37 @@ def _cross_brain_claims(plan, selected, folder, *, strict=False):
     return inspection
 
 
-def _stage_folder(plan, vault, folder, *, contract_override=None):
+class PreviewRouterUnavailable(ValueError):
+    """The router an upgrade will compile could not be previewed; the Brain's folders are not judged."""
+
+
+def _preview_router(vault, contract_core):
+    """The router an upgrade will compile for ``vault``, compiled in memory; nothing is written.
+
+    The compiler is this launcher's own Core. An upgrade runs the selected
+    source's own launcher, so that Core is the one ``contract_core`` names; a
+    preview for any other Core is refused rather than judged with the wrong
+    compiler. It compiles the Brain's current sources, before the upgrade's
+    pending migrations change them.
+    """
+    import compile_router
+    from _bootstrap.recovery_commands import brain_command
+
+    upgrade = brain_command("upgrade", "--dry-run", vault=vault)
+    launcher_core = Path(compile_router.__file__).resolve().parents[1]
+    if Path(contract_core).resolve() != launcher_core:
+        raise PreviewRouterUnavailable(
+            f"Brain {vault}: this launcher's Core ({launcher_core}) is not the upgrade's target Core "
+            f"({contract_core}), so its folders cannot be previewed; run {upgrade} with the target's own CLI")
+    try:
+        return compile_router.compile(str(vault))
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise PreviewRouterUnavailable(
+            f"Brain {vault}: the router the upgrade will compile could not be previewed, so its folders "
+            f"were not judged: {exc}. Fix the reported source, then rerun {upgrade}") from exc
+
+
+def _stage_folder(plan, vault, folder, *, contract_override=None, router=None):
     import workspace_registry
     from _bootstrap.workspace_schema import plan_workspace_migration
     from _common._workspace import BindingState
@@ -347,8 +384,9 @@ def _stage_folder(plan, vault, folder, *, contract_override=None):
         raise ValueError(f"Registered workspace folder is unavailable: {folder}; reconnect it and rerun workspace upgrade")
     plan.observe_directory(folder)
     _contract(plan, vault, contract_override)
-    verdict, router = _judge(plan, vault, folder)
-    _admit(vault, folder, verdict, router)
+    preview_router = router is not None
+    verdict, router = _judge(plan, vault, folder, router)
+    _admit(vault, folder, verdict, router, preview_router=preview_router)
     source, current, legacy, data = _manifest(plan, folder)
     migration = plan_workspace_migration(data)
     state = migration.classification
@@ -451,11 +489,23 @@ def execute_upgrade(context: LauncherContext, request: WorkspaceUpgradeRequest, 
     except (OSError, ValueError) as exc:
         return no_effect_error(type(request), ErrorCode.CONFLICT, str(exc))
     outcomes, effects, recovery = [], [], []
+    # An upgrade's preview (a target contract override) judges folders on the router the
+    # upgrade will compile, once per Brain: the Brain's current router predates the target's Core.
+    # A Brain whose router cannot be previewed is a coverage gap, and its folders are not judged.
+    preview_routers = {}
+    if context.dry_run and contract_override is not None:
+        for brain in sorted({brain for brain, folder, _slug in candidates if folder != brain}, key=str):
+            try:
+                preview_routers[brain] = _preview_router(brain, contract_override)
+            except PreviewRouterUnavailable as exc:
+                coverage.append(str(exc))
+        candidates = [row for row in candidates if row[1] == row[0] or row[0] in preview_routers]
     for brain, folder, slug in sorted(candidates, key=lambda item: (str(item[0]), str(item[1]))):
         try:
             if context.dry_run:
                 preview = FilePlan()
-                outcome, _ = _stage_folder(preview, brain, folder, contract_override=contract_override)
+                outcome, _ = _stage_folder(preview, brain, folder, contract_override=contract_override,
+                                           router=preview_routers.get(brain))
                 _cross_brain_claims(preview, brain, folder, strict=request.scope is UpgradeScope.MACHINE)
                 preview.validate()
                 committed = ()
@@ -622,15 +672,34 @@ def invoke_upgrade_phase(context, *, dry_run=False, source_core=None):
     envelope = project_launcher_result(result).structured_content
     complete = isinstance(result, Ok) and result.result.complete
     progress = result.result if isinstance(result, Ok) else getattr(result.error.details, "progress", None)
-    blocked = [row for row in progress.folders if row.status == "blocked"] if progress else []
-    summary = "; ".join(
-        f"{row.path[:400]}: {(row.guidance or 'Blocked; review folder availability and metadata in the child receipt.')[:900]}"
-        for row in blocked[:8])
-    if len(blocked) > 8:
-        summary += f"; {len(blocked) - 8} further blocked folders; inspect the child receipt."
+    refused = [refused_folder(row) for row in progress.folders if row.status == "blocked"] if progress else []
+    coverage = list(progress.coverage) if progress else []
+    summary = refused_summary(refused, coverage)
     return {"outcome": "planned" if dry_run and complete else "ok" if complete else "partial",
             "invocation_id": child.invocation_id, "result": envelope,
+            "refused": refused[:REFUSED_FOLDER_LIMIT], "refused_count": len(refused), "coverage": coverage,
             "message": "Workspace metadata compatibility phase completed." if complete else
                        "Workspace metadata needs follow-up. " + summary +
                        " Review refusals before retrying the pinned workspace upgrade command; "
                        "then rerun brain upgrade to resume reconciliation."}
+
+
+# A phase summary names at most this many refused folders; the child receipt holds every row.
+REFUSED_FOLDER_LIMIT = 8
+_REFUSED_FALLBACK = "Blocked; review folder availability and metadata in the child receipt."
+
+
+def refused_folder(row) -> dict:
+    """One refused folder as an upgrade phase reports it: its path, bounded guidance, reason and fix command."""
+    return {"path": row.path[:400], "guidance": (row.guidance or _REFUSED_FALLBACK)[:900],
+            "reason": row.reason, "command": row.command}
+
+
+def refused_summary(refused, coverage=(), *, total=None) -> str:
+    """The bounded text naming refused folders, then any coverage gap, as an upgrade phase reports them."""
+    total = len(refused) if total is None else total
+    parts = [f"{row['path']}: {row['guidance']}" for row in refused[:REFUSED_FOLDER_LIMIT]]
+    if total > REFUSED_FOLDER_LIMIT:
+        parts.append(f"{total - REFUSED_FOLDER_LIMIT} further blocked folders; inspect the child receipt.")
+    parts.extend(str(item)[:900] for item in list(coverage)[:REFUSED_FOLDER_LIMIT])
+    return "; ".join(parts)

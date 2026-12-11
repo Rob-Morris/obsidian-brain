@@ -697,33 +697,50 @@ def _discover_script_modules(scripts_dir: str) -> set[str]:
     return names
 
 
+# Packages whose modules already loaded on entry stay visible inside a migration import
+# context: ``_bootstrap.branch_guard`` holds the running operation's branch-guard identity
+# (its ``_active`` context variable) and the ``BranchGuardError`` the upgrade catches, so a
+# migration must reach the module the upgrade opened its operation in, not a fresh copy.
+_ENTRY_SHARED_PACKAGES = frozenset({"_bootstrap"})
+
+
+def _in_package(key: str, packages) -> bool:
+    return any(key == name or key.startswith(f"{name}.") for name in packages)
+
+
 class _MigrationImportContext:
-    """Temporarily force migration imports to resolve from one scripts tree."""
+    """Temporarily force migration imports to resolve from one scripts tree.
+
+    On exit ``sys.modules`` holds exactly the scripts-tree modules it held on
+    entry. Every module first imported inside the context is evicted, the
+    entry-shared packages' new submodules included: a survivor would keep the
+    context's copies of the modules it imported, and its classes would no
+    longer be the ones a later import of those modules defines.
+    """
 
     def __init__(self, script_path: str):
         self.scripts_dir = os.path.dirname(os.path.dirname(script_path))
         self.module_names = _discover_script_modules(self.scripts_dir)
         self.saved_modules: dict[str, object] = {}
+        self.shared_on_entry: frozenset[str] = frozenset()
         self.saved_sys_path: list[str] = []
 
     def _managed_module_keys(self) -> list[str]:
-        """Return loaded module keys owned by this scripts tree."""
-        managed = []
-        for key in sys.modules:
-            # Bootstrap operation identity must survive managed import isolation.
-            if key == "_bootstrap" or key.startswith("_bootstrap."):
-                continue
-            for name in self.module_names:
-                if key == name or key.startswith(f"{name}."):
-                    managed.append(key)
-                    break
-        return managed
+        """Return loaded module keys owned by this scripts tree, apart from the entry-shared packages."""
+        return [
+            key for key in sys.modules
+            if _in_package(key, self.module_names) and not _in_package(key, _ENTRY_SHARED_PACKAGES)
+        ]
+
+    def _shared_module_keys(self) -> list[str]:
+        return [key for key in sys.modules if _in_package(key, _ENTRY_SHARED_PACKAGES)]
 
     def __enter__(self):
         self.saved_modules = {
             key: sys.modules[key]
             for key in self._managed_module_keys()
         }
+        self.shared_on_entry = frozenset(self._shared_module_keys())
         for key in self.saved_modules:
             sys.modules.pop(key, None)
         self.saved_sys_path = list(sys.path)
@@ -734,9 +751,21 @@ class _MigrationImportContext:
     def __exit__(self, exc_type, exc, tb):
         for key in self._managed_module_keys():
             sys.modules.pop(key, None)
+        for key in self._shared_module_keys():
+            if key not in self.shared_on_entry:
+                _evict_submodule(key)
         sys.modules.update(self.saved_modules)
         sys.path[:] = self.saved_sys_path
         return False
+
+
+def _evict_submodule(key: str) -> None:
+    """Drop ``key`` and its binding on a parent package that stays loaded, so the next import loads it afresh."""
+    module = sys.modules.pop(key, None)
+    parent_name, _, child = key.rpartition(".")
+    parent = sys.modules.get(parent_name) if parent_name else None
+    if module is not None and parent is not None and getattr(parent, child, None) is module:
+        delattr(parent, child)
 
 
 def _discover_target_migrations(

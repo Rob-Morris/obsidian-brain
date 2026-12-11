@@ -553,3 +553,41 @@ def test_the_scope_is_closed_and_a_run_has_no_single_vault():
     assert resolve_request(BrainUpgradeRequest, {"scope": "all"}).scope is ALL
     schema = result_schema(lifecycle.BrainUpgradePayload)
     assert schema["properties"]["vault_root"]["type"] == ["string", "null"]
+
+
+def test_a_dry_run_names_each_brains_previewed_follow_up_without_failing_its_turn(tmp_path, monkeypatch):
+    """The real run would commit that Brain and leave follow-up, so its preview is planned, not failed."""
+    from _local_cli.main import _parse_common
+
+    blocked = _brain(tmp_path, "blocked", "0.76.0")
+    other = _brain(tmp_path, "other", "0.76.0")
+    _registry_rows(monkeypatch, tmp_path, ("blocked", blocked), ("other", other))
+    _probe_reports(monkeypatch, _installed_cli(CORE_VERSION))
+    refused = {"path": "/folder", "guidance": "hub_missing: create the workspace hub", "reason": "hub_missing",
+               "command": "brain workspace create --brain blocked --request-json '{\"key\":\"shared\"}'"}
+
+    def result_for(vault, kwargs):
+        planned = _commits(vault, kwargs)
+        if vault == blocked:
+            planned["workspace_upgrade"] = {"outcome": "partial", "message": "follow-up",
+                                            "refused": [refused], "refused_count": 1, "coverage": []}
+        return planned
+
+    _fake_per_vault(monkeypatch, result_for)
+
+    result = _invocation(tmp_path, dry_run=True).invoke(BrainUpgradeRequest(scope=ALL, **QUIET))
+
+    assert result.status == "ok", result
+    payload = result.result
+    assert {name: step.status for name, step in _brains(payload).items()} == {
+        "blocked": LifecycleStatus.PLANNED, "other": LifecycleStatus.PLANNED}
+    followups = {item.id: item for item in payload.followups}
+    assert followups["blocked:workspace_folder:1"].message == "blocked: /folder: hub_missing: create the workspace hub"
+    rerun = followups["blocked:rerun_upgrade_preview"].command
+    assert shlex.split(shlex.join(rerun)) == list(rerun)
+    common, words = _parse_common(list(rerun[1:]))
+    assert (words, common.dry_run, common.brain_id) == (["upgrade"], True, "blocked")
+    assert json.loads(common.request_json) == {"source_root": str(REPO_ROOT), "definition_sync": "disable",
+                                               "dependency_sync": "disable"}
+    assert not any(item.id.startswith("other:") for item in payload.followups)
+    assert any(item.message.startswith("blocked: Upgrade preview") for item in result.warnings)

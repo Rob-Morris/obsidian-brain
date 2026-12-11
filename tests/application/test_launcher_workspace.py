@@ -430,3 +430,104 @@ def test_outer_child_summary_does_not_echo_manifest_parser_excerpts(linked):
     assert str(folder) in phase['message']
     assert 'private-folder-body' not in phase['message']
     assert manifest.read_bytes() == before
+
+
+SOURCE_CORE = Path(__file__).resolve().parents[2] / "src" / "brain-core"
+
+
+def _router_predating_the_hub(root):
+    """Persist a router like an older Core's: its artefact index does not hold the workspace hub."""
+    import compile_router
+
+    router = compile_router.compile(str(root))
+    router["artefact_index"].pop("workspace/shared")
+    compile_router.persist_compiled_router(root, router)
+
+
+def _files(*bases):
+    return {str(p): p.read_bytes() for base in bases for p in base.rglob('*') if p.is_file()}
+
+
+def test_upgrade_preview_judges_folders_on_the_router_the_upgrade_will_compile(linked):
+    root, folder, ctx = linked
+    workspace_registry.register_workspace(root, 'shared', folder)
+    _router_predating_the_hub(root)
+    before = _files(root, folder)
+
+    phase = invoke_upgrade_phase(ctx, dry_run=True, source_core=SOURCE_CORE)
+
+    assert phase['outcome'] == 'planned', phase['message']
+    rows = phase['result']['result']['folders']
+    assert [(row['path'], row['status']) for row in rows] == [(str(folder), 'planned')]
+    assert before == _files(root, folder)
+
+
+def test_a_plain_workspace_preview_still_judges_the_brains_current_router(linked):
+    root, folder, ctx = linked
+    workspace_registry.register_workspace(root, 'shared', folder)
+    _router_predating_the_hub(root)
+
+    result = execute_upgrade(replace(ctx, dry_run=True), WorkspaceUpgradeRequest())
+
+    assert [row.status for row in result.result.folders] == ['blocked']
+
+
+def test_upgrade_preview_still_refuses_a_hub_the_target_router_lacks(linked):
+    import compile_router
+    from _lifecycle.derived_cache_state import require_fresh_compiled_router
+
+    root, folder, ctx = linked
+    workspace_registry.register_workspace(root, 'shared', folder)
+    (root / require_fresh_compiled_router(root)['artefact_index']['workspace/shared']['path']).unlink()
+    compile_router.persist_compiled_router(root, compile_router.compile(str(root)))
+    before = _files(root, folder)
+
+    phase = invoke_upgrade_phase(ctx, dry_run=True, source_core=SOURCE_CORE)
+
+    assert phase['outcome'] == 'partial'
+    row = phase['result']['result']['folders'][0]
+    assert (row['status'], row['reason']) == ('blocked', 'hub_missing')
+    assert [(item['path'], item['reason']) for item in phase['refused']] == [(str(folder), 'hub_missing')]
+    assert before == _files(root, folder)
+
+
+def test_upgrade_preview_reports_a_router_it_cannot_compile_as_brain_coverage(linked, monkeypatch):
+    import compile_router
+
+    root, folder, ctx = linked
+    workspace_registry.register_workspace(root, 'shared', folder)
+    compiled = []
+
+    def broken(vault):
+        compiled.append(vault)
+        raise ValueError("unreadable router source")
+
+    monkeypatch.setattr(compile_router, "compile", broken)
+    other = folder.parent / "second folder"
+    other.mkdir()
+    workspace_registry.register_workspace(root, 'shared', other)
+
+    phase = invoke_upgrade_phase(ctx, dry_run=True, source_core=SOURCE_CORE)
+
+    assert phase['outcome'] == 'partial'
+    assert compiled == [str(root)], "one compile per Brain, failure included"
+    assert phase['result']['result']['folders'] == [] and phase['refused'] == []
+    (gap,) = phase['coverage']
+    assert "unreadable router source" in gap and "brain upgrade --dry-run --vault" in gap
+    assert gap in phase['message']
+
+
+def test_upgrade_preview_refuses_to_compile_with_a_core_that_is_not_the_target(linked, tmp_path):
+    root, folder, ctx = linked
+    workspace_registry.register_workspace(root, 'shared', folder)
+    other = tmp_path / "other-core"
+    (other / "scripts" / "_bootstrap").mkdir(parents=True)
+    (other / "scripts" / "_bootstrap" / "workspace_schema.py").write_bytes(
+        (SOURCE_CORE / "scripts" / "_bootstrap" / "workspace_schema.py").read_bytes())
+    (other / "VERSION").write_bytes((SOURCE_CORE / "VERSION").read_bytes())
+
+    phase = invoke_upgrade_phase(ctx, dry_run=True, source_core=other)
+
+    assert phase['outcome'] == 'partial'
+    (gap,) = phase['coverage']
+    assert "is not the upgrade's target Core" in gap

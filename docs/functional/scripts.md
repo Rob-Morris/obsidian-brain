@@ -517,6 +517,15 @@ scope can cover all compatible registered Brains without upgrading their Core
 installations. Unreachable or incompatible Brains leave explicit incomplete
 coverage. Discovery scans only explicit roots and reports unknown registration
 status when inventory coverage is incomplete; it never silently registers.
+An upgrade's dry run previews this phase with the launcher's workspace
+classifier, the target's workspace schema contract and a router compiled in
+memory by the launcher's own Core, which in an upgrade is the selected
+source's Core; nothing is written. That router is compiled from the Brain's
+current sources, before the upgrade's pending migrations change them, so an
+older Brain's stale router does not refuse a folder by itself, but a folder
+that only a migration would make valid is still reported as refused. A Brain
+whose router cannot be compiled for the preview is reported as a coverage gap
+and its folders are not judged.
 
 
 ### Selecting an installation release
