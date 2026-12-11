@@ -8,21 +8,16 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 import check as vault_check
 import doctor_machine
-from _common import legacy_vault_venv_python
 from _common._venv import run_managed
-from _machine.topology import RUNTIME_CONTRACT_UNAVAILABLE, classify_brain_runtime
-from _repair_common import build_repair_command
 
 
-def _no_runnable_python_guidance(current_vault: str) -> str:
-    repair = build_repair_command(current_vault, "runtime")
-    if sys.platform == "win32":
-        return f"no runnable python for vault {current_vault} — run `{repair}`"
-    return f"no runnable python for vault {current_vault} — run `{repair}` or `bash install.sh {current_vault}`"
+# Only a CLI that checks a vault through its own vault.check can diagnose it; an older one runs this script bare.
+CLI_TOO_OLD_MESSAGE = (
+    "this brain CLI is too old to check this vault — reinstall the brain CLI, then run `brain doctor`"
+)
 
 
 def collect_cli_diagnosis(*, binary_path: str, cli_version: str, launcher_python: str | None) -> dict:
@@ -78,12 +73,12 @@ def _supports_composed_doctor_render(payload: object) -> bool:
     return True
 
 
-def _vault_failure(vault_root: str | None, message: str, *, exit_code: int = 1) -> dict:
+def _vault_failure(vault_root: str, message: str) -> dict:
     return {
-        "in_scope": vault_root is not None,
+        "in_scope": True,
         "vault_root": vault_root,
         "available": False,
-        "exit_code": exit_code,
+        "exit_code": 1,
         "message": message,
         "result": None,
     }
@@ -93,7 +88,6 @@ def _vault_failure(vault_root: str | None, message: str, *, exit_code: int = 1) 
 def collect_vault_diagnosis(
     *,
     current_vault: str | None,
-    launcher_python: str | None,
     actionable: bool,
     severity: str | None,
     vault_check_runner=None,
@@ -101,10 +95,12 @@ def collect_vault_diagnosis(
     """Collect the current-vault Doctor section.
 
     ``vault_check_runner(vault_root, *, actionable, severity)`` is the
-    launcher-side route through the target's ``vault.check`` command; it
-    returns a check envelope (``summary`` and ``findings``) or ``None`` when
-    the target predates the command interface, in which case the target's
-    legacy ``check.py`` runs instead (DD-082).
+    launcher's route through the target's own ``vault.check`` command; it
+    returns a check envelope (``summary`` and ``findings``), and anything else
+    makes the section unavailable. The launcher runs it only for a Brain this
+    CLI fully supports (DD-082). Without one (this script run bare by a CLI
+    that predates the launcher), the section is unavailable: nothing here runs
+    a vault's own checks.
     """
     if current_vault is None:
         return {
@@ -116,86 +112,25 @@ def collect_vault_diagnosis(
             "result": None,
         }
 
-    vault_path = Path(current_vault)
-    if vault_check_runner is not None:
-        try:
-            payload = vault_check_runner(vault_path, actionable=actionable, severity=severity)
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
-            return _vault_failure(current_vault, f"vault.check failed: {exc}")
-        if payload is not None:
-            if not _supports_composed_doctor_render(payload):
-                return _vault_failure(
-                    current_vault,
-                    "vault.check result is unsupported for composed Doctor output — upgrade the current Brain or the source Brain",
-                )
-            return {
-                "in_scope": True,
-                "vault_root": current_vault,
-                "available": True,
-                "exit_code": vault_check.exit_code_for_summary(payload["summary"]),
-                "message": None,
-                "result": payload,
-                "route": "vault.check",
-            }
-
-    check_script = vault_path / ".brain-core" / "scripts" / "check.py"
-    if not check_script.is_file():
-        return _vault_failure(current_vault, "check.py missing — vault may be on an older brain-core")
-
-    # The Brain's own runtime contract names its interpreter, as the machine section judges it.
-    runtime = classify_brain_runtime(vault_path, launcher_python=launcher_python)
-    note = None
-    if runtime["status"] == RUNTIME_CONTRACT_UNAVAILABLE:
-        # check.py needs only the standard library, so the legacy .venv or the launcher still serves it.
-        legacy = legacy_vault_venv_python(vault_path)
-        launcher_path = Path(launcher_python) if launcher_python else None
-        if legacy.is_file():
-            runnable_python = legacy
-        elif launcher_path is not None and launcher_path.exists():
-            runnable_python = launcher_path
-        else:
-            return _vault_failure(current_vault, runtime["message"])
-        note = f"{runtime['message']} check.py ran with {runnable_python}."
-    elif runtime["runnable_runtime"] is None:
-        return _vault_failure(current_vault, _no_runnable_python_guidance(current_vault))
-    else:
-        runnable_python = Path(runtime["runnable_runtime"])
-
-    argv = [str(runnable_python), str(check_script), "--vault", current_vault, "--json"]
-    if actionable:
-        argv.append("--actionable")
-    if severity:
-        argv.extend(["--severity", severity])
-
-    completed = run_managed(
-        argv,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    if vault_check_runner is None:
+        return _vault_failure(current_vault, CLI_TOO_OLD_MESSAGE)
     try:
-        payload = json.loads(completed.stdout)
-    except json.JSONDecodeError:
-        message = completed.stderr.strip() or "check.py did not produce valid JSON output"
-        return _vault_failure(current_vault, message, exit_code=max(completed.returncode, 1))
-
+        payload = vault_check_runner(Path(current_vault), actionable=actionable, severity=severity)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        return _vault_failure(current_vault, f"vault.check failed: {exc}")
     if not _supports_composed_doctor_render(payload):
         return _vault_failure(
             current_vault,
-            "check.py JSON schema is unsupported for composed Doctor output — upgrade the current Brain or the source Brain",
-            exit_code=max(completed.returncode, 1),
+            "vault.check result is unsupported for composed Doctor output — upgrade the current Brain or the source Brain",
         )
-
     return {
         "in_scope": True,
         "vault_root": current_vault,
         "available": True,
-        "exit_code": completed.returncode,
+        "exit_code": vault_check.exit_code_for_summary(payload["summary"]),
         "message": None,
         "result": payload,
-        "route": "legacy-check",
-        "note": note,
+        "route": "vault.check",
     }
 
 
@@ -223,8 +158,6 @@ def _render_vault_lines(vault: dict, *, actionable: bool) -> list[str]:
         return ["  none in scope (select one with --vault or --brain, or run from a vault or a linked workspace)"]
 
     lines = [f"  {vault['vault_root']}"]
-    if vault.get("note"):
-        lines.append(f"  note: {vault['note']}")
     if not vault["available"]:
         lines.append(f"  {vault['message']}")
         return lines
@@ -274,7 +207,6 @@ def build_report(*, args) -> tuple[dict, int]:
     )
     vault = collect_vault_diagnosis(
         current_vault=args.current_vault,
-        launcher_python=args.launcher,
         actionable=args.actionable,
         severity=args.severity,
     )

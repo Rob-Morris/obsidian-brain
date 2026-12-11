@@ -36,6 +36,7 @@ from .execution import (
     ApplicationProcessInvoker,
     application_process_diagnostic,
     reject_invalid_result_session,
+    retained_source,
     validate_application_envelope,
     LauncherCommandInvoker,
     LocalCliExecution,
@@ -998,7 +999,7 @@ def _application_description_metadata(selected, envelope, common):
             frame = _invoke_application(selected, "result.read", {
                 "result_id": envelope["delivery"]["result_id"], "continuation": cursor}, common,
                 dependency_tier="stdlib", result_session_file=envelope.get("result_session_file"))
-            source = _retained_source(frame, "command.describe")
+            source = _retained_source(frame, envelope)
             fields.extend(_ok_payload(source, "command.describe")["fields"])
             cursor = (frame.get("delivery") or {}).get("continuation")
         payload = {field["field"]: field["value"] for field in fields}
@@ -1010,13 +1011,11 @@ def _application_description_metadata(selected, envelope, common):
     return payload
 
 
-def _retained_source(frame, command_id):
-    """Return the source envelope a result read delivers; a ``result.read`` frame is the read's own failure."""
-    if frame.get("command") == command_id:
-        return frame
-    if frame.get("command") == "result.read":
-        _ok_payload(frame, "result.read")
-    raise CliError("selected Brain retained result has the wrong source")
+def _retained_source(frame, envelope):
+    try:
+        return retained_source(frame, envelope)
+    except RuntimeError as exc:
+        raise CliError(f"selected Brain {exc}") from exc
 
 
 def _application_detail(selected, envelope, detail, common):
@@ -1036,7 +1035,7 @@ def _application_detail(selected, envelope, detail, common):
         seen.add(detail)
         frame = _invoke_application(selected, "result.read", {"result_id": result_id, "detail": detail}, common,
                                     dependency_tier="stdlib", result_session_file=path)
-        source = _retained_source(frame, envelope["command"])
+        source = _retained_source(frame, envelope)
         payload = _ok_payload(source, envelope["command"])
         if isinstance(payload.get("content"), str):
             chunks.append(payload["content"])

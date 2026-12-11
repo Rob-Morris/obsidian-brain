@@ -1,9 +1,7 @@
 import json
 from pathlib import Path
-import subprocess
 import sys
 
-import pytest
 
 import doctor
 
@@ -144,171 +142,24 @@ def test_doctor_main_renders_human_and_json(monkeypatch, capsys):
     assert payload["vault"]["result"]["findings"][0]["message"] == "Vault drift"
 
 
-def test_collect_vault_diagnosis_rejects_unsupported_check_json(monkeypatch, tmp_path):
+def test_collect_vault_diagnosis_without_a_runner_says_the_cli_is_too_old_and_runs_nothing(monkeypatch, tmp_path):
+    """A CLI that predates the launcher runs this script bare: it gets a report, never a vault's own check."""
     vault = tmp_path / "vault"
     scripts = vault / ".brain-core" / "scripts"
     scripts.mkdir(parents=True)
-    (scripts / "check.py").write_text("#!/usr/bin/env python3\n")
-
-    monkeypatch.setattr(doctor, "classify_brain_runtime", lambda *_args, **_kwargs: _runtime("central_exact", sys.executable))
-    monkeypatch.setattr(
-        "_common._venv.subprocess.run",
-        lambda argv, *, env, capture_output, text, timeout, check: subprocess.CompletedProcess(
-            argv,
-            0,
-            json.dumps({"summary": {"errors": 1}, "findings": [{"message": "missing fields"}]}),
-            "",
-        ),
-    )
+    (scripts / "check.py").write_text("raise SystemExit('check.py ran')\n")
+    monkeypatch.setattr("_common._venv.subprocess.run",
+                        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no process may start")))
 
     result = doctor.collect_vault_diagnosis(
         current_vault=str(vault),
-        launcher_python=sys.executable,
         actionable=False,
         severity=None,
     )
 
-    assert result["available"] is False
-    assert "unsupported for composed Doctor output" in result["message"]
-    assert result["exit_code"] == 1
-
-
-def test_collect_vault_diagnosis_omits_bash_install_guidance_on_win32(monkeypatch, tmp_path):
-    vault = tmp_path / "vault"
-    scripts = vault / ".brain-core" / "scripts"
-    scripts.mkdir(parents=True)
-    (scripts / "check.py").write_text("#!/usr/bin/env python3\n")
-    monkeypatch.setattr(doctor.sys, "platform", "win32")
-    monkeypatch.setattr(doctor, "classify_brain_runtime", lambda *_args, **_kwargs: _runtime("missing_runtime", None))
-    monkeypatch.setattr(
-        doctor,
-        "build_repair_command",
-        lambda vault_root, scope: f"python repair.py {scope} --vault {vault_root}",
-    )
-
-    result = doctor.collect_vault_diagnosis(
-        current_vault=str(vault),
-        launcher_python=sys.executable,
-        actionable=False,
-        severity=None,
-    )
-
-    assert result["available"] is False
-    assert "python repair.py runtime" in result["message"]
-    assert "bash install.sh" not in result["message"]
-
-
-def test_collect_vault_diagnosis_keeps_install_sh_fallback_on_posix(monkeypatch, tmp_path):
-    vault = tmp_path / "vault"
-    scripts = vault / ".brain-core" / "scripts"
-    scripts.mkdir(parents=True)
-    (scripts / "check.py").write_text("#!/usr/bin/env python3\n")
-    monkeypatch.setattr(doctor.sys, "platform", "linux")
-    monkeypatch.setattr(doctor, "classify_brain_runtime", lambda *_args, **_kwargs: _runtime("missing_runtime", None))
-    monkeypatch.setattr(
-        doctor,
-        "build_repair_command",
-        lambda vault_root, scope: f"python repair.py {scope} --vault {vault_root}",
-    )
-
-    result = doctor.collect_vault_diagnosis(
-        current_vault=str(vault),
-        launcher_python=sys.executable,
-        actionable=False,
-        severity=None,
-    )
-
-    assert result["available"] is False
-    assert "python repair.py runtime" in result["message"]
-    assert "bash install.sh" in result["message"]
-
-
-_STDLIB_CHECK = (
-    "import json\n"
-    "print(json.dumps({'summary': {'errors': 0, 'warnings': 0, 'info': 0}, 'findings': []}))\n"
-)
-
-
-def _runtime(status: str, runnable) -> dict:
-    """A machine-section runtime classification, as `classify_brain_runtime` returns it."""
-    return {"status": status, "message": f"{status} stub", "runnable_runtime": None if runnable is None else str(runnable)}
-
-
-@pytest.mark.parametrize("legacy_venv", [True, False])
-def test_collect_vault_diagnosis_runs_a_pre_contract_brains_check_on_the_rest_of_the_chain(tmp_path, legacy_venv):
-    """check.py needs only the standard library: the legacy .venv, else the launcher, still runs it, with a note."""
-    vault = tmp_path / "Old Brain"
-    scripts = vault / ".brain-core" / "scripts"
-    scripts.mkdir(parents=True)
-    (scripts / "check.py").write_text(_STDLIB_CHECK)
-    expected = vault / ".venv" / "bin" / "python"
-    if legacy_venv:
-        expected.parent.mkdir(parents=True)
-        expected.symlink_to(sys.executable)
-    else:
-        expected = Path(sys.executable)
-
-    result = doctor.collect_vault_diagnosis(
-        current_vault=str(vault),
-        launcher_python=sys.executable,
-        actionable=False,
-        severity=None,
-        vault_check_runner=lambda *_args, **_kwargs: None,
-    )
-
-    assert result["available"] is True and result["exit_code"] == 0, result
-    assert result["route"] == "legacy-check"
-    assert result["note"].endswith(f"check.py ran with {expected}.")
-    assert f"no supported runtime resolver: {vault / '.brain-core' / 'scripts' / '_common' / '_venv.py'}" in result["note"]
-    assert f"upgrade or recover it with `brain --vault '{vault}' upgrade`" in result["note"]
-    assert f"  note: {result['note']}" in doctor._render_vault_lines(result, actionable=False)
-
-
-def test_collect_vault_diagnosis_names_the_cause_when_a_pre_contract_brain_has_no_fallback(tmp_path):
-    """No legacy .venv and no launcher: the failure carries the contract cause and the upgrade command, not a runtime repair."""
-    vault = tmp_path / "Old Brain"
-    scripts = vault / ".brain-core" / "scripts"
-    scripts.mkdir(parents=True)
-    (scripts / "check.py").write_text(_STDLIB_CHECK)
-
-    result = doctor.collect_vault_diagnosis(
-        current_vault=str(vault), launcher_python=None, actionable=False, severity=None,
-        vault_check_runner=lambda *_args, **_kwargs: None,
-    )
-
-    assert result["available"] is False and result["exit_code"] == 1
-    assert "no supported runtime resolver" in result["message"]
-    assert f"`brain --vault '{vault}' upgrade`" in result["message"]
-    assert "repair" not in result["message"]
-
-
-@pytest.mark.parametrize("version", ["0.54.59", "0.68.6"])
-def test_collect_vault_diagnosis_runs_an_older_brains_check_with_its_own_runtime(tmp_path, fake_home, monkeypatch, version):
-    """A 0.54.59-0.68.6 Brain's own contract names its runtime, so check.py runs there: no fallback, no note."""
-    from test_machine import make_single_export_brain
-
-    vault, runtime_python = make_single_export_brain(tmp_path, "Older Brain", version)
-    runtime_python.parent.mkdir(parents=True)
-    runtime_python.symlink_to(sys.executable)
-    (vault / ".brain-core" / "scripts" / "check.py").write_text(_STDLIB_CHECK)
-    launched = []
-    real_run_managed = doctor.run_managed
-
-    def record(argv, **kwargs):
-        launched.append(argv[0])
-        return real_run_managed(argv, **kwargs)
-
-    monkeypatch.setattr(doctor, "run_managed", record)
-
-    result = doctor.collect_vault_diagnosis(
-        current_vault=str(vault), launcher_python=sys.executable, actionable=False, severity=None,
-        vault_check_runner=lambda *_args, **_kwargs: None,
-    )
-
-    assert result["available"] is True and result["exit_code"] == 0, result
-    assert result["route"] == "legacy-check"
-    assert result["note"] is None, "its own contract was read, so there is nothing to note"
-    assert launched == [str(runtime_python)]
+    assert result["in_scope"] is True and result["available"] is False and result["exit_code"] == 1
+    assert result["message"] == doctor.CLI_TOO_OLD_MESSAGE
+    assert "reinstall the brain CLI, then run `brain doctor`" in result["message"]
 
 
 def test_doctor_main_reports_a_registered_pre_contract_brain_beside_a_current_one(monkeypatch, capsys, tmp_path, fake_home):
@@ -333,7 +184,7 @@ def test_doctor_main_reports_a_registered_pre_contract_brain_beside_a_current_on
     (old / ".brain-core" / "VERSION").write_text("0.36.0\n")
     (old / ".brain-core" / "mcp" / "requirements.txt").write_text("mcp==1.0.0\n")
     (old / ".brain-core" / "scripts").mkdir()
-    (old / ".brain-core" / "scripts" / "check.py").write_text(_STDLIB_CHECK)
+    (old / ".brain-core" / "scripts" / "check.py").write_text("raise SystemExit('check.py ran')\n")
     for vault in (current, old):
         vault_registry.register(str(vault))
     monkeypatch.setattr(doctor, "collect_cli_diagnosis", lambda **_kwargs: {
@@ -353,10 +204,10 @@ def test_doctor_main_reports_a_registered_pre_contract_brain_beside_a_current_on
     assert not report["machine"]["healthy"] and report["vault"]["in_scope"] is False
 
     monkeypatch.setattr(sys, "argv", [*argv, "--current-vault", str(old)])
-    assert doctor.main() == 1, "the machine stays unhealthy; the old Brain's own check runs clean"
+    assert doctor.main() == 1, "the machine stays unhealthy, and the old Brain's own check never runs"
     report = json.loads(capsys.readouterr().out)
-    assert report["vault"]["available"] is True and report["vault"]["exit_code"] == 0
-    assert f"brain --vault '{old}' upgrade" in report["vault"]["note"]
+    assert report["vault"]["in_scope"] is True and report["vault"]["available"] is False
+    assert report["vault"]["message"] == doctor.CLI_TOO_OLD_MESSAGE
 
 
 
@@ -503,7 +354,7 @@ class TestVaultCheckRunner:
             calls.append((vault_root, actionable, severity))
             return self._payload()
 
-        result = doctor.collect_vault_diagnosis(current_vault=str(tmp_path), launcher_python=sys.executable,
+        result = doctor.collect_vault_diagnosis(current_vault=str(tmp_path),
                                                 actionable=True, severity="warning", vault_check_runner=runner)
 
         assert calls == [(tmp_path, True, "warning")]
@@ -512,30 +363,25 @@ class TestVaultCheckRunner:
         assert result["route"] == "vault.check"
         assert result["result"]["findings"][0]["repair"]["command_id"] == "retrieval.refresh-lexical"
 
-    def test_runner_returning_none_falls_back_to_legacy_check_py(self, tmp_path, monkeypatch):
+    def test_a_runner_without_a_result_is_unavailable_and_never_falls_back_to_check_py(self, tmp_path, monkeypatch):
         scripts = tmp_path / ".brain-core" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "check.py").write_text("#!/usr/bin/env python3\n")
-        monkeypatch.setattr(doctor, "classify_brain_runtime", lambda *_args, **_kwargs: _runtime("central_exact", sys.executable))
-        monkeypatch.setattr(
-            "_common._venv.subprocess.run",
-            lambda argv, *, env, capture_output, text, timeout, check: subprocess.CompletedProcess(
-                argv, 2, json.dumps({"summary": {"errors": 1, "warnings": 0, "info": 0},
-                                     "findings": [{"severity": "error", "file": None, "message": "legacy"}]}), ""),
-        )
+        monkeypatch.setattr("_common._venv.subprocess.run",
+                            lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("check.py must not run")))
 
-        result = doctor.collect_vault_diagnosis(current_vault=str(tmp_path), launcher_python=sys.executable,
+        result = doctor.collect_vault_diagnosis(current_vault=str(tmp_path),
                                                 actionable=False, severity=None,
                                                 vault_check_runner=lambda *_a, **_k: None)
 
-        assert result["route"] == "legacy-check"
-        assert result["exit_code"] == 2
+        assert result["available"] is False and result["exit_code"] == 1
+        assert "unsupported for composed Doctor output" in result["message"]
 
     def test_runner_failure_is_reported_as_an_unavailable_vault_section(self, tmp_path):
         def runner(*_args, **_kwargs):
             raise RuntimeError("vault.check refused")
 
-        result = doctor.collect_vault_diagnosis(current_vault=str(tmp_path), launcher_python=sys.executable,
+        result = doctor.collect_vault_diagnosis(current_vault=str(tmp_path),
                                                 actionable=False, severity=None, vault_check_runner=runner)
 
         assert result["available"] is False

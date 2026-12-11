@@ -23,6 +23,15 @@ def brain_command(*words: str, brain: str | None = None, vault: str | Path | Non
     return join_argv(brain_argv(*words, brain=brain, vault=vault, workspace=workspace, request=request))
 
 
+def refresh_with_core_command(selector: dict, source: dict) -> str:
+    """The run that re-applies a Brain's current Core from ``source`` and refreshes the shared CLI with it.
+
+    ``selector`` names the Brain (``vault`` or ``brain``); ``source`` selects the
+    release (``version``) or source tree (``source_root``) to re-apply.
+    """
+    return brain_command("upgrade", **selector, request={"force": True, **source})
+
+
 def brain_argv(*words: str, brain: str | None = None, vault: str | Path | None = None,
                workspace: str | Path | None = None, request: dict | None = None) -> list[str]:
     """The argv ``brain_command`` renders, for a result that carries a command as argv rather than text."""

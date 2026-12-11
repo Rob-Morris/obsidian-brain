@@ -123,8 +123,7 @@ def test_incomplete_delivery_is_not_accepted_as_a_complete_diagnosis(fault):
         complete_check_result(first, read)
 
 
-@pytest.mark.parametrize("nested", [False, True])
-def test_doctor_uses_the_same_session_and_never_reexecutes_the_check(tmp_path, monkeypatch, nested):
+def test_doctor_uses_the_same_session_and_never_reexecutes_the_check(tmp_path, monkeypatch):
     from _common import _venv
     from _launcher.doctor import run_vault_check
     from _local_cli import runtime
@@ -147,12 +146,6 @@ def test_doctor_uses_the_same_session_and_never_reexecutes_the_check(tmp_path, m
             assert command == "result.read"
             assert argv[argv.index("--result-session-file") + 1] == "/private/doctor-result-session"
             frame = source.read(request)
-            if nested:
-                delivery = frame.pop("delivery")
-                if delivery.get("continuation"):
-                    delivery["continuation"] = source.codec.decode(source.result_id, delivery["continuation"])
-                frame = {"schema": "brain.command-result/1", "command": "result.read", "command_version": 1,
-                         "status": "ok", "result": {"envelope": frame}, "delivery": delivery}
         assert 0 < kwargs["timeout"] <= 120
         return subprocess.CompletedProcess(argv, 0, json.dumps(frame), "")
 
@@ -200,29 +193,11 @@ def test_bad_delivery_is_unavailable_through_the_collector(tmp_path, monkeypatch
         return subprocess.CompletedProcess(argv, 0, json.dumps(frame), "")
 
     monkeypatch.setattr(_venv, "run_managed", run)
-    result = doctor.collect_vault_diagnosis(current_vault=str(root), launcher_python=sys.executable,
+    result = doctor.collect_vault_diagnosis(current_vault=str(root),
         actionable=False, severity=None, vault_check_runner=run_vault_check)
     assert not result["available"]
     assert result["exit_code"] != 0
     assert result["result"] is None
-
-
-def test_released_fragment_details_reconstruct_unicode_without_duplicating_content():
-    original = payload(1, message="雪" * 5000)
-    source = Pages(original)
-
-    def read(request):
-        frame = source.read(request)
-        if "content" in frame["result"]:
-            text, span = frame["result"]["content"], frame["result"]["content_range"]
-            frame["result"] = {"fragments": [{
-                "line": 1, "start": span["start"], "end": span["end"], "text": text,
-                "line_ending": "", "line_complete": span["end"] == span["total"],
-            }], "content": text}
-            frame["delivery"].update(unit="lines", total_items=frame["delivery"]["total_pages"])
-        return frame
-
-    assert complete_check_result(source.first(), read) == original
 
 
 @pytest.mark.parametrize("fault", ["page_total", "text_total", "cycle"])
@@ -265,7 +240,7 @@ def test_failed_result_recovery_reports_unavailable_not_healthy(tmp_path, monkey
         return subprocess.CompletedProcess(argv, 2, json.dumps(frame), "")
 
     monkeypatch.setattr(_venv, "run_managed", run)
-    result = doctor.collect_vault_diagnosis(current_vault=str(root), launcher_python=sys.executable,
+    result = doctor.collect_vault_diagnosis(current_vault=str(root),
         actionable=False, severity=None, vault_check_runner=run_vault_check)
     assert not result["available"]
     assert result["exit_code"] != 0
@@ -273,7 +248,7 @@ def test_failed_result_recovery_reports_unavailable_not_healthy(tmp_path, monkey
     assert "run brain vault check --json" in result["message"]
 
 
-@pytest.mark.parametrize("fault", ["identity", "version", "session", "deadline", "wrapped_identity"])
+@pytest.mark.parametrize("fault", ["identity", "version", "session", "deadline", "read_envelope"])
 def test_recovery_rejects_context_changes_and_a_spent_total_deadline(tmp_path, monkeypatch, fault):
     import time
     from _common import _venv
@@ -303,11 +278,10 @@ def test_recovery_rejects_context_changes_and_a_spent_total_deadline(tmp_path, m
                 frame["command"] = "artefact.read"
             elif fault == "version":
                 frame["command_version"] += 1
-            elif fault == "wrapped_identity":
-                delivery = frame.pop("delivery")
-                delivery["result_id"] = "other-retained-result"
+            elif fault == "read_envelope":
+                # A read that answers with its own successful envelope has not delivered the source.
                 frame = {"schema": "brain.command-result/1", "command": "result.read", "command_version": 1,
-                         "status": "ok", "result": {"envelope": frame}, "delivery": delivery}
+                         "status": "ok", "result": {"envelope": frame}, "delivery": frame["delivery"]}
         return subprocess.CompletedProcess(argv, 0, json.dumps(frame), "")
 
     monkeypatch.setattr(_venv, "run_managed", run)

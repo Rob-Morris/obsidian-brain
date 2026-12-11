@@ -14,7 +14,7 @@ import uuid
 from _launcher.context import LauncherContext, ProviderBindings, launcher_state_home
 from _launcher.contracts import OutcomeReceipt, ReceiptState
 from _launcher.version import read_cli_version_facts
-from _version_contract import CoreSupport, core_support
+from _version_contract import CoreSupport, core_support, version_tuple
 
 
 try:
@@ -46,6 +46,15 @@ class LocalClock:
         return datetime.now(timezone.utc)
 
 
+def declared_core_version(vault_root: Path) -> str | None:
+    """A Brain's ``.brain-core/VERSION``, or ``None`` when it cannot be read as a semantic version."""
+    try:
+        text = (vault_root / ".brain-core" / "VERSION").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return None
+    return text if version_tuple(text) is not None else None
+
+
 @dataclass(frozen=True, slots=True)
 class SelectedBrain:
     vault_root: Path
@@ -58,11 +67,7 @@ class SelectedBrain:
 
     @property
     def version(self) -> str | None:
-        path = self.vault_root / ".brain-core" / "VERSION"
-        try:
-            return path.read_text(encoding="utf-8").strip()
-        except OSError:
-            return None
+        return declared_core_version(self.vault_root)
 
     @property
     def support(self) -> CoreSupport:

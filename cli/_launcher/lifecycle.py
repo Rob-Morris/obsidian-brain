@@ -1066,7 +1066,7 @@ def _kept_cli(cli: CliRefreshRequest, selector: dict | None, *, dry_run: bool):
     Brain ``selector`` names (``vault`` or ``brain``), or no run when there is
     no Brain to name. Returns the report, the shared_cli step and the warnings.
     """
-    from _bootstrap.recovery_commands import brain_command
+    from _bootstrap.recovery_commands import refresh_with_core_command
     from _distribution import CliState, InstalledCli, kept_cli, unchecked_report
 
     left, unreadable = kept_cli(cli)
@@ -1079,7 +1079,7 @@ def _kept_cli(cli: CliRefreshRequest, selector: dict | None, *, dry_run: bool):
         return left.report(), _shared_cli_step(left, planned=dry_run), _follow_ups(left.warnings)
     outcome = "would not be" if dry_run else "was not"
     fix = ("Install a Brain to refresh it." if selector is None else "Re-apply Core and refresh the CLI together with: "
-           + brain_command("upgrade", **selector, request={"force": True, **_source_reselection(cli.source_root)}))
+           + refresh_with_core_command(selector, _source_reselection(cli.source_root)))
     return (left.report(),
             LifecycleStep("shared_cli", LifecycleStatus.NOOP,
                           f"Brain Core is already current, so the shared Brain CLI {outcome} refreshed."),

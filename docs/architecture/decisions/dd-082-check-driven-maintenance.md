@@ -72,7 +72,16 @@ under the default principal; MCP instances, session-run jobs and keyed contexts
 are not given the maintenance invoker. Doctor becomes read-only, consuming the
 target Brain's own `vault.check` through an injected runner, and the legacy
 migration runs its machine-owned steps through the launcher's own commands,
-reporting the exceptional registry step for a person.
+reporting the exceptional registry step for a person. (Amended: Doctor runs
+that `vault.check` only for a Brain at or above the CLI's full-support floor.
+For a Brain below it, Doctor runs neither its `vault.check` nor its
+`check.py`: the vault section reads only `.brain-core/VERSION`, reports the
+Brain as recovery-only and names the upgrade's dry run and the upgrade, which
+run from the CLI's own Core. The fallback to a pre-command-interface Brain's
+own `check.py` and the readers for result shapes only pre-floor Cores emit are
+withdrawn; run without a runner by a CLI that predates the launcher, Core's
+Doctor script reports the vault section unavailable and asks for the CLI to be
+reinstalled.)
 
 ## Alternatives Considered
 
@@ -103,6 +112,9 @@ reporting the exceptional registry step for a person.
 - Doctor reports what it no longer repairs; stale vault registry rows and an
   unregistered current Brain are machine-pass judgement findings a person
   decides about (DD-083).
+- A Brain below the CLI's full-support floor gets no content check from
+  Doctor before it is upgraded: the upgrade's dry run reports what would block
+  the upgrade, and the full check runs after it under the new Core.
 - Promoting a family to automatic needs both admission tests: a current-state
   re-check under its own lock and a derived-only or trivially reversible effect.
 

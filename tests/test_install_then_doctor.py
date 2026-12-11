@@ -152,7 +152,7 @@ def test_fresh_install_then_launcher_doctor_is_healthy(installed_vault, tmp_path
     result = _launcher_doctor(installed_vault, tmp_path, monkeypatch)
 
     assert result.status == "ok", getattr(result, "error", None)
-    assert result.command_version == 3
+    assert result.command_version == 4
     assert result.result.healthy and result.result.exit_code == 0
     assert result.result.machine.healthy
     assert result.result.machine.registry.state is DoctorRegistryState.CURRENT
@@ -296,6 +296,7 @@ def test_deleted_and_rekeyed_manifests_settle_and_doctor_stays_healthy(installed
                     ignore=lambda _folder, names: [name for name in names if not name.startswith("requirements")])
     (other / ".brain-core" / "scripts" / "_common").mkdir(parents=True)
     shutil.copy2(vault / ".brain-core" / "scripts" / "_common" / "_venv.py", other / ".brain-core" / "scripts" / "_common")
+    shutil.copy2(vault / ".brain-core" / "VERSION", other / ".brain-core" / "VERSION")
     emptied, rekeyed, rebrained = ((tmp_path / "work" / name).resolve() for name in ("emptied", "rekeyed", "rebrained"))
     for folder in (emptied, rekeyed, rebrained):
         _link_by_register(vault, folder)
@@ -352,6 +353,8 @@ def test_a_registered_pre_contract_brain_is_reported_without_taking_down_launche
     assert stale.legacy_runtime_present and stale.repair_findings == ()
     assert str(old / ".brain-core" / "scripts" / "_common" / "_venv.py") in stale.runtime_message
     assert f"brain --vault '{old}' upgrade" in stale.runtime_message
+    assert (stale.core_version, stale.support.value) == ("0.36.0", "no_command_interface")
+    assert stale.next_commands == (f"brain upgrade --dry-run --brain {stale.alias}", f"brain upgrade --brain {stale.alias}")
     [paused] = doctor.result.machine.unreadable_runtime_contracts
     assert (paused.path, paused.guidance) == (str(old), f"brain --vault '{old}' upgrade"), "the reason tidy is false"
     assert routes[str(installed_vault)].runtime_status == "central_exact"

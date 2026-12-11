@@ -227,7 +227,7 @@ LAUNCHER_CATALOGUE = LauncherCatalogue(
                     "brain",
                     "clear-default",
                 ),
-                _read("brain.doctor", "_launcher.doctor:doctor", "brain", "doctor", version=3),
+                _read("brain.doctor", "_launcher.doctor:doctor", "brain", "doctor", version=4),
                 _read(
                     "brain.get-default",
                     "_launcher.registry:get_default",

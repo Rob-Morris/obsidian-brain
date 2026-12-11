@@ -344,6 +344,23 @@ def _is_retained_source(command_id: str, envelope: Mapping[str, object]) -> bool
     return command_id == "result.read" and envelope.get("command") != command_id
 
 
+def retained_source(frame: Mapping[str, object], source: Mapping[str, object]) -> Mapping[str, object]:
+    """Return what a validated ``result.read`` of ``source``'s retained result delivered.
+
+    A read delivers the source's own envelope, same command and version. A
+    ``result.read`` frame is the read's own failure; anything else is a
+    different result.
+    """
+    command = source.get("command")
+    if frame.get("command") == command and frame.get("command_version") == source.get("command_version"):
+        return frame
+    if frame.get("command") == "result.read" and frame.get("status") != "ok":
+        error = frame.get("error")
+        message = error.get("message") if isinstance(error, Mapping) else None
+        raise RuntimeError(f"retained {command} result is unavailable: {message or 'the read failed'}")
+    raise RuntimeError(f"retained {command} result has the wrong source")
+
+
 def _envelope_exit_code(envelope: Mapping[str, object]) -> int:
     status = envelope.get("status")
     if status == "ok":

@@ -26,6 +26,7 @@ from _launcher.doctor import (
 from _launcher.invocation import LauncherInvocation
 from _launcher.operator import OperatorGenerateKeyRequest
 from _launcher.owners import LAUNCHER_OWNERS
+from _version_contract import CLI_FULL_SUPPORT_CORE_VERSION
 import doctor as doctor_script
 import generate_key
 
@@ -54,7 +55,7 @@ class _Clock:
         return NOW
 
 
-def _invocation(tmp_path, *, authority=None, receipts=None, current_vault=None):
+def _invocation(tmp_path, *, authority=None, receipts=None, current_vault=None, distribution_root=None):
     context = LauncherContext(
         profile="operator",
         authority=authority or _Authority(),
@@ -69,6 +70,7 @@ def _invocation(tmp_path, *, authority=None, receipts=None, current_vault=None):
         cli_binary=(tmp_path / "bin" / "brain").resolve(),
         launcher_python=Path(sys.executable).resolve(),
         current_vault=current_vault,
+        distribution_root=distribution_root,
     )
     return LauncherInvocation(context, LAUNCHER_CATALOGUE, LAUNCHER_OWNERS)
 
@@ -86,7 +88,8 @@ def _cli_report(tmp_path):
 
 
 def _machine_report(tmp_path):
-    vault = (tmp_path / "Brain").resolve()
+    # A discovered Brain always has a VERSION; this one is fully supported.
+    vault = _installed(tmp_path / "Brain", CLI_FULL_SUPPORT_CORE_VERSION)
     expected = (tmp_path / ".brain" / "venvs" / "expected" / "bin" / "python").resolve()
     orphan = (tmp_path / ".brain" / "venvs" / "orphan" / "bin" / "python").resolve()
     return {
@@ -155,6 +158,12 @@ def _machine_report(tmp_path):
     }
 
 
+def _installed(root: Path, version: str) -> Path:
+    (root / ".brain-core").mkdir(parents=True, exist_ok=True)
+    (root / ".brain-core" / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+    return root.resolve()
+
+
 def _vault_report(tmp_path):
     return {
         "in_scope": True,
@@ -172,6 +181,7 @@ def _vault_report(tmp_path):
                     "message": "Registry is malformed.",
                     "repair": {
                         "scope": "registry",
+                        "command_id": "workspace.repair-registry",
                         "command": "private shell detail",
                     },
                 }
@@ -218,6 +228,7 @@ def test_doctor_returns_bounded_typed_diagnosis_without_registry_sync(
         lambda **_kwargs: _vault_report(tmp_path),
     )
     receipts = _Receipts()
+    _installed(tmp_path / "Brain", CLI_FULL_SUPPORT_CORE_VERSION)
 
     result = _invocation(tmp_path, receipts=receipts, current_vault=(tmp_path / "Brain").resolve()).invoke(
         BrainDoctorRequest(actionable=True, severity=DoctorSeverity.ERROR)
@@ -402,14 +413,18 @@ def test_diagnostic_requests_reject_invalid_intent(request_factory):
         request_factory()
 
 
-def test_vault_check_runner_projects_the_target_payload_and_skips_pre_cutover_targets(tmp_path, monkeypatch):
-    import _repair_common
-    from _launcher.doctor import _check_envelope, _vault_finding, run_vault_check
+@pytest.mark.parametrize("version", ["0.54.0", "0.75.9"])
+def test_vault_check_runner_refuses_a_brain_below_the_floor(tmp_path, version):
+    from _launcher.doctor import run_vault_check
 
-    old = (tmp_path / "Old").resolve()
-    (old / ".brain-core").mkdir(parents=True)
-    (old / ".brain-core" / "VERSION").write_text("0.54.0\n")
-    assert run_vault_check(old, actionable=False, severity=None) is None
+    old = _installed(tmp_path / "Old", version)
+    with pytest.raises(ValueError, match="full-support floor"):
+        run_vault_check(old, actionable=False, severity=None)
+
+
+def test_vault_check_runner_projects_the_target_payload(tmp_path, monkeypatch):
+    import _repair_common
+    from _launcher.doctor import _check_envelope, _vault_finding
 
     monkeypatch.setattr(_repair_common, "find_launcher_binary", lambda: "/opt/bin/brain")
     vault = (tmp_path / "Brain").resolve()
@@ -429,9 +444,6 @@ def test_vault_check_runner_projects_the_target_payload_and_skips_pre_cutover_ta
     assert envelope["findings"][1]["fix"] == "Edit it"
     # Doctor reads the target's command identity rather than its own bundled table.
     assert _vault_finding(envelope["findings"][1]).repair_command_id == "artefact.repair-holograms"
-    assert _vault_finding({"check": "x", "severity": "info", "file": None, "message": "m",
-                           "repair": {"scope": "router", "command": "python repair.py router"}}
-                          ).repair_command_id == "runtime.refresh-router"
 
 
 def _doctor_entry_point(tmp_path, monkeypatch, *, default=None):
@@ -448,10 +460,7 @@ def _doctor_entry_point(tmp_path, monkeypatch, *, default=None):
     from _local_cli.main import run
 
     def brain(name):
-        root = tmp_path / name
-        (root / ".brain-core").mkdir(parents=True)
-        (root / ".brain-core" / "VERSION").write_text("0.70.10\n", encoding="utf-8")
-        return root.resolve()
+        return _installed(tmp_path / name, CLI_FULL_SUPPORT_CORE_VERSION)
 
     home = tmp_path / "home"
     home.mkdir()
@@ -639,3 +648,221 @@ def test_doctor_request_no_longer_names_a_vault(tmp_path, monkeypatch, capsys):
     assert code != 0
     assert "unknown fields: current_vault" in captured.err
     assert checked == [] and machine_calls == []
+
+
+def _decoded(command: str):
+    """Decode an emitted command through the real CLI parser: its words, options and request."""
+    import json
+    import shlex
+
+    from _local_cli.main import _parse_common
+
+    argv = shlex.split(command)
+    assert argv[0] == "brain"
+    common, words = _parse_common(argv[1:])
+    request = json.loads(common.request_json) if common.request_json is not None else None
+    return words, common, request
+
+
+def _refuse_processes(monkeypatch):
+    def refuse(argv, *_args, **_kwargs):
+        raise AssertionError(f"Doctor started a process for a Brain it must not run: {argv}")
+
+    monkeypatch.setattr("_common._venv.subprocess.run", refuse)
+    monkeypatch.setattr("_common._venv.subprocess.Popen", refuse)
+
+
+@pytest.mark.parametrize("version", ["0.54.0", "0.75.9"])
+def test_doctor_runs_none_of_a_below_floor_brains_code_and_names_its_recovery(tmp_path, monkeypatch, version):
+    old = _installed(tmp_path / "Old Brain", version)
+    scripts = old / ".brain-core" / "scripts"
+    scripts.mkdir()
+    for name in ("command.py", "check.py"):
+        (scripts / name).write_text("raise SystemExit('a below-floor Brain script ran')\n", encoding="utf-8")
+    machine = _machine_report(tmp_path)
+    machine["brains"] = []
+    machine["counts"]["brains"] = 0
+    monkeypatch.setattr(doctor_script, "collect_cli_diagnosis", lambda **_kwargs: _cli_report(tmp_path))
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **_kwargs: machine)
+    monkeypatch.setattr(doctor_script, "collect_vault_diagnosis",
+                        lambda **_kwargs: pytest.fail("a below-floor Brain's vault section must not be collected"))
+    _refuse_processes(monkeypatch)
+
+    result = _invocation(tmp_path, current_vault=old).invoke(BrainDoctorRequest())
+
+    assert result.status == "ok", result
+    vault = result.result.vault
+    assert vault.state is DoctorVaultState.RECOVERY_ONLY
+    assert vault.vault_root == str(old) and vault.summary is None and vault.findings == ()
+    assert f"Brain Core {version} is below this CLI's full-support floor (Core {CLI_FULL_SUPPORT_CORE_VERSION})" in vault.message
+    dry_run, upgrade = vault.next_commands
+    assert all(command in vault.message for command in vault.next_commands)
+    for command, previews in ((dry_run, True), (upgrade, False)):
+        words, common, request = _decoded(command)
+        assert (words, common.vault, common.dry_run, request) == (["upgrade"], str(old), previews, None)
+    assert result.result.healthy is False and result.result.exit_code >= 1
+
+
+def test_doctor_reports_a_selected_brain_whose_version_cannot_be_read_without_running_it(tmp_path, monkeypatch):
+    broken = _installed(tmp_path / "Broken", "not-a-version")
+    machine = _machine_report(tmp_path)
+    machine["brains"] = []
+    machine["counts"]["brains"] = 0
+    monkeypatch.setattr(doctor_script, "collect_cli_diagnosis", lambda **_kwargs: _cli_report(tmp_path))
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **_kwargs: machine)
+    monkeypatch.setattr(doctor_script, "collect_vault_diagnosis",
+                        lambda **_kwargs: pytest.fail("an unjudged Brain's vault section must not be collected"))
+    _refuse_processes(monkeypatch)
+
+    result = _invocation(tmp_path, current_vault=broken).invoke(BrainDoctorRequest())
+
+    vault = result.result.vault
+    assert vault.state is DoctorVaultState.UNAVAILABLE and vault.next_commands == ()
+    assert "is not a readable Brain Core version" in vault.message
+    assert "No command recovers it: restore that file from a backup, or repair its permissions." in vault.message
+    assert "Doctor runs none of its checks" in vault.message
+    assert result.result.healthy is False
+
+
+def test_doctor_reports_every_brain_outside_the_clis_supported_range_with_its_fix(tmp_path, monkeypatch):
+    from _launcher.version import read_cli_version_facts
+    from _version_contract import CoreSupport
+
+    bundled = read_cli_version_facts(REPO_ROOT).distributed_with_core_version
+    major, minor, _patch = bundled.split(".")
+    newer_version = f"{major}.{int(minor) + 1}.0"
+    machine = _machine_report(tmp_path)
+    machine["healthy"] = True
+    template = machine["brains"][0]
+    template["repair_findings"] = []
+    rows = {
+        "old": (_installed(tmp_path / "Old", "0.70.10"), "old-brain"),
+        "newer": (_installed(tmp_path / "Newer", newer_version), None),
+        "current": (_installed(tmp_path / "Current", CLI_FULL_SUPPORT_CORE_VERSION), "current-brain"),
+        "unreadable": (_installed(tmp_path / "Unreadable", "garbled"), "unreadable-brain"),
+    }
+    machine["brains"] = [{**template, "alias": alias, "path": str(root)} for root, alias in rows.values()]
+    machine["counts"].update(brains=len(rows), repair_findings=0)
+    monkeypatch.setattr(doctor_script, "collect_cli_diagnosis", lambda **_kwargs: _cli_report(tmp_path))
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **_kwargs: machine)
+
+    result = _invocation(tmp_path).invoke(BrainDoctorRequest())
+
+    assert result.status == "ok", result
+    brains = {brain.vault_root: brain for brain in result.result.machine.brains}
+    old, newer, current, unreadable = (brains[str(root)] for root, _alias in rows.values())
+    assert (old.core_version, old.support, old.newer_than_cli) == ("0.70.10", CoreSupport.RECOVERY_ONLY, False)
+    dry_run, upgrade = old.next_commands
+    for command, previews in ((dry_run, True), (upgrade, False)):
+        words, common, request = _decoded(command)
+        assert (words, common.brain_id, common.dry_run, request) == (["upgrade"], "old-brain", previews, None)
+    assert (newer.core_version, newer.support, newer.newer_than_cli) == (newer_version, CoreSupport.FULL, True)
+    [refresh] = newer.next_commands
+    words, common, request = _decoded(refresh)
+    assert (words, common.vault, common.dry_run) == (["upgrade"], str(rows["newer"][0]), False)
+    assert request == {"force": True, "version": newer_version}, "the Brain's own release brings a CLI that bundles it"
+    assert (current.support, current.newer_than_cli, current.next_commands) == (CoreSupport.FULL, False, ())
+    assert (unreadable.core_version, unreadable.support, unreadable.next_commands) == (None, None, ())
+    assert unreadable.manual_fix.startswith(f"{rows['unreadable'][0] / '.brain-core' / 'VERSION'} is not a readable")
+    assert "No command recovers it: restore that file from a backup, or repair its permissions." in unreadable.manual_fix
+    assert result.result.cli.bundled_core_version == bundled and result.result.cli.metadata_problem is None
+    assert result.result.machine.healthy is False
+    assert result.result.healthy is False and result.result.exit_code == 1
+
+
+def test_doctor_machine_stays_healthy_when_every_brain_is_in_range(tmp_path, monkeypatch):
+    machine = _machine_report(tmp_path)
+    machine["healthy"] = True
+    machine["brains"][0]["repair_findings"] = []
+    machine["counts"]["repair_findings"] = 0
+    _installed(tmp_path / "Brain", CLI_FULL_SUPPORT_CORE_VERSION)
+    monkeypatch.setattr(doctor_script, "collect_cli_diagnosis", lambda **_kwargs: _cli_report(tmp_path))
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **_kwargs: machine)
+
+    result = _invocation(tmp_path).invoke(BrainDoctorRequest())
+
+    [brain] = result.result.machine.brains
+    assert brain.next_commands == () and result.result.machine.healthy is True
+
+
+def test_doctor_entry_point_reports_a_selected_below_floor_brain_without_checking_it(tmp_path, monkeypatch, capsys):
+    import json
+
+    vault, _elsewhere, run, machine_calls, checked = _doctor_entry_point(tmp_path, monkeypatch)
+    machine = _machine_report(tmp_path)
+    machine["brains"][0]["alias"] = "my-brain"
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **kwargs: (
+        machine_calls.append(kwargs["current_vault"]), machine)[1])
+    (vault / ".brain-core" / "VERSION").write_text("0.70.10\n", encoding="utf-8")
+
+    run(["--vault", str(vault), "doctor", "--json"])
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "ok", payload
+    assert payload["result"]["vault"]["state"] == "recovery_only"
+    # The registry ID selects the Brain, as in its machine row.
+    assert payload["result"]["vault"]["next_commands"] == ["brain upgrade --dry-run --brain my-brain",
+                                                           "brain upgrade --brain my-brain"]
+    [row] = payload["result"]["machine"]["brains"]
+    assert row["next_commands"] == payload["result"]["vault"]["next_commands"]
+    assert checked == [] and machine_calls == [str(vault)]
+
+
+def test_doctor_machine_is_unhealthy_with_only_an_unreadable_brain_version(tmp_path, monkeypatch):
+    machine = _machine_report(tmp_path)
+    machine["healthy"] = True
+    machine["brains"][0]["repair_findings"] = []
+    machine["counts"]["repair_findings"] = 0
+    (tmp_path / "Brain" / ".brain-core" / "VERSION").write_text("garbled\n", encoding="utf-8")
+    monkeypatch.setattr(doctor_script, "collect_cli_diagnosis", lambda **_kwargs: _cli_report(tmp_path))
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **_kwargs: machine)
+
+    result = _invocation(tmp_path).invoke(BrainDoctorRequest())
+
+    [brain] = result.result.machine.brains
+    assert brain.manual_fix is not None and brain.next_commands == ()
+    assert result.result.machine.healthy is False and result.result.exit_code == 1
+
+
+def test_doctor_reports_unreadable_cli_metadata_and_judges_no_brain_newer(tmp_path, monkeypatch):
+    machine = _machine_report(tmp_path)
+    machine["healthy"] = True
+    machine["brains"][0]["repair_findings"] = []
+    machine["counts"]["repair_findings"] = 0
+    _installed(tmp_path / "Brain", "999.0.0")
+    broken = tmp_path / "distribution"
+    broken.mkdir()
+    monkeypatch.setattr(doctor_script, "collect_cli_diagnosis", lambda **_kwargs: _cli_report(tmp_path))
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **_kwargs: machine)
+
+    result = _invocation(tmp_path, distribution_root=broken).invoke(BrainDoctorRequest())
+
+    assert result.status == "ok", result
+    cli = result.result.cli
+    assert cli.bundled_core_version is None
+    assert cli.metadata_problem.startswith("CLI version metadata is missing or corrupt")
+    assert "until the brain CLI is reinstalled" in cli.metadata_problem
+    [brain] = result.result.machine.brains
+    assert (brain.newer_than_cli, brain.next_commands) == (False, ()), "nothing to compare with, so nothing is judged"
+    assert result.result.machine.healthy is True
+    assert result.result.healthy is False and result.result.exit_code == 1
+
+
+def test_doctor_reads_the_bundled_core_from_the_context_distribution(tmp_path, monkeypatch):
+    from _launcher.version import read_cli_version_facts
+
+    current = read_cli_version_facts(REPO_ROOT).distributed_with_core_version
+    distribution = tmp_path / "distribution"
+    (distribution / "cli").mkdir(parents=True)
+    (distribution / "src" / "brain-core").mkdir(parents=True)
+    (distribution / "src" / "brain-core" / "VERSION").write_text("0.99.1\n", encoding="utf-8")
+    for name in ("brain", "brain.cmd"):
+        text = (REPO_ROOT / "cli" / name).read_text(encoding="utf-8")
+        (distribution / "cli" / name).write_text(text.replace(f"v{current}", "v0.99.1"), encoding="utf-8")
+    machine = _machine_report(tmp_path)
+    monkeypatch.setattr(doctor_script, "collect_cli_diagnosis", lambda **_kwargs: _cli_report(tmp_path))
+    monkeypatch.setattr(doctor_script.doctor_machine, "collect_machine_summary", lambda **_kwargs: machine)
+
+    result = _invocation(tmp_path, distribution_root=distribution).invoke(BrainDoctorRequest())
+
+    assert result.result.cli.bundled_core_version == "0.99.1"

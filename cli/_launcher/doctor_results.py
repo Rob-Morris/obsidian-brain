@@ -88,24 +88,8 @@ def complete_check_result(envelope: dict, read: Callable[[dict], dict]) -> dict:
             chunks = []
             end = 0
             total = None
-            line, offset = 1, 0
-            legacy = "fragments" in first["result"]
-            complete_line = True
             for frame in pages(first):
                 payload = frame["result"]
-                if ("fragments" in payload) != legacy:
-                    raise ValueError("vault.check recovery changed its text representation")
-                if legacy:
-                    for fragment in payload["fragments"]:
-                        if (fragment["line"] != line or fragment["start"] != offset
-                                or fragment["end"] != offset + len(fragment["text"])):
-                            raise ValueError("vault.check recovery returned incomplete legacy text")
-                        chunks.append(fragment["text"] + fragment["line_ending"])
-                        offset = fragment["end"]
-                        complete_line = fragment["line_complete"]
-                        if complete_line:
-                            line, offset = line + 1, 0
-                    continue
                 text, span = payload["content"], payload["content_range"]
                 if total is None:
                     total = span["total"]
@@ -115,7 +99,7 @@ def complete_check_result(envelope: dict, read: Callable[[dict], dict]) -> dict:
                     raise ValueError("vault.check recovery changed its text total")
                 end = span["end"]
                 chunks.append(text)
-            if (total is not None and end != total) or (legacy and not complete_line):
+            if total is not None and end != total:
                 raise ValueError("vault.check recovery returned truncated text")
             return "".join(chunks)
 

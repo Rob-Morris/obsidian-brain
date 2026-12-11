@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 from typing import ClassVar
 
+from _version_contract import CLI_FULL_SUPPORT_CORE_VERSION, CoreSupport, core_support, version_tuple
+
 from .context import LauncherContext
 from .approvals import ApprovalTargetStatus
 from .contracts import Ok, validate_command_id
@@ -29,6 +31,8 @@ class DoctorRegistryState(str, Enum):
 class DoctorVaultState(str, Enum):
     NOT_SCOPED = "not_scoped"
     UNAVAILABLE = "unavailable"
+    # Below this CLI's full-support floor: none of the Brain's checks run, and next_commands recover it.
+    RECOVERY_ONLY = "recovery_only"
     CHECKED = "checked"
 
 
@@ -53,10 +57,18 @@ class DoctorCliStatus:
     launcher_probe_failed: bool
     mcp_bootstrap_available: bool = False
     mcp_bootstrap_message: str | None = None
+    # The Brain Core this CLI bundles, which each Brain is compared with; None when its metadata cannot be read.
+    bundled_core_version: str | None = None
+    # Why the CLI's own version metadata cannot be read; it makes Doctor unhealthy.
+    metadata_problem: str | None = None
 
     def __post_init__(self) -> None:
         if not self.version.strip():
             raise ValueError("Doctor CLI version must be non-empty")
+        if self.bundled_core_version is not None and (
+                self.metadata_problem is not None or version_tuple(self.bundled_core_version) is None):
+            raise ValueError("Doctor CLI bundled Core must be a semantic version, and only when its metadata reads")
+        _validate_optional_text(self.metadata_problem, "Doctor CLI metadata problem")
         _validate_absolute(self.binary, "Doctor CLI binary")
         _validate_absolute(self.binary_dir, "Doctor CLI binary directory")
         if self.launcher_python is not None:
@@ -142,6 +154,16 @@ class DoctorBrainStatus:
     expected_runtime: str | None
     legacy_runtime_present: bool
     repair_findings: tuple[DoctorRepairFinding, ...]
+    # The Brain's .brain-core/VERSION; None when it is not a readable semantic version.
+    core_version: str | None
+    # What this CLI offers the Brain; None when its version cannot be read.
+    support: CoreSupport | None
+    # The Brain's Core is newer than the Core this CLI bundles, so launcher work would apply older rules.
+    newer_than_cli: bool
+    # The commands that restore the CLI/Brain version invariant, in order; empty when it holds or none does.
+    next_commands: tuple[str, ...]
+    # Set exactly when the Brain's VERSION cannot be read: the cause and the manual fix, since no command recovers it.
+    manual_fix: str | None
 
     def __post_init__(self) -> None:
         _validate_optional_text(self.alias, "Doctor Brain alias")
@@ -163,6 +185,17 @@ class DoctorBrainStatus:
             for finding in self.repair_findings
         ):
             raise ValueError("Doctor Brain repair findings must be typed")
+        if (self.core_version is None) != (self.support is None) or (
+                self.support is not None and not isinstance(self.support, CoreSupport)):
+            raise ValueError("Doctor Brain support must be typed and present exactly with its Core version")
+        if (self.core_version is None) != (self.manual_fix is not None):
+            raise ValueError("Doctor Brain manual fix belongs exactly to an unreadable Core version")
+        _validate_optional_text(self.manual_fix, "Doctor Brain manual fix")
+        if self.newer_than_cli and self.support is not CoreSupport.FULL:
+            raise ValueError("a Brain newer than the CLI is above its full-support floor")
+        violated = self.newer_than_cli or self.support in {CoreSupport.RECOVERY_ONLY, CoreSupport.NO_COMMAND_INTERFACE}
+        if violated != bool(self.next_commands) or any(not command.strip() for command in self.next_commands):
+            raise ValueError("Doctor Brain next commands must name exactly the fix for a version violation")
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +334,8 @@ class DoctorMachineStatus:
             raise ValueError("Doctor machine counts must agree with projected rows")
         if (self.registry.state is DoctorRegistryState.STALE) != bool(self.stale_vault_registry_entries):
             raise ValueError("Doctor registry state must agree with the stale vault registry rows")
+        if self.healthy and any(brain.next_commands or brain.manual_fix for brain in self.brains):
+            raise ValueError("a machine with a Brain outside the CLI's supported range is unhealthy")
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +375,8 @@ class DoctorVaultStatus:
     message: str | None
     summary: DoctorVaultSummary | None
     findings: tuple[DoctorVaultFinding, ...]
+    # For a recovery-only Brain: the upgrade's dry run, which diagnoses it, then the upgrade, which fixes it.
+    next_commands: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.state, DoctorVaultState) or self.exit_code < 0:
@@ -347,12 +384,16 @@ class DoctorVaultStatus:
         if self.vault_root is not None:
             _validate_absolute(self.vault_root, "Doctor vault root")
         _validate_optional_text(self.message, "Doctor vault message")
+        if (self.state is DoctorVaultState.RECOVERY_ONLY) != bool(self.next_commands):
+            raise ValueError("only a recovery-only Doctor vault names its recovery commands")
         if self.state is DoctorVaultState.NOT_SCOPED:
             if self.vault_root is not None or self.summary is not None or self.findings:
                 raise ValueError("unscoped Doctor vault cannot carry vault results")
-        elif self.state is DoctorVaultState.UNAVAILABLE:
-            if self.vault_root is None or self.message is None or self.summary is not None:
-                raise ValueError("unavailable Doctor vault requires root and message")
+        elif self.state in {DoctorVaultState.UNAVAILABLE, DoctorVaultState.RECOVERY_ONLY}:
+            if self.vault_root is None or self.message is None or self.summary is not None or self.findings:
+                raise ValueError("an unchecked Doctor vault requires root and message, and carries no results")
+            if self.exit_code < 1:
+                raise ValueError("an unchecked Doctor vault is unhealthy")
         elif self.vault_root is None or self.summary is None or self.message is not None:
             raise ValueError("checked Doctor vault requires root and summary")
         if any(not isinstance(finding, DoctorVaultFinding) for finding in self.findings):
@@ -383,7 +424,11 @@ class BrainDoctorPayload:
 @dataclass(frozen=True, slots=True)
 class BrainDoctorRequest:
     COMMAND_ID: ClassVar[str] = "brain.doctor"
-    COMMAND_VERSION: ClassVar[int] = 3
+    # 4: a selected Brain below the CLI's full-support floor is recovery_only and none of its checks run; each
+    #    discovered Brain reports its Core version, support and newer_than_cli, with the next_commands
+    #    that restore the version invariant (or a manual_fix for an unreadable VERSION), and any violation
+    #    makes the machine unhealthy. The CLI section reports its bundled Core or its metadata problem.
+    COMMAND_VERSION: ClassVar[int] = 4
     RESULT_TYPE: ClassVar[type] = BrainDoctorPayload
 
     actionable: bool = False
@@ -394,14 +439,6 @@ class BrainDoctorRequest:
             raise ValueError("brain.doctor actionable must be boolean")
         if self.severity is not None and not isinstance(self.severity, DoctorSeverity):
             raise ValueError("brain.doctor severity must be closed and typed")
-
-
-def _table_command_id(scope: str | None) -> str | None:
-    """Look a scope up in the bundled Brain repair table, tolerating unknown scopes."""
-    from _repair_common import REPAIR_SCOPES
-
-    family = REPAIR_SCOPES.get(scope) if scope is not None else None
-    return family.command_id if family is not None else None
 
 
 def _repair_finding(raw: dict) -> DoctorRepairFinding:
@@ -419,24 +456,64 @@ def _registry_status(raw: dict) -> DoctorRegistryStatus:
     return DoctorRegistryStatus(state, raw["path"], raw["brains_count"])
 
 
-def _machine_status(raw: dict) -> DoctorMachineStatus:
-    counts = raw["counts"]
-    brains = tuple(
-        DoctorBrainStatus(
-            item.get("alias"),
-            item["path"],
-            tuple(item["sources"]),
-            item["runtime"]["status"],
-            item["runtime"]["message"],
-            item["runtime"]["selected_runtime"],
-            item["runtime"]["expected_runtime"],
-            item["runtime"]["legacy_runtime_present"],
-            tuple(_repair_finding(finding) for finding in item["repair_findings"]),
-        )
-        for item in raw["brains"]
+def _brain_selector(alias: str | None, vault_root: str | Path) -> dict:
+    """How Doctor's commands select one Brain: its registry ID when it has one, else its path."""
+    return {"brain": alias} if alias else {"vault": str(vault_root)}
+
+
+def _unreadable_version(vault_root: Path) -> str:
+    """Why a Brain whose VERSION cannot be read cannot be judged, and its manual fix: the upgrade refuses it."""
+    return (f"{vault_root / '.brain-core' / 'VERSION'} is not a readable Brain Core version, so this CLI cannot judge "
+            "the Brain's support. No command recovers it: restore that file from a backup, or repair its permissions.")
+
+
+def _recovery_commands(selector: dict) -> tuple[str, ...]:
+    """A below-floor Brain's recovery: the upgrade's dry run diagnoses it, the upgrade fixes it."""
+    from _bootstrap.recovery_commands import brain_command
+
+    return brain_command("upgrade", "--dry-run", **selector), brain_command("upgrade", **selector)
+
+
+def _brain_status(item: dict, bundled_core: str | None) -> DoctorBrainStatus:
+    """One discovered Brain; with ``bundled_core`` None (the CLI's metadata is unreadable) none is judged newer."""
+    from _bootstrap.recovery_commands import refresh_with_core_command
+    from _local_cli.runtime import declared_core_version
+
+    root = Path(item["path"])
+    version = declared_core_version(root)
+    support = core_support(version) if version is not None else None
+    newer = version is not None and bundled_core is not None and version_tuple(version) > version_tuple(bundled_core)
+    selector = _brain_selector(item.get("alias"), root)
+    if support in {CoreSupport.RECOVERY_ONLY, CoreSupport.NO_COMMAND_INTERFACE}:
+        next_commands = _recovery_commands(selector)
+    elif newer:
+        # The Brain's own release re-applies its Core and brings a CLI that bundles it.
+        next_commands = (refresh_with_core_command(selector, {"version": version}),)
+    else:
+        next_commands = ()
+    return DoctorBrainStatus(
+        item.get("alias"),
+        item["path"],
+        tuple(item["sources"]),
+        item["runtime"]["status"],
+        item["runtime"]["message"],
+        item["runtime"]["selected_runtime"],
+        item["runtime"]["expected_runtime"],
+        item["runtime"]["legacy_runtime_present"],
+        tuple(_repair_finding(finding) for finding in item["repair_findings"]),
+        version,
+        support,
+        newer,
+        next_commands,
+        _unreadable_version(root) if version is None else None,
     )
+
+
+def _machine_status(raw: dict, bundled_core: str | None) -> DoctorMachineStatus:
+    counts = raw["counts"]
+    brains = tuple(_brain_status(item, bundled_core) for item in raw["brains"])
     return DoctorMachineStatus(
-        raw["healthy"],
+        raw["healthy"] and not any(brain.next_commands or brain.manual_fix for brain in brains),
         raw["tidy"],
         raw["live_process_scan_available"],
         raw["venvs_root"],
@@ -491,16 +568,14 @@ def _memory_status(raw: dict | None) -> DoctorMemoryStatus | None:
 
 
 def _vault_finding(raw: dict) -> DoctorVaultFinding:
-    repair = raw.get("repair") if isinstance(raw.get("repair"), dict) else {}
-    # The target's own vault.check names its repair command; the bundled table
-    # only serves the legacy check.py route of a pre-cutover Core.
-    command_id = repair.get("command_id") or _table_command_id(repair.get("scope"))
+    # The target's own vault.check names its repair command.
+    repair = raw.get("repair")
     return DoctorVaultFinding(
-        raw.get("check") or "unspecified",
+        raw["check"],
         DoctorSeverity(raw["severity"]),
         raw["file"],
         raw["message"],
-        command_id,
+        repair["command_id"] if repair is not None else None,
     )
 
 
@@ -574,23 +649,18 @@ def _check_envelope(vault_root: Path, result: dict, *, actionable: bool) -> dict
 
 
 def run_vault_check(vault_root: Path, *, actionable: bool, severity: str | None):
-    """Run the target Brain's own ``vault.check`` through its ``command.py``.
-
-    Returns ``None`` for a pre-cutover target so Doctor falls back to that
-    target's legacy ``check.py``.
-    """
+    """Run a fully supported target Brain's own ``vault.check`` through its ``command.py``."""
     import json
     import time
 
     from _common._venv import ROLE_CLI, run_managed
-    from _local_cli.execution import application_process_diagnostic, validate_application_envelope
+    from _local_cli.execution import application_process_diagnostic, retained_source, validate_application_envelope
     from _local_cli.runtime import SelectedBrain, command_python
-    from _version_contract import CoreSupport
     from .doctor_results import complete_check_result
 
     selected = SelectedBrain(vault_root, None, "doctor")
-    if selected.support is CoreSupport.NO_COMMAND_INTERFACE:
-        return None
+    if selected.support is not CoreSupport.FULL:
+        raise ValueError("Doctor runs vault.check only for a Brain at or above the CLI's full-support floor")
     payload = {"actionable": actionable}
     if severity is not None:
         payload["severity"] = severity
@@ -630,28 +700,46 @@ def run_vault_check(vault_root: Path, *, actionable: bool, severity: str | None)
         session_file = envelope.get("result_session_file")
         if not isinstance(session_file, str) or not session_file:
             raise ValueError("vault.check result session unavailable; run brain vault check --json again")
-        frame = invoke("result.read", arguments, session_file)
-        if frame["command"] == "result.read":
-            delivery = frame.get("delivery")
-            if not isinstance(delivery, dict) or delivery.get("result_id") != arguments["result_id"]:
-                raise ValueError("vault.check result identity changed during wrapped recovery")
-            source = frame.get("result")
-            source = source.get("envelope") if isinstance(source, dict) else None
-            if not isinstance(source, dict) or source.get("status") != "ok":
-                raise ValueError("vault.check result source is unavailable during recovery")
-            validate_application_envelope(source, "vault.check", 0,
-                                          command_version=envelope["command_version"])
-            frame = {**source, "delivery": delivery}
-        if (frame["command"] != "vault.check"
-                or frame["command_version"] != envelope["command_version"]):
-            raise ValueError("vault.check result identity changed during recovery")
-        return frame
+        return retained_source(invoke("result.read", arguments, session_file), envelope)
 
     result = complete_check_result(envelope, read)
     try:
         return _check_envelope(vault_root, result, actionable=actionable)
     except (KeyError, TypeError) as exc:
         raise ValueError("vault.check recovery returned unsupported finding fields") from exc
+
+
+def _unsupported_vault(vault_root: Path, selector: dict) -> DoctorVaultStatus | None:
+    """The vault section for a Brain whose checks Doctor must not run, or ``None`` for a fully supported one.
+
+    The section reads only the Brain's ``.brain-core/VERSION``: below the floor
+    it names the recovery, which runs from this CLI's own Core, and starts
+    nothing from the Brain.
+    """
+    from _local_cli.runtime import declared_core_version
+
+    version = declared_core_version(vault_root)
+    if version is None:
+        return DoctorVaultStatus(DoctorVaultState.UNAVAILABLE, str(vault_root), 1,
+                                 f"{_unreadable_version(vault_root)} Doctor runs none of its checks.", None, ())
+    if core_support(version) is CoreSupport.FULL:
+        return None
+    dry_run, upgrade = _recovery_commands(selector)
+    message = (f"Brain Core {version} is below this CLI's full-support floor (Core {CLI_FULL_SUPPORT_CORE_VERSION}), "
+               f"so the Brain is recovery-only and Doctor runs none of its checks. Diagnose its upgrade with `{dry_run}`, "
+               f"then upgrade it with `{upgrade}`.")
+    return DoctorVaultStatus(DoctorVaultState.RECOVERY_ONLY, str(vault_root), 1, message, None, (), (dry_run, upgrade))
+
+
+def _bundled_core(context: LauncherContext) -> tuple[str | None, str | None]:
+    """The Brain Core this CLI bundles, or why its version metadata cannot be read."""
+    from .version import read_cli_version_facts
+
+    try:
+        facts = read_cli_version_facts(context.distribution_root or Path(__file__).resolve().parents[2])
+    except ValueError as exc:
+        return None, (f"{exc}; no Brain can be judged newer than this CLI until the brain CLI is reinstalled")
+    return facts.distributed_with_core_version, None
 
 
 def execute_doctor(context: LauncherContext, request: BrainDoctorRequest):
@@ -682,14 +770,23 @@ def execute_doctor(context: LauncherContext, request: BrainDoctorRequest):
         measure_memory=True,
         cli_binary=str(context.cli_binary),
     )
-    vault = doctor.collect_vault_diagnosis(
-        current_vault=current_vault,
-        launcher_python=launcher_python,
-        actionable=request.actionable,
-        severity=request.severity.value if request.severity is not None else None,
-        vault_check_runner=run_vault_check,
-    )
-    exit_code = doctor.overall_exit_code(cli=cli, machine=machine, vault=vault)
+    vault = None
+    if context.current_vault is not None:
+        selected = context.current_vault.resolve()
+        alias = next((item.get("alias") for item in machine["brains"] if Path(item["path"]).resolve() == selected), None)
+        vault = _unsupported_vault(context.current_vault, _brain_selector(alias, context.current_vault))
+    if vault is None:
+        vault = _vault_status(doctor.collect_vault_diagnosis(
+            current_vault=current_vault,
+            actionable=request.actionable,
+            severity=request.severity.value if request.severity is not None else None,
+            vault_check_runner=run_vault_check,
+        ))
+    exit_code = doctor.overall_exit_code(cli=cli, machine=machine, vault={
+        "in_scope": vault.state is not DoctorVaultState.NOT_SCOPED,
+        "available": vault.state is DoctorVaultState.CHECKED,
+        "exit_code": vault.exit_code,
+    })
     from .approval_management import inspect_registered
     approvals = inspect_registered(context)
     if any(item.state not in {"current", "not_managed", "unreachable"} for item in approvals):
@@ -699,6 +796,10 @@ def execute_doctor(context: LauncherContext, request: BrainDoctorRequest):
         for item in machine.get("mcp_registrations", {}).get("registrations", [])
     ):
         machine["healthy"] = False
+        exit_code = max(exit_code, 1)
+    bundled_core, metadata_problem = _bundled_core(context)
+    machine_status = _machine_status(machine, bundled_core)
+    if not machine_status.healthy or metadata_problem is not None:
         exit_code = max(exit_code, 1)
     return Ok(
         request.COMMAND_ID,
@@ -716,9 +817,11 @@ def execute_doctor(context: LauncherContext, request: BrainDoctorRequest):
                 cli["launcher_probe_failed"],
                 bootstrap_available,
                 bootstrap_message,
+                bundled_core,
+                metadata_problem,
             ),
-            _machine_status(machine),
-            _vault_status(vault),
+            machine_status,
+            vault,
             approvals,
         ),
     )
