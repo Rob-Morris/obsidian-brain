@@ -27,15 +27,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from historical_upgrade_acceptance import (  # noqa: E402
     AcceptanceFailure,
     _portable_manifest,
+    _output_detail,
     _require_ok_envelope,
     _run,
     _run_json,
     _target_scripts,
     _version_tuple,
     expected_migration_records,
+    installed_distribution_root,
     prepare_acceptance,
     require_upgrade_applied,
     require_upgraded_state,
+    upgrade_request_for,
 )
 
 
@@ -212,10 +215,9 @@ def kill_upgrade(
     )
     commands.append(receipt)
     if completed.returncode != KILL_EXIT_STATUS:
-        detail = completed.stderr.strip()[-2000:] or completed.stdout.strip()[-2000:]
         raise AcceptanceFailure(
             f"{kill_key}: brain upgrade exited {completed.returncode} instead of the kill "
-            f"status {KILL_EXIT_STATUS}: {detail}"
+            f"status {KILL_EXIT_STATUS}: {_output_detail(completed)}"
         )
     try:
         record = json.loads((prelude_dir / "killed.json").read_text(encoding="utf-8"))
@@ -424,7 +426,9 @@ def run_acceptance(vault: Path, target_source: Path, historical_version: str) ->
         raise AcceptanceFailure("the baseline already holds upgrade journal or recovery state")
     prepared = prepare_acceptance(vault, target_source, historical_version)
     target_core = prepared.target_core
-    upgrade_request = prepared.upgrade_request
+    # The candidate's own installed distribution runs the upgrade in this process tree, where the kill
+    # prelude on PYTHONPATH reaches it; any other source runs in a child that does not inherit it.
+    upgrade_request = upgrade_request_for(installed_distribution_root(target_core))
     commands = prepared.commands
     pending = expected_migration_records(target_source, target_core)
     for kill_key in (PRE_COMPILE_KILL, POST_COMPILE_KILL):

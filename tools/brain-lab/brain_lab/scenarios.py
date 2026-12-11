@@ -5,7 +5,12 @@ from pathlib import Path
 from typing import Any
 
 from .application import Application, HandlerResult, OperationContext, OperationFailure
-from .host_state import capture_host_state
+from .host_state import (
+    MAX_REPORTED_DIFFERENCES,
+    capture_host_state,
+    describe_difference,
+    host_state_differences,
+)
 from .model import (
     EffectCertainty,
     EvidenceCompleteness,
@@ -44,6 +49,19 @@ def _capture_declared_host_state(request: dict[str, list[str]]) -> dict[str, Any
         worktrees=[Path(path) for path in request["worktrees"]],
         vaults=[Path(path) for path in request["vaults"]],
     )
+
+
+HOST_STATE_EVIDENCE = "host-state.json"
+# The failure message names this many differences; the payload and evidence carry the rest.
+_DIFFERENCES_IN_MESSAGE = 3
+
+
+def _host_state_message(differences: list[dict[str, Any]]) -> str:
+    named = "; ".join(describe_difference(row) for row in differences[:_DIFFERENCES_IN_MESSAGE])
+    more = len(differences) - _DIFFERENCES_IN_MESSAGE
+    if more > 0:
+        named += f"; and {more} more"
+    return f"scenario changed declared host state: {named} (both captures are in {HOST_STATE_EVIDENCE})"
 
 
 def _resolve_reference(value: Any, results: list[dict[str, Any]]) -> Any:
@@ -126,11 +144,13 @@ def run_scenario(context: OperationContext, request: dict[str, Any]) -> HandlerR
                     "passed": assertion.evaluate(left, right),
                 }
             )
-    host_after = None
+    differences: list[dict[str, Any]] = []
     if host_before is not None and host_request is not None:
         host_after = _capture_declared_host_state(host_request)
-        (context.evidence_directory / "host-state.json").write_text(
-            json.dumps({"before": host_before, "after": host_after}, indent=2, sort_keys=True) + "\n",
+        differences = host_state_differences(host_before, host_after)
+        (context.evidence_directory / HOST_STATE_EVIDENCE).write_text(
+            json.dumps({"before": host_before, "after": host_after, "differences": differences},
+                       indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
     completed = (
@@ -138,11 +158,17 @@ def run_scenario(context: OperationContext, request: dict[str, Any]) -> HandlerR
         and all(item["outcome"] == "success" for item in results)
         and all(item["passed"] for item in assertion_results)
     )
-    host_state_equal = host_before is None or host_before["fingerprint"] == host_after["fingerprint"]
+    host_state_equal = not differences
     if not completed or not host_state_equal:
         effect = aggregate_effect_certainty(item["effect_certainty"] for item in results)
+        failure_payload: dict[str, Any] = {}
         if not host_state_equal:
-            message = "scenario changed declared host Brain, client, worktree, or vault state"
+            message = _host_state_message(differences)
+            failure_payload = {
+                "host_state_differences": differences[:MAX_REPORTED_DIFFERENCES],
+                "host_state_differences_omitted": max(0, len(differences) - MAX_REPORTED_DIFFERENCES),
+                "host_state_evidence": HOST_STATE_EVIDENCE,
+            }
         elif len(results) == len(steps) and assertion_results:
             failed_assertions = [str(item["index"]) for item in assertion_results if not item["passed"]]
             message = f"scenario assertions failed: {', '.join(failed_assertions)}"
@@ -157,6 +183,7 @@ def run_scenario(context: OperationContext, request: dict[str, Any]) -> HandlerR
                 "assertions": assertion_results,
                 "completed": completed,
                 "host_state_equal": host_state_equal,
+                **failure_payload,
             },
         )
     return HandlerResult(

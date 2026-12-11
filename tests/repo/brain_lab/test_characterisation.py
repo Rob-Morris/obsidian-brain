@@ -79,7 +79,7 @@ def test_acceptance_matrix_has_unique_executable_evidence_owners():
     rows = matrix["rows"]
 
     assert matrix["schema"] == "brain-lab.acceptance-matrix/2"
-    assert len({row["id"] for row in rows}) == len(rows) == 19
+    assert len({row["id"] for row in rows}) == len(rows) == 20
     for row in rows:
         assert all(row[field] for field in ("setup", "command", "predicate", "evidence", "owner"))
     targets = matrix["verification_targets"]
@@ -778,3 +778,212 @@ def test_migrated_profiles_fail_on_a_configuration_warning(tmp_path):
 
     with pytest.raises(helper["AcceptanceFailure"], match="configuration issues"):
         helper["_assert_migrated_user_state"](vault, REPO_ROOT, {}, HISTORICAL_BUILTINS)
+
+
+def _workspace_outcome(path, status, before, after=None):
+    row = {"path": str(path), "status": status, "before": {"state": before[0], "reason": before[1]}}
+    if after is not None:
+        row["after"] = {"state": after}
+    return row
+
+
+def _upgraded_workspace(tmp_path, helper, *, phase_outcome="ok", migrated_status="changed",
+                        schema="schema_version: 1\n", before=("configured_invalid", "upgrade_required")):
+    vault = tmp_path / "vault"
+    workspace = tmp_path / helper["ACCEPTANCE_WORKSPACE_KEY"]
+    (vault / ".brain" / "local").mkdir(parents=True)
+    (workspace / ".brain" / "local").mkdir(parents=True)
+    migrated = _workspace_outcome(workspace, migrated_status, before, "valid")
+    phase = {"outcome": phase_outcome, "message": "phase message",
+             "result": {"status": "ok", "result": {"scope": "brain", "complete": True, "folders": [migrated]}}}
+    (vault / ".brain" / "local" / "last-upgrade.json").write_text(json.dumps({"workspace_upgrade": phase}))
+    (workspace / ".brain" / "local" / "workspace.yaml").write_text(
+        f"brain: acceptance\nslug: {helper['ACCEPTANCE_WORKSPACE_KEY']}\n{schema}")
+    return vault, workspace
+
+
+def _launcher_rerun(helper, workspace, row, calls):
+    def run_json(argv, *, cwd, **_):
+        calls.append(argv)
+        return {"status": "ok", "result": {"scope": "brain", "complete": True, "folders": [row]}}, {"argv": argv}
+
+    helper["require_workspace_upgraded"].__globals__["_run_json"] = run_json
+
+
+def test_historical_workspace_gate_accepts_a_migrated_workspace_the_launcher_finds_current(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_workspace_ok_test")
+    vault, workspace = _upgraded_workspace(tmp_path, helper)
+    calls, commands = [], []
+    _launcher_rerun(helper, workspace, _workspace_outcome(workspace, "noop", ("valid", None), "valid"), calls)
+
+    result = helper["require_workspace_upgraded"](vault, workspace, REPO_ROOT, commands)
+
+    assert result == {"workspace_reason_before_upgrade": "upgrade_required", "workspace_upgraded": True}
+    assert calls == [["brain", "workspace", "upgrade", "--vault", str(vault),
+                      "--request-json", '{"scope":"brain"}', "--json"]]
+    assert commands == [{"argv": calls[0]}]
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"phase_outcome": "partial"}, "workspace phase did not complete: phase message"),
+    ({"migrated_status": "noop"}, "did not migrate the historical workspace"),
+    ({"before": ("configured_invalid", "hub_missing")}, "did not migrate the historical workspace"),
+    ({"before": ("valid", None)}, "did not migrate the historical workspace"),
+    ({"schema": ""}, "not at the target's schema"),
+])
+def test_historical_workspace_gate_rejects_an_unmigrated_workspace(tmp_path, change, reason):
+    helper = _acceptance_helper("historical_upgrade_workspace_unmigrated_test")
+    vault, workspace = _upgraded_workspace(tmp_path, helper, **change)
+    _launcher_rerun(helper, workspace, _workspace_outcome(workspace, "noop", ("valid", None), "valid"), [])
+
+    with pytest.raises(helper["AcceptanceFailure"], match=reason):
+        helper["require_workspace_upgraded"](vault, workspace, REPO_ROOT, [])
+
+
+@pytest.mark.parametrize("row", [
+    {"status": "changed", "before": ("configured_invalid", "upgrade_required"), "after": "valid"},
+    {"status": "noop", "before": ("valid", None), "after": None},
+    {"status": "blocked", "before": ("configured_invalid", "hub_missing"), "after": None},
+])
+def test_historical_workspace_gate_rejects_a_launcher_rerun_with_work_left(tmp_path, row):
+    helper = _acceptance_helper("historical_upgrade_workspace_rerun_test")
+    vault, workspace = _upgraded_workspace(tmp_path, helper)
+    _launcher_rerun(helper, workspace, _workspace_outcome(workspace, row["status"], row["before"], row["after"]), [])
+
+    with pytest.raises(helper["AcceptanceFailure"], match="did not find the upgraded workspace valid and current"):
+        helper["require_workspace_upgraded"](vault, workspace, REPO_ROOT, [])
+
+
+def test_historical_workspace_gate_requires_the_workspace_reported_once(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_workspace_missing_test")
+    vault, workspace = _upgraded_workspace(tmp_path, helper)
+    _launcher_rerun(helper, workspace, _workspace_outcome(tmp_path / "other", "noop", ("valid", None), "valid"), [])
+
+    with pytest.raises(helper["AcceptanceFailure"], match="did not report the acceptance workspace exactly once"):
+        helper["require_workspace_upgraded"](vault, workspace, REPO_ROOT, [])
+
+
+def test_historical_workspace_binding_refuses_a_manifest_not_in_the_historical_shape(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_workspace_binding_test")
+    vault, workspace = tmp_path / "vault", tmp_path / helper["ACCEPTANCE_WORKSPACE_KEY"]
+    scripts = vault / ".brain-core" / "scripts"
+    calls = []
+
+    def run_json(argv, *, cwd, **_):
+        calls.append(argv[1:4])
+        if argv[1].endswith("configure.py"):
+            (workspace / ".brain" / "local").mkdir(parents=True)
+            (workspace / ".brain" / "local" / "workspace.yaml").write_text(
+                f"schema_version: 1\nbrain: acceptance\nslug: {helper['ACCEPTANCE_WORKSPACE_KEY']}\n")
+        return {}, {"argv": argv}
+
+    helper["bind_historical_workspace"].__globals__["_run_json"] = run_json
+
+    with pytest.raises(helper["AcceptanceFailure"], match="historical manifest shape"):
+        helper["bind_historical_workspace"](vault, workspace, REPO_ROOT)
+    assert calls == [
+        [str(scripts / "create.py"), "--vault", str(vault)],
+        [str(scripts / "workspace_registry.py"), "--vault", str(vault)],
+        [str(scripts / "configure.py"), "--vault", str(vault)],
+    ]
+
+
+def test_historical_upgrade_requests_name_the_candidate_source(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_request_test")
+
+    request = json.loads(helper["upgrade_request_for"](tmp_path / "target-source"))
+
+    assert request == {"acknowledge_global_cli_cutover": True, "source_root": str(tmp_path / "target-source")}
+
+
+def test_installed_distribution_root_is_the_bootloaders_declared_distribution(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_distribution_test")
+    binary = tmp_path / "home" / ".local" / "bin" / "brain"
+    root = tmp_path / "home" / ".local" / "lib" / "brain-cli" / "6.3.2-0.76.6-abc"
+    binary.parent.mkdir(parents=True)
+    binary.write_text('#!/bin/bash\nBRAIN_DISTRIBUTION_ID="6.3.2-0.76.6-abc"\n')
+    (root / "src" / "brain-core").mkdir(parents=True)
+    (root / "src" / "brain-core" / "VERSION").write_text("0.76.6\n")
+    helper["installed_distribution_root"].__globals__["shutil"] = type(
+        "Which", (), {"which": staticmethod(lambda name: str(binary))})
+
+    assert helper["installed_distribution_root"]("0.76.6") == root.resolve()
+    with pytest.raises(helper["AcceptanceFailure"], match="does not carry the target Core"):
+        helper["installed_distribution_root"]("0.77.0")
+
+
+def _install_source(vault, logged, recorded):
+    local = vault / ".brain" / "local"
+    local.mkdir(parents=True)
+    (local / "last-upgrade.json").write_text(json.dumps({"install_source": logged}))
+    (local / "install-source.json").write_text(json.dumps(recorded))
+
+
+def test_candidate_install_source_accepts_only_the_local_target(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_install_source_test")
+    local = {"schema": "brain.install-source/1", "kind": "local", "version": "0.76.6"}
+    _install_source(tmp_path, local, local)
+
+    helper["require_candidate_install_source"](tmp_path, "0.76.6")
+
+
+@pytest.mark.parametrize("source", [
+    {"schema": "brain.source-acquisition/1", "origin": "https://example.invalid/brain.git",
+     "ref": "refs/tags/v0.76.6", "commit": "0" * 40, "tree": "1" * 40, "version": "0.76.6"},
+    {"schema": "brain.install-source/1", "kind": "local", "version": "0.76.5"},
+    None,
+])
+def test_candidate_install_source_rejects_a_published_or_other_source(tmp_path, source):
+    helper = _acceptance_helper("historical_upgrade_install_source_reject_test")
+    local = {"schema": "brain.install-source/1", "kind": "local", "version": "0.76.6"}
+    _install_source(tmp_path, source, local)
+
+    with pytest.raises(helper["AcceptanceFailure"], match="does not record the local candidate source"):
+        helper["require_candidate_install_source"](tmp_path, "0.76.6")
+
+
+def _skill_listing(items, total=None):
+    return {"status": "ok", "result": {"items": items, "total": len(items) if total is None else total}}
+
+
+def test_user_skill_gate_reads_the_skill_listing():
+    helper = _acceptance_helper("historical_upgrade_skill_test")
+    skill = {"name": "upgrade-acceptance-user-skill", "state": "user_owned", "effective": True}
+
+    helper["require_user_skill"](_skill_listing([{"name": "shaping", "state": "core", "effective": True}, skill]))
+
+
+@pytest.mark.parametrize(("listing", "reason"), [
+    (_skill_listing([{"name": "upgrade-acceptance-user-skill", "state": "user_owned", "effective": False}]),
+     "did not preserve the user-owned skill"),
+    (_skill_listing([{"name": "upgrade-acceptance-user-skill", "state": "core", "effective": True}]),
+     "did not preserve the user-owned skill"),
+    (_skill_listing([], total=1), "complete listing"),
+])
+def test_user_skill_gate_rejects_a_missing_or_partial_listing(listing, reason):
+    helper = _acceptance_helper("historical_upgrade_skill_reject_test")
+
+    with pytest.raises(helper["AcceptanceFailure"], match=reason):
+        helper["require_user_skill"](listing)
+
+
+def test_command_failure_detail_keeps_a_json_envelope_beside_a_stderr_notice(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_failure_detail_test")
+    script = 'import sys; sys.stderr.write("notice\\n"); print("{\\"status\\": \\"error\\"}"); sys.exit(4)'
+
+    with pytest.raises(helper["AcceptanceFailure"]) as failure:
+        helper["_run"]([sys.executable, "-c", script], cwd=tmp_path)
+
+    assert 'stderr: notice | stdout: {"status": "error"}' in str(failure.value)
+
+
+def test_installed_distribution_root_refuses_a_bootloader_without_a_distribution_id(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_distribution_missing_test")
+    binary = tmp_path / "bin" / "brain"
+    binary.parent.mkdir()
+    binary.write_text('#!/bin/bash\nBRAIN_CLI_VERSION="6.3.2"\n')
+    helper["installed_distribution_root"].__globals__["shutil"] = type(
+        "Which", (), {"which": staticmethod(lambda name: str(binary))})
+
+    with pytest.raises(helper["AcceptanceFailure"], match="does not declare its distribution"):
+        helper["installed_distribution_root"]("0.76.6")

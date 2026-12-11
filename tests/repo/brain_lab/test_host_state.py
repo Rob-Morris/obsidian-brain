@@ -109,15 +109,121 @@ def test_host_state_falls_back_to_file_hash_when_claude_state_is_unreadable(tmp_
     assert before["fingerprint"] != after["fingerprint"]
 
 
-def test_machine_config_snapshot_identifies_lock_churn_separately(tmp_path):
-    config = tmp_path / 'brain'
-    (config / 'locks').mkdir(parents=True)
-    (config / 'vaults').write_text('registered')
-    lock = config / 'locks/owner-pins.lock'
-    lock.write_text('session-a')
-    before = host_state._hash_directory(config)
-    lock.write_text('session-b')
-    after = host_state._hash_directory(config)
-    changed = [name for name in before['entries'] if before['entries'][name] != after['entries'][name]]
-    assert changed == ['locks/owner-pins.lock']
-    assert before['sha256'] != after['sha256']
+def _machine_home(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    home = tmp_path / "home"
+    config = home / ".config" / "brain"
+    config.mkdir(parents=True)
+    (config / "vaults").write_text("brain\tlocal\t/vault\n", encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    return home, config
+
+
+def test_a_brain_owner_starting_during_a_run_is_not_a_host_change(tmp_path: Path, monkeypatch):
+    from _bootstrap.consent_owner import ConsentOwner
+
+    home, config = _machine_home(tmp_path, monkeypatch)
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    first = ConsentOwner(vault)
+    first.close()
+    lock = first.coordination_path
+    assert lock.parent.parent == config, "the owner-pins lock moved out of the captured machine config"
+    before = capture_host_state(home=home)
+    # A later owner on the same root rewrites the lock's owner line, as any MCP or CLI use does.
+    lock.write_text("pid=1 acquired=1.000\n", encoding="utf-8")
+    second = ConsentOwner(vault)
+    second.close()
+    after = capture_host_state(home=home)
+
+    assert before["files"]["brain_machine_config"]["entries"][lock.relative_to(config).as_posix()] == {
+        "path": lock.relative_to(config).as_posix(), "mode": lock.stat().st_mode & 0o7777,
+        "kind": "file", "present": True, "contents": "excluded"}
+    assert host_state.host_state_differences(before, after) == []
+    assert before["fingerprint"] == after["fingerprint"]
+
+
+def test_a_lock_created_or_removed_during_a_run_still_counts(tmp_path: Path, monkeypatch):
+    home, config = _machine_home(tmp_path, monkeypatch)
+    before = capture_host_state(home=home)
+    (config / "locks").mkdir()
+    (config / "locks" / "owner-pins-x.lock").write_text("pid=1\n", encoding="utf-8")
+    after = capture_host_state(home=home)
+
+    assert host_state.host_state_differences(before, after) == [{
+        "component": "files.brain_machine_config", "path": "locks/owner-pins-x.lock", "change": "added"}]
+
+
+def test_only_lock_files_in_the_machine_config_lose_their_contents(tmp_path: Path, monkeypatch):
+    home, config = _machine_home(tmp_path, monkeypatch)
+    (config / "vaults.lock").write_text("pid=1\n", encoding="utf-8")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "x.lock").write_text("one", encoding="utf-8")
+    before = capture_host_state(home=home, vaults=[vault])
+    (config / "vaults.lock").write_text("pid=22\n", encoding="utf-8")
+    (config / "vaults").write_text("other\tlocal\t/other\n", encoding="utf-8")
+    (vault / "x.lock").write_text("two", encoding="utf-8")
+    after = capture_host_state(home=home, vaults=[vault])
+
+    assert host_state.host_state_differences(before, after) == [
+        {"component": "files.brain_machine_config", "path": "vaults", "change": "changed",
+         "fields": ["sha256"]},
+        {"component": "vaults", "path": str(vault.resolve()), "change": "changed"},
+    ]
+
+
+def test_differences_name_the_component_and_path(tmp_path: Path, monkeypatch):
+    home, _ = _machine_home(tmp_path, monkeypatch)
+    repository = tmp_path / "repo"
+    repository.mkdir()
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)
+    subprocess.run(["git", "-C", str(repository), "-c", "user.email=test@example.invalid", "-c", "user.name=Test",
+                    "commit", "-q", "--allow-empty", "-m", "initial"], check=True)
+    before = capture_host_state(home=home, worktrees=[repository])
+    (repository / "untracked").write_text("x", encoding="utf-8")
+    _write_claude_state(home, {"mcpServers": {"brain": {"command": "x"}}})
+    after = capture_host_state(home=home, worktrees=[repository])
+
+    rows = host_state.host_state_differences(before, after)
+    assert rows == [
+        {"component": "files.claude_global", "change": "changed", "fields": ["present", "sha256"]},
+        {"component": "worktrees", "path": str(repository.resolve()), "change": "changed",
+         "fields": ["status_sha256"]},
+    ]
+    assert [host_state.describe_difference(row) for row in rows] == [
+        "files.claude_global: changed (present, sha256)",
+        f"worktrees {repository.resolve()}: changed (status_sha256)",
+    ]
+
+
+def test_differences_name_a_managed_runtime_and_any_other_component():
+    before = {"managed_runtimes": [{"name": "a", "pyvenv": 1}, {"name": "b", "pyvenv": 1}],
+              "worktrees": {}, "fingerprint": "x"}
+    after = {"managed_runtimes": [{"name": "a", "pyvenv": 2}, {"name": "c", "pyvenv": 1}],
+             "worktrees": {}, "extra": 1, "fingerprint": "y"}
+
+    assert host_state.host_state_differences(before, after) == [
+        {"component": "extra", "change": "added"},
+        {"component": "managed_runtimes", "path": "a", "change": "changed", "fields": ["pyvenv"]},
+        {"component": "managed_runtimes", "path": "b", "change": "removed"},
+        {"component": "managed_runtimes", "path": "c", "change": "added"},
+    ]
+
+
+def test_a_directory_that_appears_names_each_file_it_gained(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    before = capture_host_state(home=home)
+    config = home / ".config" / "brain"
+    (config / "locks").mkdir(parents=True)
+    (config / "vaults").write_text("brain\tlocal\t/vault\n", encoding="utf-8")
+    (config / "locks" / "owner-pins-x.lock").write_text("pid=1\n", encoding="utf-8")
+    after = capture_host_state(home=home)
+
+    assert before["files"]["brain_machine_config"] == {"present": False}
+    assert host_state.host_state_differences(before, after) == [
+        {"component": "files.brain_machine_config", "path": "locks/owner-pins-x.lock", "change": "added"},
+        {"component": "files.brain_machine_config", "path": "vaults", "change": "added"},
+    ]
+    assert host_state.host_state_differences(after, before)[0]["change"] == "removed"

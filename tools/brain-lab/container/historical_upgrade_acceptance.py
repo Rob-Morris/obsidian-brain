@@ -41,6 +41,8 @@ EXPECTED_CUSTOM_PROFILE_ALLOW = {
     "vault.read-router",
     "workspace.read",
 }
+# A linked workspace the historical release creates, registers and binds; it sits beside the vault.
+ACCEPTANCE_WORKSPACE_KEY = "upgrade-acceptance-workspace"
 CUSTOM_BOOTSTRAP_PROSE = "Keep this user-authored bootstrap guidance unchanged."
 CUSTOM_MEMORY_PROSE = "\nUpgrade acceptance user-memory marker.\n"
 
@@ -158,11 +160,19 @@ def _run(
         "stderr_sha256": _digest(completed.stderr),
     }
     if completed.returncode not in accepted:
-        detail = completed.stderr.strip()[-2000:] or completed.stdout.strip()[-2000:]
         raise AcceptanceFailure(
-            f"command failed with exit {completed.returncode}: {argv!r}: {detail}"
+            f"command failed with exit {completed.returncode}: {argv!r}: {_output_detail(completed)}"
         )
     return completed, receipt
+
+
+def _output_detail(completed: subprocess.CompletedProcess[str]) -> str:
+    """The bounded tail of each non-empty stream; a JSON envelope on stdout is not hidden by a stderr notice."""
+    return " | ".join(
+        f"{name}: {text.strip()[-2000:]}"
+        for name, text in (("stderr", completed.stderr), ("stdout", completed.stdout))
+        if text.strip()
+    )
 
 
 def _run_json(
@@ -273,6 +283,97 @@ def _prepare_upgrade_fixture(vault: Path, target_source: Path) -> tuple[dict[str
         str(memory.relative_to(vault)): memory.read_text(encoding="utf-8"),
         str(user_skill.relative_to(vault)): user_skill.read_text(encoding="utf-8"),
     }, set(old_defaults["vault"]["profiles"])
+
+
+def bind_historical_workspace(vault: Path, workspace: Path, target_source: Path) -> list[dict[str, Any]]:
+    """Create, register and bind a linked workspace with the historical release's own scripts.
+
+    The historical Core writes its own shapes: a workspace hub, a row in its
+    workspace registry, and a manifest with a top-level ``brain`` and ``slug``
+    and no schema version. The upgrade's workspace phase then has a real
+    folder in an older shape to migrate. Returns the command receipts.
+    """
+    scripts = vault / ".brain-core" / "scripts"
+    workspace.mkdir()
+    commands = []
+    for argv in (
+        [sys.executable, str(scripts / "create.py"), "--vault", str(vault), "--type", "living/workspace",
+         "--title", "Upgrade Acceptance Workspace", "--key", ACCEPTANCE_WORKSPACE_KEY,
+         "--frontmatter", json.dumps({"workspace_mode": "linked"}), "--json"],
+        [sys.executable, str(scripts / "workspace_registry.py"), "--vault", str(vault),
+         "--register", ACCEPTANCE_WORKSPACE_KEY, str(workspace), "--json"],
+        [sys.executable, str(scripts / "configure.py"), "--vault", str(vault), "workspace", "binding",
+         "--path", str(workspace), "--slug", ACCEPTANCE_WORKSPACE_KEY, "--json"],
+    ):
+        _, receipt = _run_json(argv, cwd=vault)
+        commands.append(receipt)
+    _, load_mapping_file = _yaml_helpers(target_source)
+    manifest = load_mapping_file(workspace / ".brain" / "local" / "workspace.yaml")
+    if manifest.get("slug") != ACCEPTANCE_WORKSPACE_KEY or "schema_version" in manifest:
+        raise AcceptanceFailure("historical workspace binding did not write the historical manifest shape")
+    return commands
+
+
+def _workspace_row(envelope: Any, workspace: Path, command: str) -> dict[str, Any]:
+    """The one folder outcome for ``workspace`` in a complete ``workspace.upgrade`` result."""
+    result = _require_ok_envelope(envelope if isinstance(envelope, dict) else {}, command)
+    if result.get("complete") is not True:
+        raise AcceptanceFailure(f"{command} did not complete for every folder")
+    folders = result.get("folders")
+    rows = [row for row in folders if isinstance(row, dict) and row.get("path") == str(workspace)] if isinstance(
+        folders, list) else []
+    if len(rows) != 1:
+        raise AcceptanceFailure(f"{command} did not report the acceptance workspace exactly once")
+    return rows[0]
+
+
+def _verdict_state(row: dict[str, Any], key: str) -> Any:
+    verdict = row.get(key)
+    return verdict.get("state") if isinstance(verdict, dict) else None
+
+
+def require_workspace_upgraded(
+    vault: Path, workspace: Path, target_source: Path, commands: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The upgrade migrated the historical workspace, and the target launcher's ``workspace upgrade`` finds it valid.
+
+    The upgrade's workspace phase must have changed the folder from an invalid
+    verdict to a valid one, leaving its manifest at the target's schema. A
+    later ``brain workspace upgrade``, run by the target CLI's launcher from its
+    bundled Core, must then find the folder valid with nothing to change.
+    """
+    upgrade_log = json.loads((vault / ".brain" / "local" / "last-upgrade.json").read_text(encoding="utf-8"))
+    phase = upgrade_log.get("workspace_upgrade")
+    if not isinstance(phase, dict) or phase.get("outcome") != "ok":
+        message = phase.get("message") if isinstance(phase, dict) else None
+        raise AcceptanceFailure(f"brain upgrade's workspace phase did not complete: {message}")
+    migrated = _workspace_row(phase.get("result"), workspace, "brain upgrade's workspace phase")
+    before = migrated.get("before") if isinstance(migrated.get("before"), dict) else {}
+    # The historical manifest has no schema version, so the folder is invalid only because it needs this upgrade.
+    if (migrated.get("status"), before.get("state"), before.get("reason"), _verdict_state(migrated, "after")) != (
+            "changed", "configured_invalid", "upgrade_required", "valid"):
+        raise AcceptanceFailure("brain upgrade's workspace phase did not migrate the historical workspace to valid")
+
+    _, load_mapping_file = _yaml_helpers(target_source)
+    from _bootstrap.workspace_schema import SCHEMA_VERSION
+
+    manifest = load_mapping_file(workspace / ".brain" / "local" / "workspace.yaml")
+    if (manifest.get("schema_version"), manifest.get("slug")) != (SCHEMA_VERSION, ACCEPTANCE_WORKSPACE_KEY):
+        raise AcceptanceFailure("the upgraded workspace manifest is not at the target's schema")
+
+    rerun, receipt = _run_json(
+        ["brain", "workspace", "upgrade", "--vault", str(vault),
+         "--request-json", json.dumps({"scope": "brain"}, separators=(",", ":")), "--json"],
+        cwd=vault,
+    )
+    commands.append(receipt)
+    row = _workspace_row(rerun, workspace, "brain workspace upgrade")
+    if (row.get("status"), _verdict_state(row, "before"), _verdict_state(row, "after")) != ("noop", "valid", "valid"):
+        raise AcceptanceFailure("brain workspace upgrade did not find the upgraded workspace valid and current")
+    return {
+        "workspace_reason_before_upgrade": (migrated.get("before") or {}).get("reason"),
+        "workspace_upgraded": True,
+    }
 
 
 def _portable_manifest(vault: Path) -> dict[str, tuple[str, str]]:
@@ -516,17 +617,25 @@ def require_validation_delta(
 
 
 def require_first_session(session: dict[str, Any], target_core: str) -> None:
-    """The first ``session.start`` selects the target Core and still lists the user-owned skill."""
+    """The first ``session.start`` selects the target Core."""
     session_result = _require_ok_envelope(session, "session.start")
     if session_result.get("brain_core_version") != target_core:
         raise AcceptanceFailure("first session.start selected the wrong Brain Core")
-    skill_names = {
-        item.get("name")
-        for item in session_result.get("skills", [])
-        if isinstance(item, dict)
-    }
-    if "upgrade-acceptance-user-skill" not in skill_names:
-        raise AcceptanceFailure("session.start did not preserve the user-owned skill")
+
+
+def require_user_skill(listing: dict[str, Any]) -> None:
+    """``skill.list`` still reports the user-owned skill, effective, after the upgrade."""
+    result = _require_ok_envelope(listing, "skill.list")
+    items = result.get("items")
+    if not isinstance(items, list) or result.get("total") != len(items):
+        raise AcceptanceFailure("skill.list did not return its complete listing")
+    if not any(
+        isinstance(item, dict)
+        and (item.get("name"), item.get("state"), item.get("effective"))
+        == ("upgrade-acceptance-user-skill", "user_owned", True)
+        for item in items
+    ):
+        raise AcceptanceFailure("skill.list did not preserve the user-owned skill")
 
 
 def target_mcp_gate(target_source: Path, target_core: str):
@@ -578,6 +687,49 @@ def require_mcp_gate(gate, target_source: Path, vault: Path, commands: list[dict
     return mcp
 
 
+# A local source's provenance record. An acquired release records its origin, ref, commit and tree instead.
+LOCAL_INSTALL_SOURCE_SCHEMA = "brain.install-source/1"
+
+
+def upgrade_request_for(source_root: Path) -> str:
+    """The upgrade request naming the candidate source, so ``brain upgrade`` never acquires a published release."""
+    return json.dumps(
+        {"acknowledge_global_cli_cutover": True, "source_root": str(source_root)},
+        separators=(",", ":"),
+    )
+
+
+def installed_distribution_root(target_core: str) -> Path:
+    """The installed candidate CLI's own distribution, which runs an upgrade naming it in-process.
+
+    The bootloader declares its distribution identity; the root is beside the
+    binary under ``lib/brain-cli``, as the bootloader resolves it.
+    """
+    binary = shutil.which("brain")
+    if binary is None:
+        raise AcceptanceFailure("the candidate CLI is not installed")
+    matched = re.search(
+        r'^BRAIN_DISTRIBUTION_ID="([^"]+)"$', Path(binary).read_text(encoding="utf-8"), re.MULTILINE,
+    )
+    if matched is None:
+        raise AcceptanceFailure("the installed CLI does not declare its distribution")
+    root = (Path(binary).parent.resolve() / ".." / "lib" / "brain-cli" / matched.group(1)).resolve()
+    version = root / "src" / "brain-core" / "VERSION"
+    if not version.is_file() or version.read_text(encoding="utf-8").strip() != target_core:
+        raise AcceptanceFailure(f"the installed CLI distribution {root} does not carry the target Core")
+    return root
+
+
+def require_candidate_install_source(vault: Path, target_core: str) -> None:
+    """The upgrade installed the local candidate Core, never a published release acquired from its origin."""
+    expected = {"schema": LOCAL_INSTALL_SOURCE_SCHEMA, "kind": "local", "version": target_core}
+    upgrade_log = json.loads((vault / ".brain" / "local" / "last-upgrade.json").read_text(encoding="utf-8"))
+    recorded = json.loads((vault / ".brain" / "local" / "install-source.json").read_text(encoding="utf-8"))
+    for name, source in (("the upgrade log", upgrade_log.get("install_source")), ("install-source.json", recorded)):
+        if source != expected:
+            raise AcceptanceFailure(f"{name} does not record the local candidate source: {source!r}")
+
+
 def _target_versions(source: Path) -> tuple[str, str]:
     core = (source / "src" / "brain-core" / "VERSION").read_text(encoding="utf-8").strip()
     launcher = (source / "cli" / "brain").read_text(encoding="utf-8")
@@ -598,7 +750,6 @@ class Prepared:
     inherited: Path
     terminal: Path
     before_findings: list[dict[str, Any]]
-    upgrade_request: str
     commands: list[dict[str, Any]]
 
 
@@ -650,13 +801,9 @@ def prepare_acceptance(vault: Path, target_source: Path, historical_version: str
         cwd=vault,
     )
     commands.append(receipt)
-    upgrade_request = json.dumps(
-        {"acknowledge_global_cli_cutover": True},
-        separators=(",", ":"),
-    )
     return Prepared(
         target_core, target_cli, preserved, stored_builtins, inherited, terminal,
-        before_findings, upgrade_request, commands,
+        before_findings, commands,
     )
 
 
@@ -677,7 +824,8 @@ def require_upgraded_state(
     target_core = prepared.target_core
     cli_version, receipt = _run(["brain", "--version"], cwd=vault)
     commands.append(receipt)
-    if cli_version.stdout.strip() != f"brain {prepared.target_cli}":
+    # The first line names the CLI; the lines after it name the Cores it supports.
+    if cli_version.stdout.strip().splitlines()[:1] != [f"brain {prepared.target_cli}"]:
         raise AcceptanceFailure("installed CLI version does not match the target source")
 
     _assert_migrated_user_state(vault, target_source, prepared.preserved, prepared.stored_builtins)
@@ -687,6 +835,7 @@ def require_upgraded_state(
     )
     if upgrade_log.get("runtime_readiness", {}).get("outcome") != "ok":
         raise AcceptanceFailure("upgrade did not record completed runtime readiness")
+    require_candidate_install_source(vault, target_core)
     require_ledger_coverage(vault, target_source, historical_version, target_core)
 
     after, receipt = _run_json(
@@ -714,6 +863,12 @@ def require_upgraded_state(
     )
     commands.append(receipt)
     require_first_session(session, target_core)
+    skills, receipt = _run_json(
+        ["brain", "skill", "list", "--request-json", "{}", "--json"],
+        cwd=vault,
+    )
+    commands.append(receipt)
+    require_user_skill(skills)
 
     dry_cleanup, receipt = _run_json(
         ["brain", "runtime", "remove-orphans", "--dry-run", "--json"],
@@ -783,10 +938,15 @@ def run_acceptance(
 ) -> dict[str, Any]:
     vault = vault.resolve()
     target_source = target_source.resolve()
+    workspace = vault.parent / ACCEPTANCE_WORKSPACE_KEY
+    # Bound before the pre-upgrade check, so its hub is part of the validation baseline.
+    binding = bind_historical_workspace(vault, workspace, target_source)
     prepared = prepare_acceptance(vault, target_source, historical_version)
     target_core = prepared.target_core
-    upgrade_request = prepared.upgrade_request
+    # The copied-in candidate source: the upgrade runs its own lifecycle in the selected-source child.
+    upgrade_request = upgrade_request_for(target_source)
     commands = prepared.commands
+    commands[:0] = binding
 
     portable_before_preview = _portable_manifest(vault)
     preview, receipt = _run_json(
@@ -841,11 +1001,13 @@ def run_acceptance(
     commands.append(receipt)
     require_upgrade_applied(applied, vault, target_core)
 
+    upgraded = require_upgraded_state(vault, target_source, historical_version, prepared)
     return {
         "schema": "brain-lab.historical-upgrade-acceptance/1",
         "upgrade_preview_no_portable_effects": True,
         "migration_records": sorted(REQUIRED_MIGRATION_RECORDS),
-        **require_upgraded_state(vault, target_source, historical_version, prepared),
+        **upgraded,
+        **require_workspace_upgraded(vault, workspace, target_source, commands),
     }
 
 

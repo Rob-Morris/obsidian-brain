@@ -647,6 +647,56 @@ def test_successful_scenario_preserves_nested_effect_truth(
     assert result.effect_certainty is expected
 
 
+def _host_state_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change):
+    home = tmp_path / "home"
+    config = home / ".config" / "brain"
+    (config / "locks").mkdir(parents=True)
+    (config / "locks" / "owner-pins-main.lock").write_text("pid=1 acquired=1.000\n", encoding="utf-8")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    application = _application(tmp_path)
+    application.register("test.change", lambda context, request: change(config, vault) or HandlerResult())
+    register_scenario_handlers(application)
+    return application, application.dispatch("scenario.run", {
+        "steps": [{"operation": "test.change", "request": {}}],
+        "host_state": {"worktrees": [], "vaults": [str(vault)]},
+    })
+
+
+def test_scenario_passes_when_only_a_lock_owner_line_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def rewrite_lock(config, vault):
+        (config / "locks" / "owner-pins-main.lock").write_text("pid=4242 acquired=99.000\n", encoding="utf-8")
+
+    _, result = _host_state_scenario(tmp_path, monkeypatch, rewrite_lock)
+
+    assert result.ok, result.errors
+    assert result.payload["host_state_equal"] is True
+
+
+def test_failed_host_state_check_names_the_component_and_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def leak(config, vault):
+        (config / "default").write_text("brain\n", encoding="utf-8")
+        (vault / "note.md").write_text("leaked", encoding="utf-8")
+
+    application, result = _host_state_scenario(tmp_path, monkeypatch, leak)
+
+    assert not result.ok
+    assert result.payload["host_state_equal"] is False
+    assert result.payload["host_state_differences"] == [
+        {"component": "files.brain_machine_config", "path": "default", "change": "added"},
+        {"component": "vaults", "path": str((tmp_path / "vault").resolve()), "change": "changed"},
+    ]
+    assert result.payload["host_state_differences_omitted"] == 0
+    assert result.payload["host_state_evidence"] == "host-state.json"
+    message = result.errors[0]["message"]
+    assert "files.brain_machine_config default: added" in message
+    assert "host-state.json" in message
+    evidence = json.loads((application.store.evidence / result.operation_id / "host-state.json").read_text())
+    assert evidence["differences"] == result.payload["host_state_differences"]
+
+
 def test_unexpected_handler_error_is_preserved_as_a_result_receipt(tmp_path: Path):
     application = _application(tmp_path)
 
@@ -949,3 +999,22 @@ def test_baseline_receipt_keeps_its_successful_attempt_referenced(tmp_path: Path
     assert application.store.references_to("attempt", "attempt-a") == [
         {"kind": "baseline", "id": "baseline-a"}
     ]
+
+
+def test_failed_host_state_check_caps_the_differences_it_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from brain_lab.host_state import MAX_REPORTED_DIFFERENCES
+
+    extra = MAX_REPORTED_DIFFERENCES + 7
+
+    def leak(config, vault):
+        for index in range(extra):
+            (config / f"leak-{index:03d}").write_text("x", encoding="utf-8")
+
+    application, result = _host_state_scenario(tmp_path, monkeypatch, leak)
+
+    assert len(result.payload["host_state_differences"]) == MAX_REPORTED_DIFFERENCES
+    assert result.payload["host_state_differences_omitted"] == extra - MAX_REPORTED_DIFFERENCES
+    message = result.errors[0]["message"]
+    assert message.count(": added") == 3 and f"and {extra - 3} more" in message
+    evidence = json.loads((application.store.evidence / result.operation_id / "host-state.json").read_text())
+    assert len(evidence["differences"]) == extra
