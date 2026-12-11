@@ -18,7 +18,7 @@ from .context import LauncherContext
 if TYPE_CHECKING:
     from _distribution import CliRefreshPlan, CliRefreshRequest, RefreshDecision
 from .approvals import ApprovalClient, ApprovalScope, ApprovalSurface
-from .cutover import CutoverPreflight
+from .cutover import CutoverBrain, CutoverPreflight
 from .contracts import (
     CapabilityUnavailableDetails,
     CommandError,
@@ -69,6 +69,13 @@ class UpgradePolicy(str, Enum):
     AUTO = "auto"
     ENABLE = "enable"
     DISABLE = "disable"
+
+
+class BrainUpgradeScope(str, Enum):
+    """Which Brains an upgrade acts on."""
+
+    SELECTED = "selected"  # the selected Brain
+    ALL = "all"            # every registered local Brain below the target Core
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,8 +147,20 @@ class UpgradeFollowup:
 
 @dataclass(frozen=True, slots=True)
 class BrainUpgradePayload:
+    """An upgrade's result.
+
+    For the selected Brain, the fields describe that Brain. An upgrade of
+    every registered Brain below the target has a null ``vault_root`` and no
+    Brain-level counts or migrations: its ``preflight`` and CLI fingerprint
+    describe the run's one CLI refresh, ``post_commit_reconciliation`` holds
+    the ``shared_cli`` step and then one ``brain_upgrade:ID`` step per Brain,
+    followed by that Brain's own steps as ``ID:step``, and ``followups`` holds
+    each Brain's follow-ups as ``ID:followup`` and, for a Brain that did not
+    upgrade, ``reconcile_upgrade:ID`` or ``retry_upgrade:ID``.
+    """
+
     status: LifecycleStatus
-    vault_root: str
+    vault_root: str | None
     old_version: str | None
     new_version: str
     files_added: int
@@ -154,7 +173,8 @@ class BrainUpgradePayload:
     followups: tuple[UpgradeFollowup, ...] = ()
 
     def __post_init__(self) -> None:
-        _absolute_result_path(self.vault_root, "upgrade vault_root")
+        if self.vault_root is not None:
+            _absolute_result_path(self.vault_root, "upgrade vault_root")
         if self.old_version is not None and not self.old_version.strip():
             raise ValueError("upgrade old_version must be non-empty or null")
         if not self.new_version.strip():
@@ -239,6 +259,8 @@ class BrainUpgradeRequest:
     #    through the whole-registry preflight, and installed inside the Core transaction (a failed install rolls
     #    the Core back). skip_cli opts out and reports the CLI it leaves. An absent CLI is not installed. The
     #    post_commit_reconciliation shared_cli step reports the decision for every outcome.
+    #    scope all upgrades every registered local Brain below the source: one CLI refresh committed on its own,
+    #    then one transaction per Brain; the result has a null vault_root and reports each Brain as a step.
     COMMAND_VERSION: ClassVar[int] = 6
     RESULT_TYPE: ClassVar[type] = BrainUpgradePayload
 
@@ -251,10 +273,13 @@ class BrainUpgradeRequest:
     replace_cli: bool = False
     version: str | None = None
     source_root: Path | None = None
+    scope: BrainUpgradeScope = BrainUpgradeScope.SELECTED
 
     def __post_init__(self) -> None:
         _source_selection(self.version, self.source_root, self.replace_cli)
         _shared_cli_choice(self.skip_cli, self.replace_cli)
+        if not isinstance(self.scope, BrainUpgradeScope):
+            raise ValueError("upgrade scope must be selected or all")
         if not isinstance(self.force, bool):
             raise ValueError("upgrade force must be boolean")
         if not isinstance(self.definition_sync, UpgradePolicy):
@@ -262,6 +287,39 @@ class BrainUpgradeRequest:
         if not isinstance(self.dependency_sync, UpgradePolicy):
             raise ValueError("dependency sync policy must be closed and typed")
         _cutover_consent(self.acknowledge_global_cli_cutover, self.excluded_stale_brain_ids)
+
+
+class BrainRunOutcome(str, Enum):
+    """How one Brain of an upgrade of every Brain ended."""
+
+    UPGRADED = "upgraded"
+    PLANNED = "planned"    # a dry run would upgrade it
+    CURRENT = "current"    # its Core was already at the source when its turn came
+    PARTIAL = "partial"    # known effects with follow-up: committed with reconciliation left, or rolled back with residue
+    FAILED = "failed"      # rolled back or refused, with no effect
+    UNKNOWN = "unknown"    # may have changed the Brain; its own receipt records it
+
+
+@dataclass(frozen=True, slots=True)
+class BrainRunRecord:
+    """One Brain's typed outcome in an upgrade of every Brain.
+
+    ``recovery_only`` marks a Brain left below the full-support floor the
+    shared CLI enforces.
+    """
+
+    brain_id: str
+    outcome: BrainRunOutcome
+    recovery_only: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class BrainUpgradeProgress(RequestErrorDetails):
+    """Every Brain's outcome, on the known partial or no-effect result of an upgrade of every Brain."""
+
+    progress: BrainUpgradePayload
+    recovery_paths: tuple[str, ...] = ()
+    brains: tuple[BrainRunRecord, ...] = ()
 
 
 def _shared_cli_choice(skip_cli, replace_cli):
@@ -470,7 +528,7 @@ def _execute_install(context: LauncherContext, request: BrainInstallRequest):
     applied = _apply_shared_cli(context, request, cli_plan)
     if not isinstance(applied, tuple):
         return replace(applied, warnings=applied.warnings + cli_warnings)
-    cli_effects, cli_recovery_paths = applied
+    cli_effects, cli_recovery_paths, _installed = applied
 
     mode = _install_mode(request.vault_root)
     result = install_vault_action(
@@ -514,8 +572,14 @@ def _execute_install(context: LauncherContext, request: BrainInstallRequest):
     )
 
 
-def _apply_shared_cli(context: LauncherContext, request: BrainInstallRequest, plan: CliRefreshPlan):
-    """Apply the planned refresh: its effects and cleanup recovery paths, or the error that ends the install."""
+def _apply_shared_cli(context: LauncherContext, request: BrainInstallRequest | BrainUpgradeRequest,
+                      plan: CliRefreshPlan):
+    """Apply the planned refresh as a step of its own.
+
+    Returns its effects, its cleanup recovery paths and the installed
+    distribution (None when the plan keeps the CLI), or the error that ends
+    the run.
+    """
     from _distribution import DistributionInstallError, apply_cli_refresh
 
     try:
@@ -531,12 +595,12 @@ def _apply_shared_cli(context: LauncherContext, request: BrainInstallRequest, pl
     except (OSError, ValueError) as exc:
         return no_effect_error(type(request), ErrorCode.CONFLICT, str(exc))
     if installed is None:
-        return (), ()
+        return (), (), None
     effects = (
         CommittedEffect(request.COMMAND_ID, f"file:{context.cli_binary}"),
         CommittedEffect(request.COMMAND_ID, f"directory:{installed.distribution_root}"),
     )
-    return effects, tuple(str(path) for path in installed.cleanup_recovery_paths)
+    return effects, tuple(str(path) for path in installed.cleanup_recovery_paths), installed
 
 
 def _shared_cli_actions() -> dict[RefreshDecision, str]:
@@ -797,9 +861,12 @@ def _load_upgrade(core: Path):
     return module
 
 
-def _cli_refresh(context: LauncherContext, request: BrainUpgradeRequest, *, vault: Path,
+def _cli_refresh(context: LauncherContext, request: BrainUpgradeRequest, *, vault: Path | None,
                  source_root: Path) -> CliRefreshRequest:
-    """What the upgrade asks of the shared CLI: refreshed when needed, replaced on request, or skipped."""
+    """What the upgrade asks of the shared CLI: refreshed when needed, replaced on request, or skipped.
+
+    ``vault`` is the selected Brain, and None when the request's scope is every registered Brain below the source.
+    """
     from _distribution import CliPolicy, CliRefreshRequest
 
     return CliRefreshRequest(
@@ -809,6 +876,7 @@ def _cli_refresh(context: LauncherContext, request: BrainUpgradeRequest, *, vaul
         acknowledge_global_cli_cutover=request.acknowledge_global_cli_cutover,
         excluded_stale_brain_ids=request.excluded_stale_brain_ids,
         install_missing=False,
+        select_below_source=request.scope is BrainUpgradeScope.ALL,
     )
 
 
@@ -990,12 +1058,13 @@ def _source_reselection(source_root: Path) -> dict:
     return {"version": version} if version is not None else {"source_root": str(source_root)}
 
 
-def _kept_cli(cli: CliRefreshRequest, vault: Path, *, dry_run: bool):
+def _kept_cli(cli: CliRefreshRequest, selector: dict | None, *, dry_run: bool):
     """For a run whose Core is already current: decide without a preflight and report what is left.
 
     No transaction runs, so a needed refresh is not installed; the warning
-    names the run that installs it with Core, from the same source.
-    Returns the report, the shared_cli step and the warnings.
+    names the run that installs it with Core, from the same source, for the
+    Brain ``selector`` names (``vault`` or ``brain``), or no run when there is
+    no Brain to name. Returns the report, the shared_cli step and the warnings.
     """
     from _bootstrap.recovery_commands import brain_command
     from _distribution import CliState, InstalledCli, kept_cli, unchecked_report
@@ -1009,13 +1078,13 @@ def _kept_cli(cli: CliRefreshRequest, vault: Path, *, dry_run: bool):
     if not left.changes_cli:
         return left.report(), _shared_cli_step(left, planned=dry_run), _follow_ups(left.warnings)
     outcome = "would not be" if dry_run else "was not"
-    command = brain_command("upgrade", vault=vault, request={"force": True, **_source_reselection(cli.source_root)})
+    fix = ("Install a Brain to refresh it." if selector is None else "Re-apply Core and refresh the CLI together with: "
+           + brain_command("upgrade", **selector, request={"force": True, **_source_reselection(cli.source_root)}))
     return (left.report(),
             LifecycleStep("shared_cli", LifecycleStatus.NOOP,
                           f"Brain Core is already current, so the shared Brain CLI {outcome} refreshed."),
             _follow_ups((f"The shared Brain CLI at {left.cli_binary} needs a refresh ({left.decision.value}), but "
-                         "Brain Core is already current, so no upgrade transaction installs it. Re-apply Core and "
-                         f"refresh the CLI together with: {command}",)))
+                         f"Brain Core is already current, so no upgrade transaction installs it. {fix}",)))
 
 
 def _follow_ups(messages) -> tuple[CommandWarning, ...]:
@@ -1026,6 +1095,9 @@ def execute_upgrade(context: LauncherContext, request: BrainUpgradeRequest):
     source = _source(context, request)
     if source is None:
         return _distribution_unavailable(type(request))
+    if request.scope is BrainUpgradeScope.ALL:
+        source_root, core = source
+        return _upgrade_all(context, request, source_root=source_root, core=core)
     vault = context.current_vault
     if vault is None:
         return no_effect_error(type(request), ErrorCode.NOT_FOUND, "No installed current Brain is selected.",
@@ -1173,7 +1245,7 @@ def _upgrade_transaction(context: LauncherContext, request: BrainUpgradeRequest,
     elif cli is not None:
         if not core_skipped:
             raise RuntimeError("Brain upgrader did not prepare the coordinated cutover")
-        preflight, cli_step, kept_warnings = _kept_cli(cli, vault, dry_run=context.dry_run)
+        preflight, cli_step, kept_warnings = _kept_cli(cli, {"vault": vault}, dry_run=context.dry_run)
         cli_warnings += kept_warnings
     if result.get("new_version") != preflight.source_brain_core_version:
         raise RuntimeError(
@@ -1270,6 +1342,350 @@ def _upgrade_transaction(context: LauncherContext, request: BrainUpgradeRequest,
             _upgrade_warnings(result) + cli_warnings,
         )
     return Ok(request.COMMAND_ID, request.COMMAND_VERSION, payload, effects, _upgrade_warnings(result) + cli_warnings)
+
+
+def _upgrade_all(context: LauncherContext, request: BrainUpgradeRequest, *, source_root: Path, core: Path):
+    """Upgrade every registered local Brain below the source Core.
+
+    One shared CLI refresh is committed as a step of its own, through the
+    whole-registry preflight, then each Brain runs its own checked transaction.
+    The refresh is tied to no Brain: a Brain that rolls back leaves it in
+    place, since a forward refresh cannot leave the CLI older than a Brain and
+    the preflight covered the floor. A refresh that is refused or fails
+    upgrades no Brain. The Brains in the run need no acknowledgement for
+    falling below a rising floor, because the run upgrades them. A Brain that
+    fails does not stop the others; the result then lists every outcome. The
+    refresh and each Brain record their own receipts, so a Brain whose outcome
+    is unknown makes the run's outcome unknown without hiding what is known.
+    With no Brain below the source, the run is already current: as for one
+    Brain, it only probes the CLI and reports a refresh it did not install.
+    """
+    from _distribution import CliPolicy, enforced_floor, refuse_ambiguous_refresh
+
+    cli = _cli_refresh(context, request, vault=None, source_root=source_root)
+    try:
+        # Classify the registry with the CLI left as it is: it refuses nothing for the CLI's sake.
+        inventory = replace(cli, policy=CliPolicy.SKIP).prepare().report()
+        if not inventory.selected_brain_ids:
+            return _upgrade_all_current(context, request, cli, inventory)
+        plan = cli.prepare()
+        refuse_ambiguous_refresh(plan)
+    except (OSError, ValueError) as exc:
+        return no_effect_error(type(request), ErrorCode.CONFLICT, f"Upgrade refused — {exc}")
+    warnings = _follow_ups(plan.warnings)
+    steps = [_shared_cli_step(plan, planned=context.dry_run)]
+    effects: tuple[CommittedEffect, ...] = ()
+    cleanup_paths: tuple[str, ...] = ()
+    installed = None
+    refresh_receipt = None
+    if not context.dry_run:
+        applied = _apply_shared_cli(context, request, plan)
+        if not isinstance(applied, tuple):
+            return _refresh_failed(applied, warnings)
+        effects, cleanup_paths, installed = applied
+        if cleanup_paths:
+            steps.append(LifecycleStep(
+                "cli_backup_cleanup", LifecycleStatus.CHANGED,
+                "The shared Brain CLI was refreshed, but old CLI backup material could not be removed: "
+                + ", ".join(cleanup_paths)))
+        if effects:
+            refresh_receipt = _record_refresh(context, request, effects, cleanup_paths)
+    floor = enforced_floor(plan)
+    target = plan.report().source_brain_core_version
+    turns = []
+    for brain in (item for item in plan.report().classified_brains if item.selected):
+        result, receipt = _upgrade_run_brain(context, request, brain, core=core, plan=plan)
+        turns.append(_brain_turn(brain, result, request, source_root=source_root, floor=floor, target=target,
+                                 receipt=receipt))
+        effects += getattr(result, "committed_effects", ())
+        warnings += tuple(CommandWarning(warning.code, f"{brain.brain_id}: {warning.message}")
+                          for warning in result.warnings)
+    payload = BrainUpgradePayload(
+        LifecycleStatus.PLANNED if context.dry_run else LifecycleStatus.CHANGED if effects else LifecycleStatus.NOOP,
+        None, None, target, 0, 0, 0, (), plan.report(),
+        installed.manifest_fingerprint if installed is not None else None,
+        tuple(steps) + tuple(step for turn in turns for step in turn.steps),
+        tuple(followup for turn in turns for followup in turn.followups),
+    )
+    if any(turn.record.outcome is BrainRunOutcome.UNKNOWN for turn in turns):
+        return _run_unknown(context, request, turns, refresh_receipt, cleanup_paths, warnings)
+    if all(turn.upgraded for turn in turns) and not cleanup_paths:
+        return Ok(request.COMMAND_ID, request.COMMAND_VERSION, payload, effects, warnings)
+    return _run_shortfall(context, request, payload, turns, effects, warnings, cleanup_paths)
+
+
+def _upgrade_all_current(context: LauncherContext, request: BrainUpgradeRequest, cli: CliRefreshRequest,
+                         inventory: CutoverPreflight):
+    """No registered Brain is below the source: report the CLI as an already-current single upgrade does.
+
+    The fix for a CLI that needs a refresh re-applies Core to a Brain already at the source.
+    """
+    current = next((brain.brain_id for brain in inventory.classified_brains
+                    if brain.brain_core_version == inventory.source_brain_core_version), None)
+    preflight, step, warnings = _kept_cli(cli, {"brain": current} if current else None, dry_run=context.dry_run)
+    payload = BrainUpgradePayload(LifecycleStatus.NOOP, None, None, preflight.source_brain_core_version,
+                                  0, 0, 0, (), inventory, None, (step,))
+    return Ok(request.COMMAND_ID, request.COMMAND_VERSION, payload, (),
+              _follow_ups(inventory.registry_warnings) + warnings)
+
+
+def _refresh_failed(result: Error, warnings: tuple[CommandWarning, ...]) -> Error:
+    """A failed refresh ends the run before any Brain: say so, keeping the failure's own outcome."""
+    message = f"The shared Brain CLI refresh failed, so no Brain was upgraded: {result.error.message}"
+    return replace(result, error=replace(result.error, message=message), warnings=result.warnings + warnings)
+
+
+def _record(context: LauncherContext, request: BrainUpgradeRequest, result) -> str | None:
+    """Record ``result`` under ``context``'s own invocation; the invocation ID, or None when no receipt was written."""
+    from launcher_catalogue import LAUNCHER_CATALOGUE
+
+    from .context import report_failure_safely
+    from .invocation import record_outcome
+
+    entry = next(item for item in LAUNCHER_CATALOGUE.entries if item.command_id == request.COMMAND_ID)
+    try:
+        record_outcome(context, entry, result)
+    except Exception as exc:  # noqa: BLE001 - the run's own receipt still records the outcome
+        report_failure_safely(context, phase="receipt.finalise", command_id=request.COMMAND_ID, error=exc)
+        return None
+    return context.invocation_id
+
+
+def _record_refresh(context: LauncherContext, request: BrainUpgradeRequest, effects: tuple[CommittedEffect, ...],
+                    cleanup_paths: tuple[str, ...]) -> str | None:
+    """Record the committed refresh under its own invocation, so its known effects survive an unknown run."""
+    child = replace(context, invocation_id=f"{context.invocation_id}-cli-refresh")
+    if cleanup_paths:
+        message = "The shared Brain CLI was refreshed; old CLI backup cleanup requires recovery."
+        result = Partial(request.COMMAND_ID, request.COMMAND_VERSION, CommandError(
+            ErrorCode.CONFLICT, message, RecoveryRequiredDetails(cleanup_paths, message)), effects)
+    else:
+        result = Ok(request.COMMAND_ID, request.COMMAND_VERSION, None, effects)
+    return _record(child, request, result)
+
+
+def _upgrade_run_brain(context: LauncherContext, request: BrainUpgradeRequest, brain: CutoverBrain, *,
+                       core: Path, plan: CliRefreshPlan):
+    """One Brain's transaction in the run, under its own invocation identity and receipt.
+
+    Its context targets that Brain, as a nested launcher invocation's does, so
+    post-commit phases act on that Brain and not the caller's folder. Any
+    failure ends only this Brain's turn. Returns the result and the
+    invocation whose receipt records it, or None when no receipt was written.
+    """
+    import hashlib
+
+    from _distribution import run_brain_preflight
+    from .context import report_failure_safely
+    from .nested_invocation import nested_context
+
+    root = Path(brain.vault_root)
+    digest = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:8]
+    child = nested_context(context, root, f"{context.invocation_id}-upgrade-{digest}")
+    try:
+        report = run_brain_preflight(plan, root)
+    except (OSError, ValueError) as exc:
+        result = no_effect_error(type(request), ErrorCode.CONFLICT, f"Upgrade refused — {exc}")
+    else:
+        try:
+            result = _upgrade_selected_brain(child, request, vault=root, core=core, cli=None, preflight=report)
+        except Exception as exc:  # noqa: BLE001 - one Brain's failure must not stop the others
+            report_failure_safely(child, phase="execute", command_id=request.COMMAND_ID, error=exc)
+            reference = OutcomeReference(child.invocation_id)
+            result = Error(request.COMMAND_ID, request.COMMAND_VERSION, CommandError(
+                ErrorCode.COMMAND_OUTCOME_UNKNOWN, f"The upgrade of this Brain stopped unexpectedly: {exc}",
+                OutcomeUnknownDetails(reference),
+                InstructionNextAction("Inspect the Brain and its recorded outcome before upgrading it again.")),
+                effects="unknown", outcome_reference=reference)
+    return result, _record(child, request, result)
+
+
+@dataclass(frozen=True, slots=True)
+class _BrainTurn:
+    """How one Brain's transaction in an upgrade of every Brain ended, in the run's own result.
+
+    ``steps`` is the Brain's ``brain_upgrade:ID`` step and its own steps;
+    ``summary`` describes a Brain that did not upgrade, for the run's message;
+    ``receipt`` is the invocation whose receipt records its outcome.
+    """
+
+    record: BrainRunRecord
+    steps: tuple[LifecycleStep, ...]
+    followups: tuple[UpgradeFollowup, ...]
+    receipt: str | None
+    recovery_paths: tuple[str, ...] = ()
+    summary: str = ""
+
+    @property
+    def upgraded(self) -> bool:
+        return self.record.outcome in {BrainRunOutcome.UPGRADED, BrainRunOutcome.PLANNED, BrainRunOutcome.CURRENT}
+
+
+# A Brain's own steps and follow-ups are keyed "ID:name"; the run's keys use an underscore, which no Brain ID has.
+_OUTCOME_STEP = "brain_upgrade:{}"
+_RETRY_FOLLOWUP = "retry_upgrade:{}"
+_RECONCILE_FOLLOWUP = "reconcile_upgrade:{}"
+
+
+def _brain_turn(brain: CutoverBrain, result, request: BrainUpgradeRequest, *, source_root: Path, floor: str,
+                target: str, receipt: str | None) -> _BrainTurn:
+    """Report one Brain's transaction: its outcome, its own steps and follow-ups, and the next step if it did not upgrade.
+
+    A Brain that committed its Core but left reconciliation names that
+    reconciliation's own next step. Any other Brain that did not upgrade names
+    the upgrade of that Brain alone, from the same source with the run's
+    choices, and is recovery-only when its Core is still below the floor the
+    shared CLI enforces, so nothing becomes recovery-only silently.
+    """
+    from _version_contract import version_tuple
+
+    from .cutover import readable_core_version
+
+    name = brain.brain_id
+    if isinstance(result, Ok):
+        payload = result.result
+        outcome, message = {
+            LifecycleStatus.CHANGED: (BrainRunOutcome.UPGRADED,
+                                      f"upgraded from Brain Core {brain.brain_core_version} to {payload.new_version}."),
+            LifecycleStatus.PLANNED: (BrainRunOutcome.PLANNED, f"would upgrade from Brain Core "
+                                      f"{brain.brain_core_version} to {payload.new_version}."),
+            LifecycleStatus.NOOP: (BrainRunOutcome.CURRENT, f"already current at Brain Core {payload.new_version}."),
+        }[payload.status]
+        own = tuple(LifecycleStep(f"{name}:{step.name}", step.status, step.message)
+                    for step in payload.post_commit_reconciliation)
+        followups = tuple(UpgradeFollowup(f"{name}:{item.id}", item.reason, f"{name}: {item.message}", item.command)
+                          for item in payload.followups)
+        return _BrainTurn(BrainRunRecord(name, outcome),
+                          (LifecycleStep(_OUTCOME_STEP.format(name), payload.status, message), *own), followups,
+                          receipt)
+    unknown = isinstance(result, Error) and result.effects == "unknown"
+    outcome = (BrainRunOutcome.UNKNOWN if unknown else BrainRunOutcome.PARTIAL if isinstance(result, Partial)
+               else BrainRunOutcome.FAILED)
+    error = result.error
+    current = readable_core_version(Path(brain.vault_root))
+    committed = outcome is BrainRunOutcome.PARTIAL and current == version_tuple(target)
+    recovery_only = not committed and (current is None or current < version_tuple(floor))
+    parts = [f"{outcome.value} — {error.message}"]
+    if unknown:
+        parts.append(f"Inspect its recorded outcome (invocation {receipt}) first." if receipt is not None
+                     else "Inspect the Brain before upgrading it again; its outcome could not be recorded.")
+    if error.next_action is not None:
+        parts.append(error.next_action.instruction)
+    if recovery_only:
+        parts.append("It is recovery-only until upgraded.")
+    if committed:
+        argv = _reconciliation_argv(brain, error, request, source_root=source_root)
+        key, reason, lead = _RECONCILE_FOLLOWUP, "needs_reconciliation", "Next"
+    else:
+        argv = _retry_argv(brain, request, source_root=source_root)
+        key, reason, lead = _RETRY_FOLLOWUP, "recovery_only" if recovery_only else "not_upgraded", "Retry with"
+    summary = " ".join(parts) + f" {lead}: {_rendered(argv)}"
+    status = LifecycleStatus.NOOP if outcome is BrainRunOutcome.FAILED else LifecycleStatus.CHANGED
+    followup = UpgradeFollowup(key.format(name), reason, f"{name}: " + " ".join(parts), argv)
+    return _BrainTurn(BrainRunRecord(name, outcome, recovery_only),
+                      (LifecycleStep(_OUTCOME_STEP.format(name), status, summary),), (followup,), receipt,
+                      tuple(getattr(error.details, "recovery_paths", ())), f"{name}: {summary}")
+
+
+def _reconciliation_argv(brain: CutoverBrain, error: CommandError, request: BrainUpgradeRequest, *,
+                         source_root: Path) -> tuple[str, ...]:
+    """The next step of a Brain whose Core committed but whose reconciliation did not finish.
+
+    The reconciliation that failed is the one whose next action the Brain's
+    result carries: a failed router compile names the router refresh, an
+    unwritten VERSION names the same upgrade again, and anything else names
+    Doctor, which reports each remaining problem with its fix.
+    """
+    from _bootstrap.recovery_commands import brain_argv
+
+    instruction = error.next_action.instruction if error.next_action is not None else None
+    step = next((name for name, _key, next_action in _RECONCILIATION_TABLE if next_action == instruction), None)
+    if step == "router_compile":
+        return tuple(brain_argv("runtime", "refresh-router", brain=brain.brain_id))
+    if step == "version_commit":
+        return _retry_argv(brain, request, source_root=source_root)
+    return tuple(brain_argv("doctor", brain=brain.brain_id))
+
+
+def _retry_argv(brain: CutoverBrain, request: BrainUpgradeRequest, *, source_root: Path) -> tuple[str, ...]:
+    """The upgrade of this one Brain from the same source with the run's own choices.
+
+    The run's acknowledgement and exclusions are not carried: with the CLI the
+    run left, a single-Brain upgrade needs neither.
+    """
+    from _bootstrap.recovery_commands import brain_argv
+
+    retry: dict[str, object] = dict(_source_reselection(source_root))
+    if request.force:
+        retry["force"] = True
+    if request.skip_cli:
+        retry["skip_cli"] = True
+    for name in ("definition_sync", "dependency_sync"):
+        if getattr(request, name) is not UpgradePolicy.AUTO:
+            retry[name] = getattr(request, name).value
+    return tuple(brain_argv("upgrade", brain=brain.brain_id, request=retry))
+
+
+def _rendered(argv: tuple[str, ...]) -> str:
+    """Render a follow-up's argv as the one recovery-command renderer quotes it."""
+    from _common._shell import join_argv
+
+    return join_argv(list(argv))
+
+
+def _run_unknown(context: LauncherContext, request: BrainUpgradeRequest, turns: list[_BrainTurn],
+                 refresh_receipt: str | None, cleanup_paths: tuple[str, ...],
+                 warnings: tuple[CommandWarning, ...]) -> Error:
+    """A run in which a Brain's outcome is unknown: the run's own outcome is unknown.
+
+    What is known stays recorded in the refresh's and each Brain's own
+    receipts, which the message names alongside every Brain's outcome.
+    """
+    reference = OutcomeReference(context.invocation_id)
+    by_outcome: dict[BrainRunOutcome, list[str]] = {}
+    for turn in turns:
+        by_outcome.setdefault(turn.record.outcome, []).append(turn.record.brain_id)
+    parts = ["A Brain's upgrade has an unknown outcome, so this run's outcome is unknown"]
+    parts += [f"{outcome.value}: {', '.join(names)}" for outcome, names in by_outcome.items()]
+    if refresh_receipt is not None:
+        parts.append(f"the shared Brain CLI refresh committed (receipt: invocation {refresh_receipt})")
+    parts += [turn.summary for turn in turns if not turn.upgraded]
+    receipts = [f"{turn.record.brain_id}: invocation {turn.receipt}" for turn in turns if turn.receipt is not None]
+    if receipts:
+        parts.append("each Brain's receipt: " + ", ".join(receipts))
+    message = "; ".join(parts)
+    recovery_paths = tuple(sorted({*cleanup_paths, *(path for turn in turns for path in turn.recovery_paths)}))
+    return Error(request.COMMAND_ID, request.COMMAND_VERSION,
+                 CommandError(ErrorCode.COMMAND_OUTCOME_UNKNOWN, message,
+                              OutcomeUnknownDetails(reference, recovery_paths),
+                              InstructionNextAction("Inspect each Brain whose outcome is unknown, and its receipt, "
+                                                    "before following the other Brains' next steps.")),
+                 effects="unknown", outcome_reference=reference, warnings=warnings)
+
+
+def _run_shortfall(context: LauncherContext, request: BrainUpgradeRequest, payload: BrainUpgradePayload,
+                   turns: list[_BrainTurn], effects: tuple[CommittedEffect, ...],
+                   warnings: tuple[CommandWarning, ...], cleanup_paths: tuple[str, ...]):
+    """The result of a run that left a Brain without its upgrade, or CLI backup material behind.
+
+    Every outcome is known: the run is partial when anything was committed
+    and a no-effect conflict otherwise, and lists every Brain's outcome.
+    """
+    missed = [turn for turn in turns if not turn.upgraded]
+    parts = [f"{len(turns) - len(missed)} of {len(turns)} Brains below Brain Core {payload.new_version} "
+             f"{'would upgrade' if context.dry_run else 'upgraded'}", *(turn.summary for turn in missed)]
+    if cleanup_paths:
+        parts.append("old shared CLI backup material could not be removed: " + ", ".join(cleanup_paths))
+    message = "; ".join(parts)
+    recovery_paths = tuple(sorted({*cleanup_paths, *(path for turn in missed for path in turn.recovery_paths)}))
+    guidance = ["Follow each listed Brain's guidance, then run its named command."] if missed else []
+    if cleanup_paths:
+        guidance.append("Inspect and remove the old shared CLI backup material at the recovery paths.")
+    details = BrainUpgradeProgress(None, message, payload, recovery_paths, tuple(turn.record for turn in turns))
+    error = CommandError(ErrorCode.CONFLICT, message, details, InstructionNextAction(" ".join(guidance)))
+    if effects:
+        return Partial(request.COMMAND_ID, request.COMMAND_VERSION, error, effects, warnings)
+    return Error(request.COMMAND_ID, request.COMMAND_VERSION, error, warnings=warnings)
 
 
 def install_owner():

@@ -56,16 +56,38 @@ def _future(context, request, kind, roots):
     elif kind == "remove":
         roots.discard(getattr(request, "vault_root", context.current_vault))
     elif kind in {"install", "version"}:
-        target = request.vault_root if kind == "install" else context.current_vault
-        if context.distribution_root is None or target is None:
+        if context.distribution_root is None:
             raise ValueError("approval transition requires the checked install/upgrade distribution")
-        roots.add(target)
-        overrides[target] = context.distribution_root / "src/brain-core"
+        core = context.distribution_root / "src/brain-core"
+        if kind == "version" and _upgrades_every_brain(request):
+            targets = _below_source(roots, core)
+        else:
+            target = request.vault_root if kind == "install" else context.current_vault
+            if target is None:
+                raise ValueError("approval transition requires the checked install/upgrade distribution")
+            targets = (target,)
+        for target in targets:
+            roots.add(target)
+            overrides[target] = core
     elif kind == "prune":
         # The roots that survive remove-stale: vault_registry's stale rule keeps only installed Brains.
         from _common._vault import is_brain_vault
         roots = {root for root in roots if is_brain_vault(root)}
     return tuple(sorted(roots, key=str)), overrides
+
+
+def _upgrades_every_brain(request) -> bool:
+    from .lifecycle import BrainUpgradeScope
+
+    return getattr(request, "scope", None) is BrainUpgradeScope.ALL
+
+
+def _below_source(roots, core: Path) -> tuple[Path, ...]:
+    """The registered Brains an upgrade of every Brain moves to ``core``: those whose readable Core is older."""
+    from .cutover import below_source
+
+    source = (core / "VERSION").read_text(encoding="utf-8").strip()
+    return tuple(Path(root) for root in roots if below_source(Path(root), source))
 
 
 def reconcile_records(plan, context, records, roots, *, overrides=None, tighten=False, removed_roots=(), transport_target=None):

@@ -20,6 +20,12 @@ def brain_command(*words: str, brain: str | None = None, vault: str | Path | Non
     the command words, the form both the launcher and application commands
     accept. Request keys are sorted, so one request always renders one way.
     """
+    return join_argv(brain_argv(*words, brain=brain, vault=vault, workspace=workspace, request=request))
+
+
+def brain_argv(*words: str, brain: str | None = None, vault: str | Path | None = None,
+               workspace: str | Path | None = None, request: dict | None = None) -> list[str]:
+    """The argv ``brain_command`` renders, for a result that carries a command as argv rather than text."""
     if brain is not None and vault is not None:
         raise TypeError("a recovery command selects its Brain by ID or by path, not both")
     argv = ["brain", *words]
@@ -31,4 +37,4 @@ def brain_command(*words: str, brain: str | None = None, vault: str | Path | Non
         argv += ["--workspace", str(workspace)]
     if request is not None:
         argv += ["--request-json", json.dumps(request, separators=(",", ":"), sort_keys=True)]
-    return join_argv(argv)
+    return argv

@@ -25,6 +25,9 @@ class PreflightScope(Enum):
 
     SELECTED = "selected"  # only the Brain the run acts on: the shared CLI is not changed
     REGISTRY = "registry"  # every registered Brain: the shared CLI is refreshed
+    # Every registered Brain, to find a multi-Brain run's Brains, while the shared CLI is not changed:
+    # nothing is refused for the CLI's sake, so a newer Brain is only left out of the run.
+    INVENTORY = "inventory"
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +99,7 @@ def preflight(
     excluded_stale_brain_ids: tuple[str, ...],
     previous_full_support_core_version: str,
     full_support_core_version: str,
+    select_below_source: bool = False,
 ) -> CutoverPreflight:
     """Classify the selected Brain, or every registered Brain for a shared CLI refresh.
 
@@ -104,12 +108,23 @@ def preflight(
     acknowledgement and makes stale rows and unreadable Brains need exclusion;
     otherwise those rows are warnings naming their fix.
     ``selected_vault`` is None when the run acts on no registered Brain (an install).
+    ``select_below_source`` selects instead every readable local Brain below the
+    source Core, the Brains a multi-Brain upgrade acts on: being upgraded, they
+    need no acknowledgement. The inventory scope keeps the installed CLI, so
+    its floor does not move.
     """
     if scope is PreflightScope.SELECTED and selected_vault is None:
         raise ValueError("a selected-Brain preflight requires the selected vault")
+    if select_below_source and (scope is PreflightScope.SELECTED or selected_vault is not None):
+        raise ValueError("a multi-Brain run classifies the whole registry and selects no single Brain")
+    if scope is PreflightScope.INVENTORY and not select_below_source:
+        raise ValueError("an inventory preflight finds a multi-Brain run's Brains")
     source_version = _version(source_brain_core_version, "source Brain Core")
     floor = _version(full_support_core_version, "new CLI full-support floor")
-    floor_raised = floor > _version(previous_full_support_core_version, "installed CLI full-support floor")
+    previous_floor = _version(previous_full_support_core_version, "installed CLI full-support floor")
+    if scope is PreflightScope.INVENTORY and floor != previous_floor:
+        raise ValueError("an inventory preflight keeps the installed CLI, so its floor cannot move")
+    floor_raised = floor > previous_floor
     if source_version < _COMMAND_INTERFACE:
         raise CutoverPreflightError(
             f"the coordinated cutover requires Brain Core {COMMAND_INTERFACE_CORE_VERSION} or newer"
@@ -183,10 +198,12 @@ def preflight(
             stale.append(brain_id)
             explanations[brain_id] = f"Brain ID '{brain_id}' at {resolved} {exc.cause}; {exc.fix}"
             continue
-        if parsed > source_version:
+        if parsed > source_version and scope is not PreflightScope.INVENTORY:
             raise CutoverPreflightError(
                 f"Brain {brain_id!r} is newer than this CLI distribution ({version_text})"
             )
+        # The run's own rule, as below_source applies it to a Brain already read.
+        is_selected = is_selected or (select_below_source and parsed < source_version)
         classified.append(
             CutoverBrain(
                 brain_id,
@@ -235,11 +252,15 @@ def preflight(
                 f"{item.brain_id} (Core {item.brain_core_version}): {brain_command('upgrade', brain=item.brain_id)}"
                 for item in below_floor
             )
-            + ". Upgrade them first, or acknowledge these IDs (acknowledge_global_cli_cutover) to proceed."
+            + ". Upgrade them first, each with its command or every registered Brain below Brain Core "
+            f"{source_brain_core_version} at once with: {brain_command('upgrade', '--all')}"
+            # A CLI from before the --all spelling still passes this request to the selected release's launcher.
+            + f" (a CLI that predates --all: {brain_command('upgrade', request={'scope': 'all'})}). "
+            "Or acknowledge these IDs (acknowledge_global_cli_cutover) to proceed."
         )
     return CutoverPreflight(
         registry_path=str(registry),
-        registry_complete=scope is PreflightScope.REGISTRY,
+        registry_complete=scope is not PreflightScope.SELECTED,
         selected_brain_ids=selected_ids,
         classified_brains=tuple(classified),
         affected_brain_ids=affected,
@@ -297,6 +318,20 @@ def unchecked(
         floor_raised=floor > _version(previous_full_support_core_version, "installed CLI full-support floor"),
         registry_warnings=(),
     )
+
+
+def readable_core_version(root: Path) -> tuple[int, int, int] | None:
+    """A Brain's Core version from its ``.brain-core/VERSION``, or None when it cannot be read or parsed."""
+    try:
+        return _brain_version(root)[1]
+    except _UnreadableBrain:
+        return None
+
+
+def below_source(root: Path, source_brain_core_version: str) -> bool:
+    """Whether a registered local Brain is one a multi-Brain upgrade moves: readable and below the source Core."""
+    current = readable_core_version(root)
+    return current is not None and current < _version(source_brain_core_version, "source Brain Core")
 
 
 class _UnreadableBrain(Exception):

@@ -192,3 +192,90 @@ def test_selected_source_cannot_succeed_without_a_valid_json_receipt(tmp_path, m
     with pytest.raises(main.CliError, match='invalid receipt'):
         main._run_selected_lifecycle(['install'], common, {'source_root': str(tmp_path / 'source')},
                                      tmp_path / 'brain', REPO, None)
+
+
+def test_a_floor_refusal_names_upgrade_all_and_both_spellings_upgrade_every_brain(
+    selected_source, tmp_path, monkeypatch, capsys,
+):
+    import shlex
+
+    version = (selected_source / "src/brain-core/VERSION").read_text().strip()
+    (selected_source / "src/brain-core/scripts/upgrade.py").write_text(
+        "from pathlib import Path\n"
+        "def upgrade(vault, core, **kwargs):\n"
+        "    try:\n"
+        "        if kwargs.get('prepare_cutover') is not None:\n"
+        "            kwargs['prepare_cutover']()\n"
+        "    except ValueError as exc:  # as the real upgrader refuses a preflight\n"
+        "        return {'status': 'error', 'rollback_verified': True, 'message': f'Upgrade refused — {exc}'}\n"
+        "    return {'status': 'ok', 'old_version': Path(vault, '.brain-core/VERSION').read_text().strip(), "
+        "'new_version': Path(core, 'VERSION').read_text().strip()}\n"
+    )
+    # An installed CLI from before floor enforcement: version report v1, whose floor was advisory.
+    report = json.dumps({
+        "schema": "brain.command-result/1", "command": "brain.version", "command_version": 1,
+        "status": "ok", "warnings": [], "committed_effects": [],
+        "result": {"cli_version": "6.3.0", "distributed_with_core_version": "0.76.0",
+                   "full_support_core_version": "0.76.0", "launcher_catalogue_schema": "brain.launcher-catalogue/1",
+                   "launcher_catalogue_fingerprint": "sha256:0", "launcher_command_count": 1},
+    })
+    binary = tmp_path / "brain"
+    binary.write_text(f"#!/bin/sh\nprintf '%s\\n' '{report}'\n")
+    binary.chmod(0o755)
+    vaults = {}
+    for name, core in (("old", "0.75.0"), ("selected", "0.76.0")):
+        vaults[name] = (tmp_path / name).resolve()
+        (vaults[name] / ".brain-core").mkdir(parents=True)
+        (vaults[name] / ".brain-core/VERSION").write_text(core + "\n")
+    registry = tmp_path / "config/brain/vaults"
+    registry.parent.mkdir(parents=True)
+    registry.write_text("# brain registry v2\n" + "".join(f"{name}\tlocal\t{path}\n" for name, path in vaults.items()))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("BRAIN_CLI_BINARY", str(binary))
+    monkeypatch.setenv("BRAIN_CLI_DISTRIBUTION_ROOT", str(REPO))
+    monkeypatch.delenv(machine_cli.LIFECYCLE_SOURCE_ENV, raising=False)
+    source = json.dumps({"source_root": str(selected_source)})
+
+    code = main.run(["upgrade", "--vault", str(vaults["selected"]), "--dry-run", "--json", "--request-json", source])
+
+    captured = capsys.readouterr()
+    assert code == 2, captured
+    message = json.loads(captured.out)["error"]["message"]
+    assert "old (Core 0.75.0): brain upgrade --brain old" in message
+    spelled = message.split("at once with: ", 1)[1].split(" (a CLI that predates --all: ", 1)
+    every, older = spelled[0], spelled[1].split(")", 1)[0] + ")"
+    assert every == "brain upgrade --all"
+    older_argv = shlex.split(older.rsplit(")", 1)[0])
+    assert older_argv[:3] == ["brain", "upgrade", "--request-json"]
+
+    for argv in (["upgrade", "--all", "--request-json", source],
+                 [*older_argv[1:3], json.dumps({**json.loads(older_argv[3]), **json.loads(source)})]):
+        code = main.run([*argv, "--dry-run", "--json"])
+
+        captured = capsys.readouterr()
+        assert code == 0, captured
+        result = json.loads(captured.out)["result"]
+        assert result["vault_root"] is None and result["new_version"] == version
+        assert [(step["name"], step["status"]) for step in result["post_commit_reconciliation"]
+                if step["name"].startswith("brain_upgrade:")] == [("brain_upgrade:old", "planned"),
+                                                                  ("brain_upgrade:selected", "planned")]
+        assert result["preflight"]["floor_raised"] is True and result["preflight"]["affected_brain_ids"] == []
+
+
+def test_upgrade_all_takes_no_brain_selector_and_belongs_to_upgrade_alone(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("BRAIN_CLI_BINARY", str(tmp_path / "brain"))
+    monkeypatch.setenv("BRAIN_CLI_DISTRIBUTION_ROOT", str(REPO))
+    monkeypatch.delenv(machine_cli.LIFECYCLE_SOURCE_ENV, raising=False)
+    (tmp_path / "brain").write_text('BRAIN_CLI_VERSION="8.0.0"\n')
+    source = json.dumps({"source_root": str(REPO)})
+
+    for argv, refusal in (
+        (["doctor", "--all"], "--all applies only to brain upgrade"),
+        (["upgrade", "--all", "--vault", str(tmp_path), "--request-json", source], "takes no --vault"),
+        (["upgrade", "--brain", "x", "--request-json", json.dumps({"scope": "all", "source_root": str(REPO)})],
+         "takes no --vault"),
+        (["upgrade", "--all", "--request-json", json.dumps({"scope": "selected", "source_root": str(REPO)})],
+         "conflicts with the request's scope"),
+    ):
+        assert main.run(argv) == 2
+        assert refusal in capsys.readouterr().err

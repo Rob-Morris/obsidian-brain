@@ -134,6 +134,8 @@ def _run(argv, attachment) -> int:
         if common.help or not command_argv:
             print(_help_text())
             return 0
+        if common.all_brains and command_argv != ["upgrade"]:
+            raise LocalCliUsageError("--all applies only to brain upgrade")
         cli_binary, distribution_root = _trusted_distribution()
         if common.operation is not None and (not common.operation.strip() or len(common.operation.encode("utf-8")) > 128):
             raise LocalCliUsageError("--operation requires an ID of 1–128 UTF-8 bytes")
@@ -177,7 +179,7 @@ def _run(argv, attachment) -> int:
                 f"{command_id} is retired; use workspace create for canonical creation, "
                 "workspace register for an existing workspace, or workspace rebind to change a folder binding"
             )
-        payload = _request_payload(common.request_json)
+        payload = _upgrade_scope(command_id, common, _request_payload(common.request_json))
         from _bootstrap.machine_cli import LIFECYCLE_SOURCE_ENV
         pinned_source = os.environ.get(LIFECYCLE_SOURCE_ENV)
         if pinned_source is not None and command_id in {"brain.install", "brain.upgrade"}:
@@ -362,6 +364,8 @@ def _parse_common(argv: list[str]):
     parser.add_argument("--request-json")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", dest="json_mode", action="store_true")
+    # `brain upgrade --all` spells the request's scope: every registered Brain below the target.
+    parser.add_argument("--all", dest="all_brains", action="store_true")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("--help", "-h", dest="help", action="store_true")
     return parser.parse_known_args(argv)
@@ -438,10 +442,23 @@ def _resolve_doctor_selection(common) -> SelectedBrain | None:
     return None if selected.source in MACHINE_FALLBACK_RUNGS else selected
 
 
+def _upgrade_scope(command_id, common, payload: dict[str, object]) -> dict[str, object]:
+    """Apply ``--all`` to an upgrade's request, and refuse a Brain selector beside an upgrade of every Brain."""
+    if common.all_brains:
+        if payload.get("scope", "all") != "all":
+            raise LocalCliUsageError("--all conflicts with the request's scope")
+        payload = {**payload, "scope": "all"}
+    if command_id == "brain.upgrade" and payload.get("scope") == "all" and _explicit(common):
+        raise LocalCliUsageError(
+            "brain upgrade --all upgrades every registered Brain below the target; "
+            "it takes no --vault, --brain or --workspace")
+    return payload
+
+
 def _resolve_for_command(common, entry, payload, *, command_id) -> SelectedBrain | None:
     if command_id == "workspace.discover" or (
         command_id == "workspace.upgrade" and payload.get("scope") == "machine"
-    ):
+    ) or (command_id == "brain.upgrade" and payload.get("scope") == "all"):
         return None
     if entry is not None and entry.command_id in {"mcp.configure", "mcp.repair"} and payload.get("scope") == "user":
         # Machine transport ownership is independent of target/runtime readiness.
@@ -891,6 +908,7 @@ def _help_text() -> str:
 
 Usage:
   brain <launcher-entry-point> [--request-json JSON|-] [--vault PATH|--brain ID] [--json]
+  brain upgrade --all [--request-json JSON|-] [--dry-run] [--json]
   brain <noun> <verb> [--request-json JSON|-] [--vault PATH|--brain ID] [--json]
   brain command list [--owner application|launcher|all] [filters] [--json]
   brain command describe <command-id> [--owner application|launcher|all] [--json]

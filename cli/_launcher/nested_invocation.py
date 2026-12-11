@@ -25,16 +25,25 @@ def invoke_sibling(context: LauncherContext, request: object, *, invocation_id: 
     return LauncherInvocation(sibling, LAUNCHER_CATALOGUE, LAUNCHER_OWNERS).invoke(request)
 
 
-def invoke_nested(context: LauncherContext, request: object, *, vault_root: Path, invocation_id: str):
-    """Run ``request`` as a sibling invocation targeting ``vault_root``.
+def nested_context(context: LauncherContext, vault_root: Path, invocation_id: str) -> LauncherContext:
+    """The context of work targeting ``vault_root`` under its own invocation identity.
 
     ``workspace_dir`` and ``caller_dir`` are rebound to the target vault
-    because workspace-breadth repairs target ``context.workspace_dir or
-    context.caller_dir``; without that, repairing Brain Y would rewrite the
-    caller directory's MCP registration.
+    because workspace-breadth repairs and post-commit phases target
+    ``context.workspace_dir or context.caller_dir``; without that, work on
+    Brain Y would rewrite the caller directory's state.
     """
     root = Path(vault_root)
     if not root.is_absolute():
         raise ValueError("nested launcher invocation requires an absolute vault root")
-    nested = replace(context, current_vault=root, workspace_dir=root, caller_dir=root)
-    return invoke_sibling(nested, request, invocation_id=invocation_id)
+    if not invocation_id.strip() or invocation_id == context.invocation_id:
+        raise ValueError("nested launcher work requires its own invocation identity")
+    return replace(context, invocation_id=invocation_id, current_vault=root, workspace_dir=root, caller_dir=root)
+
+
+def invoke_nested(context: LauncherContext, request: object, *, vault_root: Path, invocation_id: str):
+    """Run ``request`` as a sibling invocation targeting ``vault_root``."""
+    from .owners import LAUNCHER_OWNERS
+
+    nested = nested_context(context, vault_root, invocation_id)
+    return LauncherInvocation(nested, LAUNCHER_CATALOGUE, LAUNCHER_OWNERS).invoke(request)

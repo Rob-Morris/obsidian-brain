@@ -163,35 +163,7 @@ class LauncherInvocation:
         )
 
     def _record(self, entry, result) -> None:
-        error = getattr(result, "error", None)
-        details = getattr(error, "details", None)
-        recovery_paths = tuple(getattr(details, "recovery_paths", ()))
-        if isinstance(result, Partial):
-            state = ReceiptState.KNOWN_PARTIAL
-            effects = result.committed_effects
-        elif isinstance(result, Error) and result.effects == "unknown":
-            state = ReceiptState.UNKNOWN
-            effects = ()
-        elif isinstance(result, Ok) and (
-            result.committed_effects
-            or (entry.effect_class != "none" and not self._context.dry_run)
-        ):
-            state = ReceiptState.COMMITTED
-            effects = result.committed_effects
-        else:
-            state = ReceiptState.NONE
-            effects = ()
-        self._context.receipt_writer.write(
-            OutcomeReceipt(
-                OutcomeReference(self._context.invocation_id),
-                entry.command_id,
-                entry.command_version,
-                state,
-                self._context.clock.now(),
-                effects,
-                recovery_paths,
-            )
-        )
+        record_outcome(self._context, entry, result)
 
     def _internal_error(self, command_id: str, command_version: int):
         return internal_error_result(
@@ -236,4 +208,42 @@ def internal_error_result(
             "The launcher command failed unexpectedly.",
             InternalErrorDetails(context.correlation_id),
         ),
+    )
+
+
+def record_outcome(context: LauncherContext, entry, result) -> None:
+    """Write the outcome receipt of ``result`` under ``context``'s own invocation identity.
+
+    An invocation records one receipt; an owner that runs one unit of work per
+    target under its own identity records each unit's receipt here too, so
+    every outcome reference it reports resolves.
+    """
+    error = getattr(result, "error", None)
+    details = getattr(error, "details", None)
+    recovery_paths = tuple(getattr(details, "recovery_paths", ()))
+    if isinstance(result, Partial):
+        state = ReceiptState.KNOWN_PARTIAL
+        effects = result.committed_effects
+    elif isinstance(result, Error) and result.effects == "unknown":
+        state = ReceiptState.UNKNOWN
+        effects = ()
+    elif isinstance(result, Ok) and (
+        result.committed_effects
+        or (entry.effect_class != "none" and not context.dry_run)
+    ):
+        state = ReceiptState.COMMITTED
+        effects = result.committed_effects
+    else:
+        state = ReceiptState.NONE
+        effects = ()
+    context.receipt_writer.write(
+        OutcomeReceipt(
+            OutcomeReference(context.invocation_id),
+            entry.command_id,
+            entry.command_version,
+            state,
+            context.clock.now(),
+            effects,
+            recovery_paths,
+        )
     )

@@ -391,8 +391,9 @@ class CliRefreshPlan:
 
     ``preflight`` is the whole-registry preflight when the plan changes the CLI,
     the selected-Brain preflight when it keeps the CLI for a selected Brain
-    without a skip request, and None otherwise, including a plan that was only
-    decided.
+    without a skip request, the inventory of every registered Brain when it
+    keeps the CLI for a multi-Brain run, and None otherwise, including a plan
+    that was only decided.
     """
 
     source_root: Path
@@ -420,6 +421,8 @@ class CliRefreshRequest:
 
     An absent CLI is installed only when ``install_missing``: an upgrade
     refreshes the CLI it finds and installs one only on an explicit replace.
+    ``select_below_source`` is a multi-Brain run's selection, every registered
+    Brain below the source, in place of ``selected_vault``.
     """
 
     source_root: Path
@@ -430,6 +433,7 @@ class CliRefreshRequest:
     excluded_stale_brain_ids: tuple[str, ...] = ()
     bootstrap_python: Path | None = None
     install_missing: bool = True
+    select_below_source: bool = False
 
     def decide(self) -> CliRefreshPlan:
         """Probe the installed CLI and decide, without a preflight: for a run that installs nothing.
@@ -450,9 +454,12 @@ class CliRefreshRequest:
 
         A refresh runs the whole-registry preflight. A kept CLI runs the
         selected Brain's preflight, unless the CLI was skipped: a skipped CLI
-        is only probed, for the warning about what it leaves. Refusals raise
-        before any change: ``CutoverPreflightError`` from the preflight,
-        ``CliRefreshRefused`` from the decision, ``ValueError`` otherwise.
+        is only probed, for the warning about what it leaves. A multi-Brain
+        run always classifies the whole registry, to find its Brains; when it
+        keeps the CLI that inventory refuses nothing for the CLI's sake.
+        Refusals raise before any change: ``CutoverPreflightError`` from the
+        preflight, ``CliRefreshRefused`` from the decision, ``ValueError``
+        otherwise.
         """
         from _launcher.cutover import PreflightScope, preflight
 
@@ -465,13 +472,18 @@ class CliRefreshRequest:
                 f"{os.path.realpath(decided.cli_binary)}; refresh the CLI at its real path, or leave it "
                 "unchanged with skip_cli (--skip-cli)")
         # A skipped or missing CLI is only probed: nothing changes, so nothing needs a preflight.
-        if not changes and (self.selected_vault is None or self.policy is CliPolicy.SKIP
-                            or decided.decision is RefreshDecision.NOT_INSTALLED):
+        if not changes and not self.select_below_source and (
+                self.selected_vault is None or self.policy is CliPolicy.SKIP
+                or decided.decision is RefreshDecision.NOT_INSTALLED):
             return decided
         contract = source_interface_contract(decided.source_root)
         installed = decided.installed
+        scope = (PreflightScope.REGISTRY if changes
+                 else PreflightScope.INVENTORY if self.select_below_source else PreflightScope.SELECTED)
+        # A kept CLI keeps its own floor for the Brains a multi-Brain run leaves alone.
+        floor = installed_floor(installed) if scope is PreflightScope.INVENTORY else contract.full_support_core_version
         report = preflight(
-            scope=PreflightScope.REGISTRY if changes else PreflightScope.SELECTED,
+            scope=scope,
             selected_vault=self.selected_vault,
             source_brain_core_version=contract.brain_core_version,
             old_cli_version=installed_cli_identity(installed),
@@ -481,9 +493,47 @@ class CliRefreshRequest:
             acknowledge_global_cli_cutover=self.acknowledge_global_cli_cutover,
             excluded_stale_brain_ids=self.excluded_stale_brain_ids,
             previous_full_support_core_version=installed_floor(installed),
-            full_support_core_version=contract.full_support_core_version,
+            full_support_core_version=floor,
+            select_below_source=self.select_below_source,
         )
         return replace(decided, preflight=report, warnings=decided.warnings + report.registry_warnings)
+
+
+def run_brain_preflight(plan: CliRefreshPlan, vault: Path) -> CutoverPreflight:
+    """One Brain's preflight in a multi-Brain run that applied ``plan`` before upgrading any Brain.
+
+    The Brain is checked as if it were upgraded alone beside the CLI ``plan``
+    leaves, which no longer changes: a refreshed or current CLI preflights
+    only that Brain, and a skipped or missing one checks nothing, as a
+    single-Brain upgrade does. A dry run reports the same, from the plan.
+    """
+    from _launcher.cutover import PreflightScope, preflight
+
+    if plan.decision in {RefreshDecision.SKIPPED, RefreshDecision.NOT_INSTALLED}:
+        return unchecked_report(plan.source_root, plan.installed)
+    contract = source_interface_contract(plan.source_root)
+    identity = contract.cli_version if plan.changes_cli else installed_cli_identity(plan.installed)
+    return preflight(
+        scope=PreflightScope.SELECTED,
+        selected_vault=vault,
+        source_brain_core_version=contract.brain_core_version,
+        old_cli_version=identity,
+        new_cli_version=identity,
+        interface_epoch=contract.interface_epoch,
+        proxy_protocol=contract.proxy_protocol,
+        acknowledge_global_cli_cutover=False,
+        excluded_stale_brain_ids=(),
+        previous_full_support_core_version=(
+            contract.full_support_core_version if plan.changes_cli else installed_floor(plan.installed)),
+        full_support_core_version=contract.full_support_core_version,
+    )
+
+
+def enforced_floor(plan: CliRefreshPlan) -> str:
+    """The full-support floor the shared CLI enforces once ``plan`` is applied."""
+    if plan.changes_cli:
+        return source_interface_contract(plan.source_root).full_support_core_version
+    return installed_floor(plan.installed)
 
 
 def kept_cli(request: CliRefreshRequest) -> tuple[CliRefreshPlan | None, str | None]:

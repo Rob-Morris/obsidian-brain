@@ -717,6 +717,76 @@ def test_new_allowance_follows_committed_contract_and_failed_transition_does_not
     assert "mcp__brain__artefact_new" in json.loads((home / ".claude/settings.json").read_text())["permissions"]["allow"]
 
 
+def test_an_upgrade_of_every_brain_transitions_the_approvals_of_the_brains_it_moves(configured, tmp_path):
+    """No Brain is selected: the transition still tightens and then widens for every Brain below the source."""
+    from _launcher.approval_lifecycle import invoke
+    from _launcher.lifecycle import BrainUpgradeRequest, BrainUpgradeScope
+    from _launcher.contracts import Ok
+    from types import SimpleNamespace
+    invocation, home, vault = configured
+    assert invocation.invoke(request()).result.complete
+    source = tmp_path / "source"
+    core = source / "src/brain-core"
+    core.mkdir(parents=True)
+    (core / "VERSION").write_text("0.76.6\n")
+    (source / "cli").mkdir()
+    (source / "cli/approval-contract.json").write_bytes((ROOT / "cli/approval-contract.json").read_bytes())
+    facts = manager.read_snapshot(json.loads((vault / ".brain-core/approval-contract.json").read_text()))
+    new = json.dumps(snapshot((*facts, CommandFact("artefact.new", 1, "application", "content", "artefact_new", ("artefact", "new")))))
+    (core / "approval-contract.json").write_text(new)
+    context = replace(invocation._context, distribution_root=source, current_vault=None)
+    req = BrainUpgradeRequest(scope=BrainUpgradeScope.ALL)
+    def succeed(context, request):
+        assert "mcp__brain__artefact_new" not in json.loads((home / ".claude/settings.json").read_text())["permissions"]["allow"]
+        (vault / ".brain-core/approval-contract.json").write_text(new)
+        (vault / ".brain-core/VERSION").write_text("0.76.6\n")
+        return Ok(req.COMMAND_ID, req.COMMAND_VERSION, SimpleNamespace())
+    assert invoke(context, req, "version", succeed).status == "ok"
+    assert "mcp__brain__artefact_new" in json.loads((home / ".claude/settings.json").read_text())["permissions"]["allow"]
+
+
+def test_an_upgrade_of_every_brain_with_an_unknown_brain_keeps_the_transition_and_does_not_widen(
+    configured, monkeypatch,
+):
+    """The refresh committed, so effects are known; one Brain's outcome is not, so neither is the run's."""
+    import _distribution
+    from _launcher import approval_lifecycle, lifecycle
+    from _launcher.contracts import ReceiptState
+    from _launcher.invocation import LauncherInvocation
+    from _launcher.lifecycle import BrainUpgradeRequest, BrainUpgradeScope
+    from _launcher.owners import LAUNCHER_OWNERS
+    from _bootstrap.file_transaction import FilePlan
+    from launcher_catalogue import LAUNCHER_CATALOGUE
+    invocation, home, vault = configured
+    assert invocation.invoke(request()).result.complete
+    widened = json.dumps(snapshot((*manager.read_snapshot(json.loads(
+        (vault / ".brain-core/approval-contract.json").read_text())),
+        CommandFact("artefact.new", 1, "application", "content", "artefact_new", ("artefact", "new")))))
+    monkeypatch.setattr(_distribution, "probe_cli", lambda _binary: _distribution.InstalledCli(
+        _distribution.CliState.HEALTHY, "6.3.0", "0.76.0", "0.76.0"))
+    monkeypatch.setattr(_distribution, "install_from_source", lambda source, binary, **_: (
+        _distribution.InstalledDistribution(binary, home / "lib/brain-cli/new", "6.3.2", "0.76.6", "sha256:abc")))
+
+    def crashed(vault_root, core, **kwargs):
+        # The Brain's contract changed before its upgrade stopped: its true state is unknown.
+        (Path(vault_root) / ".brain-core/approval-contract.json").write_text(widened)
+        raise RuntimeError("upgrader crashed")
+
+    monkeypatch.setattr(lifecycle, "_load_upgrade", lambda _core: type("Upgrade", (), {"upgrade": staticmethod(crashed)}))
+    receipts = []
+    context = replace(invocation._context, distribution_root=ROOT, current_vault=None,
+                      receipt_writer=type("Receipts", (), {"write": staticmethod(receipts.append)})())
+
+    result = LauncherInvocation(context, LAUNCHER_CATALOGUE, LAUNCHER_OWNERS).invoke(
+        BrainUpgradeRequest(scope=BrainUpgradeScope.ALL))
+
+    assert result.status == "error" and result.effects == "unknown", result
+    assert receipts[-1].reference.invocation_id == context.invocation_id
+    assert receipts[-1].state is ReceiptState.UNKNOWN
+    assert context.invocation_id in approval_lifecycle.active_transitions(FilePlan(), home)
+    assert "mcp__brain__artefact_new" not in json.loads((home / ".claude/settings.json").read_text())["permissions"]["allow"]
+
+
 def test_doctor_inspection_reports_an_absent_approval_target_as_unreachable(configured, monkeypatch):
     """An approval target whose folder is absent is reported, never blocked, and Doctor does not count it (DD-083)."""
     from _bootstrap.approval_clients import config_root

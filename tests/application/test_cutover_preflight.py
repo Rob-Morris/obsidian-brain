@@ -201,7 +201,7 @@ def test_a_drifted_selected_brain_names_its_recovery(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("identity", ["unknown", "uninstalled"])
-@pytest.mark.parametrize("scope", list(PreflightScope))
+@pytest.mark.parametrize("scope", [PreflightScope.SELECTED, PreflightScope.REGISTRY])
 def test_missing_numeric_cli_identity_does_not_prevent_core_or_explicit_cli_change(
     tmp_path, monkeypatch, identity, scope,
 ):
@@ -244,3 +244,42 @@ def test_a_selected_preflight_requires_its_brain_before_reading_anything(tmp_pat
     with pytest.raises(ValueError, match="requires the selected vault"):
         _preflight(None, scope=PreflightScope.SELECTED)
     assert not (tmp_path / "absent").exists()
+
+
+def test_a_multi_brain_run_selects_every_brain_below_the_source_and_needs_no_acknowledgement_for_them(
+    tmp_path, monkeypatch,
+):
+    old = _brain(tmp_path, "old", "0.75.0")
+    current = _brain(tmp_path, "current", "0.76.6")
+    _registry(monkeypatch, tmp_path, [f"current\tlocal\t{current}\n", f"old\tlocal\t{old}\n"])
+
+    report = _preflight(None, select_below_source=True, source_brain_core_version="0.76.6")
+
+    assert report.selected_brain_ids == ("old",) and report.affected_brain_ids == ()
+    assert report.floor_raised is True and report.registry_complete is True
+    # The same refresh for one selected Brain leaves the other below the floor, so it still asks.
+    with pytest.raises(CutoverPreflightError, match="at once with: brain upgrade --all"):
+        _preflight(current, source_brain_core_version="0.76.6")
+
+
+def test_an_inventory_keeps_the_installed_floor_and_leaves_a_newer_brain_out_of_the_run(tmp_path, monkeypatch):
+    old = _brain(tmp_path, "old", "0.75.0")
+    newer = _brain(tmp_path, "newer", "9.0.0")
+    _registry(monkeypatch, tmp_path, [f"newer\tlocal\t{newer}\n", f"old\tlocal\t{old}\n", "gone\tlocal\t/gone\n"])
+    inventory = dict(scope=PreflightScope.INVENTORY, select_below_source=True, source_brain_core_version="0.76.6",
+                     new_cli_version="1.2.0", previous_full_support_core_version="0.55.0",
+                     full_support_core_version="0.55.0")
+
+    report = _preflight(None, **inventory)
+
+    assert report.selected_brain_ids == ("old",)
+    assert [(brain.brain_id, brain.selected) for brain in report.classified_brains] == [
+        ("newer", False), ("old", True)]
+    assert report.floor_raised is False and report.registry_complete is True
+    assert report.removed_surfaces == () and report.registry_warnings[0].startswith("Registry entry gone:")
+    with pytest.raises(ValueError, match="floor cannot move"):
+        _preflight(None, **{**inventory, "full_support_core_version": "0.76.0"})
+    with pytest.raises(ValueError, match="finds a multi-Brain run"):
+        _preflight(None, **{**inventory, "select_below_source": False})
+    with pytest.raises(ValueError, match="selects no single Brain"):
+        _preflight(old, select_below_source=True)

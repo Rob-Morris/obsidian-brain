@@ -290,6 +290,7 @@ LAUNCHER_CATALOGUE = LauncherCatalogue(
                     "machine_mutation",
                     "receipt_required",
                     required_providers=("caller_filesystem",),
+                    summary="Upgrade one Brain, or every registered Brain below the target.",
                     approval_transition="version",
                 ),
                 _read("brain.version", "_launcher.version:version", "brain", "version", version=2),
