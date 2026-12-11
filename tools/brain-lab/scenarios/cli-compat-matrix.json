@@ -1,0 +1,90 @@
+{
+  "steps": [
+    {
+      "operation": "base.build",
+      "request": {
+        "image": "ubuntu:24.04",
+        "platform": "linux/arm64",
+        "timeout_seconds": 1800
+      }
+    },
+    {
+      "operation": "source.capture",
+      "request": {
+        "kind": "worktree",
+        "path": ".",
+        "platform": "linux/arm64"
+      }
+    },
+    {
+      "operation": "source.capture",
+      "request": {
+        "kind": "git",
+        "repository": ".",
+        "ref": "<release-commit>",
+        "platform": "linux/arm64"
+      }
+    },
+    {
+      "operation": "seed.template",
+      "request": {
+        "source_id": "${steps.2.resource.id}"
+      }
+    },
+    {
+      "operation": "baseline.prepare",
+      "request": {
+        "base_id": "${steps.0.resource.id}",
+        "source_id": "${steps.2.resource.id}",
+        "seed_id": "${steps.3.resource.id}",
+        "mode": "template",
+        "timeout_seconds": 1800
+      }
+    },
+    {
+      "operation": "run.start",
+      "request": {
+        "baseline_id": "${steps.4.resource.id}",
+        "network": "none"
+      }
+    },
+    {
+      "operation": "run.copy-in",
+      "request": {
+        "id": "${steps.5.resource.id}",
+        "source_id": "${steps.1.resource.id}",
+        "destination": "/home/brain/candidate-source"
+      }
+    },
+    {
+      "operation": "run.exec",
+      "request": {
+        "id": "${steps.5.resource.id}",
+        "argv": [
+          "/usr/bin/python3.12",
+          "/usr/local/lib/brain-lab/cli_compat_matrix_acceptance.py",
+          "--vault",
+          "/home/brain/vault",
+          "--candidate-source",
+          "/home/brain/candidate-source",
+          "--brain-version",
+          "<core-version>"
+        ],
+        "working_directory": "/home/brain",
+        "timeout_seconds": 1800
+      }
+    },
+    {
+      "operation": "run.discard",
+      "request": {
+        "id": "${steps.5.resource.id}"
+      }
+    }
+  ],
+  "host_state": {
+    "worktrees": [
+      "."
+    ],
+    "vaults": []
+  }
+}

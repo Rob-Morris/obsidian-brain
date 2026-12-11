@@ -3,7 +3,7 @@ PYTHON := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
 PYTEST := $(VENV)/bin/pytest
 
-.PHONY: venv install install-semantic dependencies-check dependencies-update test test-parallel test-brain-lab test-brain-lab-docker test-brain-lab-docker-configuration test-brain-lab-current-docker test-brain-lab-upgrade-docker test-brain-lab-killed-upgrade-docker record-cli-compat lint lint-docstrings lint-command-docs clean hooks sync-template sync-template-check dev-link precommit-check release-status promotion-status promotion-prepare promotion-finish promotion-publish promotion-adopt promotion-discard
+.PHONY: venv install install-semantic dependencies-check dependencies-update test test-parallel test-brain-lab test-brain-lab-docker test-brain-lab-docker-configuration test-brain-lab-current-docker test-brain-lab-upgrade-docker test-brain-lab-killed-upgrade-docker test-brain-lab-cli-compat-matrix-docker record-cli-compat lint lint-docstrings lint-command-docs clean hooks sync-template sync-template-check dev-link precommit-check release-status promotion-status promotion-prepare promotion-finish promotion-publish promotion-adopt promotion-discard
 .PHONY: promotion-recover-plan promotion-recover-stage promotion-recover-status promotion-recover-apply promotion-recover-abort
 .PHONY: promotion-cleanup
 
@@ -54,6 +54,18 @@ test-brain-lab-upgrade-docker:
 
 test-brain-lab-killed-upgrade-docker:
 	tools/brain-lab/brain-lab --state-dir "$(BRAIN_LAB_STATE_DIR)" --json scenario run --request-json - < tools/brain-lab/scenarios/killed-upgrade.json
+
+# Run the candidate CLI against a Brain at its support floor and at the latest
+# released patch of each minor up to the candidate, without upgrading them.
+# The rows come from the floor in cli/_version_contract.py and the changelog;
+# `tools/brain-lab/cli_compat_matrix.py rows` prints them. Each row is its own
+# scenario, rendered into a staging directory outside the worktree, because a
+# scenario fingerprints untracked files. Every row runs; the target prints one
+# verdict per row and the staging directory, and fails if any row failed.
+test-brain-lab-cli-compat-matrix-docker:
+	@staging="$$(mktemp -d "$${TMPDIR:-/tmp}/brain-cli-compat-matrix.XXXXXX")" || exit 1; \
+	$(PYTHON) tools/brain-lab/cli_compat_matrix.py run tools/brain-lab/scenarios/cli-compat-matrix.json \
+		"$$staging" --state-dir "$(BRAIN_LAB_STATE_DIR)"
 
 # Record the CLI compatibility fixture set of one release:
 #   make record-cli-compat CLI_COMPAT_REF=v0.76.3   (a tag or commit)

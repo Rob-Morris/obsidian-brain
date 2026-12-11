@@ -42,6 +42,7 @@ COPY container/historical_upgrade_acceptance.py /usr/local/lib/brain-lab/histori
 COPY container/killed_upgrade_acceptance.py /usr/local/lib/brain-lab/killed_upgrade_acceptance.py
 COPY container/cli_compat_fixture.py /usr/local/lib/brain-lab/cli_compat_fixture.py
 COPY container/cli_compat_record.py /usr/local/lib/brain-lab/cli_compat_record.py
+COPY container/cli_compat_matrix_acceptance.py /usr/local/lib/brain-lab/cli_compat_matrix_acceptance.py
 
 ENV HOME=/home/brain \
     XDG_CONFIG_HOME=/home/brain/.config \

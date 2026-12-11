@@ -28,6 +28,14 @@
       "covers": [
         "docker-public-credential-isolation"
       ]
+    },
+    "test-brain-lab-cli-compat-matrix-docker": {
+      "kind": "docker-scenario-template",
+      "path": "scenarios/cli-compat-matrix.json",
+      "renderer": "cli_compat_matrix.py",
+      "covers": [
+        "cli-compatibility-matrix"
+      ]
     }
   },
   "rows": [
@@ -91,7 +99,7 @@
       "id": "worktree-upgrade",
       "setup": "Start a run from the historical baseline and copy the target source bundle into it.",
       "command": "run start with bridge, run copy-in by source_id, then run exec for the selected source installer, target rehydration and health gates",
-      "predicate": "The exact v0.53.5 baseline reaches the target Core and CLI through every pending migration, every upgrade naming the copied-in target source and the upgrade recording that local source, never a published release; no unexplained validation finding is added; first-call session readiness, canonical runtime cleanup, machine tidiness, MCP health and path isolation all pass.",
+      "predicate": "Before its upgrade, with the target CLI installed beside it, the exact v0.53.5 baseline keeps its Core, brain --version names the target CLI, session.start and skill.list return upgrade_required, and Doctor reports the Brain recovery-only, naming the upgrade dry run and then the upgrade. The baseline then reaches the target Core and CLI through every pending migration, every upgrade naming the copied-in target source and the upgrade recording that local source, never a published release; no unexplained validation finding is added; first-call session readiness, canonical runtime cleanup, machine tidiness, MCP health and path isolation all pass.",
       "evidence": "historical-upgrade scenario result, bounded command receipts and run filesystem evidence",
       "owner": "automated-docker"
     },
@@ -102,6 +110,14 @@
       "predicate": "The upgrade's workspace phase completes and changes the folder from an invalid verdict to valid with its manifest at the target's schema; the launcher's later workspace upgrade reports the folder valid before and after with nothing to change.",
       "evidence": "historical-upgrade scenario result, the upgrade log's workspace phase and bounded command receipts",
       "owner": "automated-docker"
+    },
+    {
+      "id": "cli-compatibility-matrix",
+      "setup": "For the CLI's full-support floor and the latest released patch of each minor up to the candidate, one scenario per row prepares a template baseline from that release's tag and copies in the candidate worktree; every row runs even after one fails.",
+      "command": "install the candidate CLI from the candidate source, then brain --version, brain version, brain doctor, the release adapter's session gate with a continued result.read page, skill.list, artefact.list and command list",
+      "predicate": "The installed bootloader runs the candidate source's distribution; after the install and after every command each Brain's .brain-core tree, VERSION and install receipt are unchanged; every command succeeds with the released Core's structured results, and Doctor checks the Brain and reports it fully supported and healthy.",
+      "evidence": "one scenario result per row with distribution identities and bounded command receipts, and the per-row verdicts the Make target prints",
+      "owner": "automated-docker-cli-compat-matrix"
     },
     {
       "id": "killed-upgrade-recovery",

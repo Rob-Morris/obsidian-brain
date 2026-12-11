@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -638,30 +639,35 @@ def require_user_skill(listing: dict[str, Any]) -> None:
         raise AcceptanceFailure("skill.list did not preserve the user-owned skill")
 
 
-def target_mcp_gate(target_source: Path, target_core: str):
-    """The MCP read-only health gate the target source's own compatibility adapter declares.
+def target_adapter_gate(target_source: Path, core_version: str, gate_id: str):
+    """One health gate the target source's own compatibility adapter declares for ``core_version``.
 
-    The MCP tool contract moved with the product (legacy, canonical, then the
-    portable names of 0.64.0), and the adapter manifest already owns which one
-    each Brain speaks, so the gate is read from there rather than restated.
+    Gates moved with the product (the MCP tool contract went from legacy to
+    canonical to the portable names of 0.64.0, for example), and the adapter
+    manifest already owns what each Brain answers, so a gate is read from
+    there rather than restated.
     """
     lab = str(target_source / "tools" / "brain-lab")
     if lab not in sys.path:
         sys.path.insert(0, lab)
     from brain_lab.compatibility import CompatibilityManifest
 
-    adapter = CompatibilityManifest(Path(lab) / "compatibility.json").select(target_core)
-    gates = [gate for gate in adapter.health if gate.gate_id == "mcp-read-only"]
+    adapter = CompatibilityManifest(Path(lab) / "compatibility.json").select(core_version)
+    gates = [gate for gate in adapter.health if gate.gate_id == gate_id]
     if len(gates) != 1:
-        raise AcceptanceFailure(f"adapter {adapter.adapter_id} declares no single mcp-read-only gate")
+        raise AcceptanceFailure(f"adapter {adapter.adapter_id} declares no single {gate_id} gate")
     return gates[0]
 
 
-def require_mcp_gate(gate, target_source: Path, vault: Path, commands: list[dict[str, Any]]) -> dict[str, Any]:
-    """Run the adapter's MCP gate as baseline preparation does: its rendering, expected output and retry rule."""
+def require_adapter_gate(gate, vault: Path, commands: list[dict[str, Any]], *, version: str) -> dict[str, Any]:
+    """Run an adapter gate as baseline preparation does: its rendering, expected output and retry rule.
+
+    ``version`` is the Brain's Core version, the ``{version}`` the gate expects.
+    Returns the gate command's JSON output.
+    """
     from brain_lab.compatibility import gate_output_matches, gate_retry_delay
 
-    values = {"container_python": sys.executable, "vault": str(vault)}
+    values = {"container_python": sys.executable, "vault": str(vault), "version": version}
     argv = list(gate.command)
     attempts = gate.retry.maximum_attempts if gate.retry else 1
     for attempt in range(1, attempts + 1):
@@ -678,13 +684,10 @@ def require_mcp_gate(gate, target_source: Path, vault: Path, commands: list[dict
         if delay is None or attempt == attempts:
             detail = completed.stderr.strip()[-2000:] or completed.stdout.strip()[-2000:]
             raise AcceptanceFailure(
-                f"MCP read-only health gate {gate.gate_id} failed (exit {completed.returncode}): {detail}"
+                f"health gate {gate.gate_id} failed (exit {completed.returncode}): {detail}"
             )
         time.sleep(delay)
-    mcp = json.loads(completed.stdout)
-    if not mcp.get("tool_count"):
-        raise AcceptanceFailure("MCP read-only health gate listed no tools")
-    return mcp
+    return json.loads(completed.stdout)
 
 
 # A local source's provenance record. An acquired release records its origin, ref, commit and tree instead.
@@ -699,6 +702,33 @@ def upgrade_request_for(source_root: Path) -> str:
     )
 
 
+_DISTRIBUTION_ID = re.compile(r'^BRAIN_DISTRIBUTION_ID="([^"]+)"$', re.MULTILINE)
+
+
+def declared_distribution(binary: Path) -> str:
+    """The distribution identity an installed bootloader declares it runs."""
+    matched = _DISTRIBUTION_ID.findall(binary.read_text(encoding="utf-8"))
+    if len(matched) != 1:
+        raise AcceptanceFailure("the installed CLI does not declare its distribution")
+    return matched[0]
+
+
+def require_cli_version_line(text: str, cli_version: str, where: str) -> None:
+    """``brain --version`` names the CLI on its first line; the lines after it name the Cores it supports."""
+    if text.strip().splitlines()[:1] != [f"brain {cli_version}"]:
+        raise AcceptanceFailure(f"brain --version does not name CLI {cli_version} {where}: {text.strip()[:200]!r}")
+
+
+def doctor_brain_row(result: dict[str, Any], vault: Path) -> dict[str, Any]:
+    """The one row Doctor's machine section reports for ``vault``."""
+    brains = (result.get("machine") or {}).get("brains")
+    rows = [row for row in brains if isinstance(row, dict) and row.get("vault_root") == str(vault)] if isinstance(
+        brains, list) else []
+    if len(rows) != 1:
+        raise AcceptanceFailure(f"brain doctor did not report {vault} exactly once")
+    return rows[0]
+
+
 def installed_distribution_root(target_core: str) -> Path:
     """The installed candidate CLI's own distribution, which runs an upgrade naming it in-process.
 
@@ -708,16 +738,95 @@ def installed_distribution_root(target_core: str) -> Path:
     binary = shutil.which("brain")
     if binary is None:
         raise AcceptanceFailure("the candidate CLI is not installed")
-    matched = re.search(
-        r'^BRAIN_DISTRIBUTION_ID="([^"]+)"$', Path(binary).read_text(encoding="utf-8"), re.MULTILINE,
-    )
-    if matched is None:
-        raise AcceptanceFailure("the installed CLI does not declare its distribution")
-    root = (Path(binary).parent.resolve() / ".." / "lib" / "brain-cli" / matched.group(1)).resolve()
+    root = (Path(binary).parent.resolve() / ".." / "lib" / "brain-cli" / declared_distribution(Path(binary))).resolve()
     version = root / "src" / "brain-core" / "VERSION"
     if not version.is_file() or version.read_text(encoding="utf-8").strip() != target_core:
         raise AcceptanceFailure(f"the installed CLI distribution {root} does not carry the target Core")
     return root
+
+
+def target_cli_contract(target_source: Path) -> tuple[str, Any]:
+    """The target CLI's full-support floor and its support classifier, from the target's own version contract."""
+    cli = str(target_source / "cli")
+    if cli not in sys.path:
+        sys.path.insert(0, cli)
+    from _version_contract import CLI_FULL_SUPPORT_CORE_VERSION, core_support
+
+    return CLI_FULL_SUPPORT_CORE_VERSION, core_support
+
+
+def require_upgrade_required(envelope: dict[str, Any], command: str, core_version: str, floor: str) -> None:
+    """An application command for a below-floor Brain is refused with ``upgrade_required`` and names the upgrade."""
+    error = envelope.get("error") if isinstance(envelope.get("error"), dict) else {}
+    observed = (envelope.get("status"), envelope.get("command"), error.get("code"), error.get("details"),
+                (error.get("next_action") or {}).get("command"))
+    expected = ("error", command, "upgrade_required", {"brain_core_version": core_version, "required_version": floor},
+                "brain.upgrade")
+    if observed != expected:
+        raise AcceptanceFailure(f"{command} for a below-floor Brain did not return upgrade_required: {observed}")
+
+
+def require_recovery_only(envelope: dict[str, Any], vault: Path, support: str) -> list[str]:
+    """Doctor reports a below-floor Brain recovery-only and names the upgrade's dry run, then the upgrade.
+
+    The vault section runs none of the Brain's checks; the machine section
+    classifies the Brain with exactly ``support`` and names the same two
+    commands for it. Both select the Brain as Doctor does: by its registry ID
+    when it has one, else by its path. Returns the commands.
+    """
+    result = _require_ok_envelope(envelope, "brain.doctor")
+    row = doctor_brain_row(result, vault)
+    selector = ["--brain", row["alias"]] if row.get("alias") else ["--vault", str(vault)]
+    expected = [["brain", "upgrade", "--dry-run", *selector], ["brain", "upgrade", *selector]]
+    vault_section = result.get("vault") if isinstance(result.get("vault"), dict) else {}
+    named = vault_section.get("next_commands")
+    if (vault_section.get("state"), vault_section.get("vault_root")) != ("recovery_only", str(vault)):
+        raise AcceptanceFailure(f"brain doctor did not report the below-floor Brain recovery-only: "
+                                f"{vault_section.get('state')!r}")
+    for where, commands in (("vault", named), ("machine", row.get("next_commands"))):
+        if not isinstance(commands, list) or [shlex.split(command) for command in commands] != expected:
+            raise AcceptanceFailure(f"brain doctor's {where} section did not name the upgrade dry run and then the "
+                                    f"upgrade: {commands!r}")
+    if row.get("support") != support:
+        raise AcceptanceFailure(f"brain doctor classified the below-floor Brain {row.get('support')!r}, not {support!r}")
+    if result.get("healthy") is not False:
+        raise AcceptanceFailure("brain doctor did not report the below-floor Brain as a support violation")
+    return named
+
+
+def require_below_floor_recovery(vault: Path, target_source: Path, historical_version: str,
+                                 prepared: Prepared) -> dict[str, Any]:
+    """Before its upgrade, the candidate CLI treats the historical Brain as below its floor.
+
+    The CLI install that preceded this (with the acknowledgement a below-floor
+    Brain needs) left the Brain's Core in place; ``--version`` works;
+    application commands return ``upgrade_required``; Doctor reports the Brain
+    recovery-only and names the upgrade's dry run and then the upgrade, which
+    the gate runs next.
+    """
+    commands = prepared.commands
+    floor, core_support = target_cli_contract(target_source)
+    support = core_support(historical_version).value
+    if support == "full":
+        raise AcceptanceFailure(f"historical Core {historical_version} is not below the target's floor {floor}")
+    installed = (vault / ".brain-core" / "VERSION").read_text(encoding="utf-8").strip()
+    if installed != historical_version:
+        raise AcceptanceFailure(f"the candidate CLI install changed the below-floor Brain's Core to {installed!r}")
+    version, receipt = _run(["brain", "--version"], cwd=vault)
+    commands.append(receipt)
+    require_cli_version_line(version.stdout, prepared.target_cli, "beside a below-floor Brain")
+    for command in ("session.start", "skill.list"):
+        envelope, receipt = _run_json(
+            ["brain", *command.split("."), "--vault", str(vault), "--request-json", "{}", "--json"],
+            cwd=vault, accepted=frozenset(range(1, 256)),
+        )
+        commands.append(receipt)
+        require_upgrade_required(envelope, command, historical_version, floor)
+    doctor, receipt = _run_json(["brain", "--vault", str(vault), "doctor", "--json"], cwd=vault,
+                                accepted=frozenset(range(1, 256)))
+    commands.append(receipt)
+    recovery = require_recovery_only(doctor, vault, support)
+    return {"below_floor_support": support, "below_floor_recovery_commands": recovery}
 
 
 def require_candidate_install_source(vault: Path, target_core: str) -> None:
@@ -824,9 +933,7 @@ def require_upgraded_state(
     target_core = prepared.target_core
     cli_version, receipt = _run(["brain", "--version"], cwd=vault)
     commands.append(receipt)
-    # The first line names the CLI; the lines after it name the Cores it supports.
-    if cli_version.stdout.strip().splitlines()[:1] != [f"brain {prepared.target_cli}"]:
-        raise AcceptanceFailure("installed CLI version does not match the target source")
+    require_cli_version_line(cli_version.stdout, prepared.target_cli, "after the upgrade")
 
     _assert_migrated_user_state(vault, target_source, prepared.preserved, prepared.stored_builtins)
 
@@ -898,7 +1005,10 @@ def require_upgraded_state(
     if doctor_result.get("machine", {}).get("tidy") is not True:
         raise AcceptanceFailure("machine runtime state is not tidy after canonical cleanup")
 
-    mcp = require_mcp_gate(target_mcp_gate(target_source, target_core), target_source, vault, commands)
+    mcp = require_adapter_gate(target_adapter_gate(target_source, target_core, "mcp-read-only"), vault, commands,
+                               version=target_core)
+    if not mcp.get("tool_count"):
+        raise AcceptanceFailure("MCP read-only health gate listed no tools")
 
     paths, receipt = _run_json(
         [sys.executable, "/usr/local/lib/brain-lab/active_path_probe.py"],
@@ -947,6 +1057,7 @@ def run_acceptance(
     upgrade_request = upgrade_request_for(target_source)
     commands = prepared.commands
     commands[:0] = binding
+    below_floor = require_below_floor_recovery(vault, target_source, historical_version, prepared)
 
     portable_before_preview = _portable_manifest(vault)
     preview, receipt = _run_json(
@@ -1006,6 +1117,7 @@ def run_acceptance(
         "schema": "brain-lab.historical-upgrade-acceptance/1",
         "upgrade_preview_no_portable_effects": True,
         "migration_records": sorted(REQUIRED_MIGRATION_RECORDS),
+        **below_floor,
         **upgraded,
         **require_workspace_upgraded(vault, workspace, target_source, commands),
     }

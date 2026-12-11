@@ -1018,3 +1018,40 @@ def test_failed_host_state_check_caps_the_differences_it_names(tmp_path: Path, m
     assert message.count(": added") == 3 and f"and {extra - 3} more" in message
     evidence = json.loads((application.store.evidence / result.operation_id / "host-state.json").read_text())
     assert len(evidence["differences"]) == extra
+
+
+def test_each_rendered_cli_compat_matrix_row_runs_on_its_own_release_baseline(tmp_path: Path):
+    import cli_compat_matrix
+
+    template = json.loads((TOOL_ROOT / "scenarios" / "cli-compat-matrix.json").read_text(encoding="utf-8"))
+    application = _application(tmp_path)
+    received: list[tuple[str, dict]] = []
+
+    def fake(operation):
+        def handler(context, step):
+            received.append((operation, step))
+            return HandlerResult(resource={"kind": operation.split(".")[0], "id": f"{operation}-{len(received) - 1}"})
+        return handler
+
+    for operation in ("base.build", "source.capture", "seed.template", "baseline.prepare", "run.start",
+                      "run.copy-in", "run.exec", "run.discard"):
+        application.register(operation, fake(operation))
+    register_scenario_handlers(application)
+
+    for version, commit in (("0.76.0", "a" * 40), ("0.76.6", "b" * 40)):
+        received.clear()
+        request = cli_compat_matrix.row_request(template, version, commit)
+        request["host_state"] = False
+
+        result = application.dispatch("scenario.run", request)
+
+        assert result.ok, result.errors
+        (_, capture), (_, seed), (_, baseline), (_, start), (_, copy_in), (_, execute), (_, discard) = received[2:]
+        assert capture["ref"] == commit
+        assert seed["source_id"] == "source.capture-2"
+        assert (baseline["base_id"], baseline["source_id"], baseline["seed_id"]) == (
+            "base.build-0", "source.capture-2", "seed.template-3")
+        assert start["baseline_id"] == "baseline.prepare-4"
+        assert copy_in["source_id"] == "source.capture-1"
+        assert copy_in["id"] == execute["id"] == discard["id"] == "run.start-5"
+        assert execute["argv"][execute["argv"].index("--brain-version") + 1] == version

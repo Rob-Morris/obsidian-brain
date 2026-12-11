@@ -79,7 +79,7 @@ def test_acceptance_matrix_has_unique_executable_evidence_owners():
     rows = matrix["rows"]
 
     assert matrix["schema"] == "brain-lab.acceptance-matrix/2"
-    assert len({row["id"] for row in rows}) == len(rows) == 20
+    assert len({row["id"] for row in rows}) == len(rows) == 21
     for row in rows:
         assert all(row[field] for field in ("setup", "command", "predicate", "evidence", "owner"))
     targets = matrix["verification_targets"]
@@ -87,6 +87,7 @@ def test_acceptance_matrix_has_unique_executable_evidence_owners():
         "test-brain-lab",
         "test-brain-lab-docker",
         "test-brain-lab-docker-configuration",
+        "test-brain-lab-cli-compat-matrix-docker",
     }
     for target in targets.values():
         paths = target.get("paths", [target.get("path")])
@@ -104,6 +105,17 @@ def test_acceptance_matrix_has_unique_executable_evidence_owners():
     }
     automated = {row["id"] for row in rows if row["owner"] == "automated-docker"}
     assert automated == set(docker_target["covers"])
+    # The matrix is a template the host renders per release row, so it is its own target, outside the group.
+    matrix_target = targets["test-brain-lab-cli-compat-matrix-docker"]
+    assert matrix_target == {
+        "kind": "docker-scenario-template",
+        "path": "scenarios/cli-compat-matrix.json",
+        "renderer": "cli_compat_matrix.py",
+        "covers": ["cli-compatibility-matrix"],
+    }
+    assert (TOOL_ROOT / matrix_target["renderer"]).is_file()
+    assert {row["id"] for row in rows if row["owner"] == "automated-docker-cli-compat-matrix"} == {
+        "cli-compatibility-matrix"}
     assert docker_target["kind"] == "docker-scenario-group"
     assert docker_target["paths"] == [
         "scenarios/current-template.json",
@@ -167,7 +179,8 @@ def test_acceptance_matrix_has_unique_executable_evidence_owners():
     assert killed_acceptance["request"]["id"] == "${steps.5.resource.id}"
     assert killed["host_state"] is not False
     dockerfile = (TOOL_ROOT / "Dockerfile").read_text(encoding="utf-8")
-    for script in ("historical_upgrade_acceptance.py", "killed_upgrade_acceptance.py"):
+    for script in ("historical_upgrade_acceptance.py", "killed_upgrade_acceptance.py",
+                   "cli_compat_matrix_acceptance.py"):
         assert f"COPY container/{script} /usr/local/lib/brain-lab/{script}" in dockerfile
 
 
@@ -687,19 +700,49 @@ def test_historical_upgrade_gate_rejects_a_backfilled_record_above_the_baseline(
         helper["require_ledger_coverage"](tmp_path, REPO_ROOT, "0.53.5", version)
 
 
-def test_historical_upgrade_mcp_gate_is_the_target_adapters_own():
-    """The MCP tool contract moved with the product; the gate reads it from the adapter manifest."""
-    helper = _acceptance_helper("historical_upgrade_mcp_gate_test")
-    version = _repo_version()
+@pytest.mark.parametrize(("gate_id", "version"), [("mcp-read-only", None), ("session", "0.76.0")])
+def test_acceptance_gates_are_the_target_adapters_own(gate_id, version):
+    """Gates moved with the product; the acceptance scripts read them from the adapter manifest."""
+    helper = _acceptance_helper("historical_upgrade_adapter_gate_test")
+    version = version or _repo_version()
     expected = next(
         gate
         for gate in CompatibilityManifest(TOOL_ROOT / "compatibility.json").select(version).health
-        if gate.gate_id == "mcp-read-only"
+        if gate.gate_id == gate_id
     )
 
-    gate = helper["target_mcp_gate"](REPO_ROOT, version)
+    gate = helper["target_adapter_gate"](REPO_ROOT, version, gate_id)
 
     assert gate == expected
+
+
+def test_an_adapter_gate_retries_while_its_error_is_retryable_then_returns_its_output(tmp_path):
+    helper = _acceptance_helper("historical_upgrade_adapter_gate_retry_test")
+    from brain_lab.compatibility import GateRetry, HealthGate
+
+    marker = tmp_path / "attempted"
+    script = (
+        "import json, pathlib, sys\n"
+        f"marker = pathlib.Path({str(marker)!r})\n"
+        "if not marker.exists():\n"
+        "    marker.write_text('1')\n"
+        "    print(json.dumps({'status': 'error', 'error': {'code': 'conflict', 'retryable': True}}))\n"
+        "    sys.exit(1)\n"
+        "print(json.dumps({'status': 'ok', 'result': {'brain_core_version': '0.76.0'}}))\n"
+    )
+    probe = tmp_path / "probe.py"
+    probe.write_text(script, encoding="utf-8")
+    # Gate commands are rendered with format_map, so the probe lives in a file rather than inline.
+    gate = HealthGate("session", ("{container_python}", str(probe)),
+                      expected_json={"status": "ok", "result.brain_core_version": "{version}"},
+                      retry=GateRetry(3, ("conflict",), 0.01))
+    commands = []
+
+    output = helper["require_adapter_gate"](gate, tmp_path, commands, version="0.76.0")
+
+    assert output["result"]["brain_core_version"] == "0.76.0" and len(commands) == 2
+    with pytest.raises(helper["AcceptanceFailure"], match="health gate session failed"):
+        helper["require_adapter_gate"](gate, tmp_path, [], version="0.76.6")
 
 
 def _migrated_vault(tmp_path: Path, stored_profiles: dict) -> Path:
@@ -987,3 +1030,56 @@ def test_installed_distribution_root_refuses_a_bootloader_without_a_distribution
 
     with pytest.raises(helper["AcceptanceFailure"], match="does not declare its distribution"):
         helper["installed_distribution_root"]("0.76.6")
+
+
+def _upgrade_required(command, core="0.53.5", floor="0.76.0"):
+    return {"status": "error", "command": command, "result": None, "error": {
+        "code": "upgrade_required", "message": "The selected Brain predates the canonical command interface.",
+        "details": {"brain_core_version": core, "required_version": floor},
+        "next_action": {"command": "brain.upgrade", "arguments": {}}}}
+
+
+def test_below_floor_application_commands_must_return_upgrade_required():
+    helper = _acceptance_helper("historical_upgrade_upgrade_required_test")
+
+    helper["require_upgrade_required"](_upgrade_required("skill.list"), "skill.list", "0.53.5", "0.76.0")
+    for envelope in ({"status": "ok", "command": "skill.list", "result": {"items": []}},
+                     _upgrade_required("skill.list", floor="0.55.0"),
+                     _upgrade_required("session.start")):
+        with pytest.raises(helper["AcceptanceFailure"], match="did not return upgrade_required"):
+            helper["require_upgrade_required"](envelope, "skill.list", "0.53.5", "0.76.0")
+
+
+def _recovery_doctor(vault, alias="vault", commands=None, state="recovery_only", healthy=False,
+                     support="no_command_interface"):
+    selector = f"--brain {alias}" if alias else f"--vault {vault}"
+    commands = commands or [f"brain upgrade --dry-run {selector}", f"brain upgrade {selector}"]
+    return {"status": "ok", "result": {
+        "healthy": healthy, "exit_code": 0 if healthy else 1,
+        "machine": {"brains": [{"alias": alias, "vault_root": str(vault), "core_version": "0.53.5",
+                                "support": support, "next_commands": commands}]},
+        "vault": {"state": state, "vault_root": str(vault), "next_commands": commands}}}
+
+
+@pytest.mark.parametrize("alias", ["vault", None])
+def test_below_floor_doctor_names_the_upgrade_dry_run_then_the_upgrade(tmp_path, alias):
+    helper = _acceptance_helper("historical_upgrade_recovery_only_test")
+
+    named = helper["require_recovery_only"](_recovery_doctor(tmp_path, alias), tmp_path, "no_command_interface")
+
+    assert named[0].startswith("brain upgrade --dry-run ")
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"state": "checked"}, "recovery-only"),
+    ({"commands": ["brain upgrade --brain vault", "brain upgrade --dry-run --brain vault"]}, "dry run and then"),
+    ({"commands": ["brain upgrade --dry-run --vault /elsewhere", "brain upgrade --vault /elsewhere"]},
+     "dry run and then"),
+    ({"healthy": True}, "support violation"),
+    ({"support": "recovery_only"}, "not 'no_command_interface'"),
+])
+def test_below_floor_doctor_rejects_a_checked_or_misordered_recovery(tmp_path, changes, reason):
+    helper = _acceptance_helper("historical_upgrade_recovery_only_reject_test")
+
+    with pytest.raises(helper["AcceptanceFailure"], match=reason):
+        helper["require_recovery_only"](_recovery_doctor(tmp_path, **changes), tmp_path, "no_command_interface")

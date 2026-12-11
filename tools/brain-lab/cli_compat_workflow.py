@@ -47,7 +47,7 @@ def _git(*arguments: str) -> str:
     return completed.stdout.strip()
 
 
-def _release_tag(version: str) -> str | None:
+def release_tag(version: str) -> str | None:
     """The local release tag's commit, or ``None`` when no such tag exists locally."""
     try:
         return _git("rev-parse", "--verify", "--quiet", f"refs/tags/v{version}^{{commit}}")
@@ -107,7 +107,7 @@ def prepare(ref: str, scenario: Path, fixtures: Path, staging: Path, surfaces: t
     commit = _git("rev-parse", "--verify", f"{ref}^{{commit}}")
     version = _git("show", f"{commit}:src/brain-core/VERSION")
     fixture.version_tuple(version)
-    tagged = _release_tag(version)
+    tagged = release_tag(version)
     if tagged is None and version != WORKTREE_VERSION.read_text(encoding="utf-8").strip():
         raise ValueError(f"release tag v{version} not found locally; fetch tags")
     if tagged is not None and tagged != commit:
